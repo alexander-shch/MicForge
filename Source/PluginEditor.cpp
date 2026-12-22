@@ -1044,9 +1044,12 @@ SessionBar::SessionBar (MicForgeAudioProcessor& p)
     saveButton.setEnabled (false);
     addAndMakeVisible (saveButton);
 
-    liveMonitorButton.setButtonText ("Live Monitor");
+    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    liveMonitorButton.setButtonText (standalone ? "Live mic output" : "Live Monitor");
     liveMonitorButton.setWantsKeyboardFocus (false);
-    liveMonitorButton.setTooltip ("When on, the live microphone feeds the plugin output. Turn off to mute live monitoring while auditioning a session or to avoid feedback.");
+    liveMonitorButton.setTooltip (standalone
+        ? "Send the processed microphone to the selected output device. For Discord, select CABLE Input as the MicForge output."
+        : "When on, the live microphone feeds the plugin output. Turn off to mute live monitoring while auditioning a session or to avoid feedback.");
     monitorAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc.getAPVTS(), pid::monitorEnabled, liveMonitorButton);
     addAndMakeVisible (liveMonitorButton);
@@ -1225,7 +1228,9 @@ void SessionBar::paint (juce::Graphics& g)
     // live monitor state caption
     g.setFont (uiFont (10.0f, false));
     g.setColour (monitor ? kTeal : kAmber);
-    g.drawText (monitor ? "Mic feeds output" : "Live output muted",
+    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    g.drawText (standalone ? (monitor ? "Sending to output" : "Mic output muted")
+                           : (monitor ? "Mic feeds output" : "Live output muted"),
                 w - 18 - 164, 55, 164, 14, juce::Justification::centredRight, false);
 
     // status line

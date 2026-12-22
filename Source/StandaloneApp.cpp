@@ -4,15 +4,11 @@
 #include <BinaryData.h>
 #include <functional>
 #include "WindowsTray.h"
+#include "StandaloneRouting.h"
+#include "Parameters.h"
 
 namespace
 {
-bool isVbCablePlaybackDevice (const juce::String& name)
-{
-    return name.containsIgnoreCase ("CABLE Input")
-        && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable"));
-}
-
 class MicForgeWindow final : public juce::StandaloneFilterWindow
 {
 public:
@@ -93,12 +89,19 @@ public:
         tray->renameMicrophone = [this] { renameVirtualMicrophone(); };
         tray->quit = [this] { systemRequestedQuit(); };
 
-        // Only select a virtual cable automatically on the first run. Existing
-        // device selections belong to the user and are preserved.
-        if (settings != nullptr && ! settings->containsKey ("audioSetup"))
-            routeToCable (false);
+        // The installer requests setup after a newly installed driver is ready.
+        // Otherwise only configure a fresh profile and preserve existing choices.
+        const auto setupFlag = virtualSetupFlag();
+        const bool setupRequested = setupFlag.existsAsFile();
+        bool configured = false;
+        if (settings != nullptr && (setupRequested || ! settings->containsKey ("audioSetup")))
+        {
+            configured = routeToCable (false);
+            if (configured && setupRequested) setupFlag.deleteFile();
+        }
         if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
-        if (settings != nullptr && ! settings->getBoolValue ("virtualSetupShown", false))
+        if (settings != nullptr && ! configured
+            && (setupRequested || ! settings->getBoolValue ("virtualSetupShown", false)))
         {
             settings->setValue ("virtualSetupShown", true);
             if (arguments.contains ("--background"))
@@ -106,8 +109,8 @@ public:
             else
                 juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon,
                     "Set up your virtual microphone",
-                    "To use MicForge in Discord, route its output to an installed virtual audio cable. "
-                    "You can also configure this later from the tray icon.",
+                    "Select your physical microphone in Audio settings, route MicForge to CABLE Input, "
+                    "and turn on Live mic output. Select CABLE Output in Discord or Sound Recorder.",
                     "Set up", "Later", window.get(),
                     juce::ModalCallbackFunction::create ([this] (int result)
                     {
@@ -151,6 +154,24 @@ public:
     }
 
 private:
+    static juce::File virtualSetupFlag ()
+    {
+        return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+            .getSiblingFile ("configure-virtual-mic.flag");
+    }
+
+    void enableLiveMicOutput ()
+    {
+        if (window == nullptr || window->getAudioProcessor() == nullptr) return;
+        for (auto* parameter : window->getAudioProcessor()->getParameters())
+            if (auto* identified = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
+                if (identified->paramID == micforge::pid::monitorEnabled)
+                {
+                    identified->setValueNotifyingHost (1.0f);
+                    return;
+                }
+    }
+
     void renameVirtualMicrophone ()
     {
         showWindow ();
@@ -196,6 +217,8 @@ private:
     {
         if (window != nullptr)
         {
+            // Opening manual settings cancels a pending automatic setup.
+            virtualSetupFlag().deleteFile();
             showWindow();
             window->pluginHolder->showAudioSettingsDialog();
         }
@@ -210,10 +233,22 @@ private:
             type->scanForDevices();
             for (const auto& output : type->getDeviceNames (false))
             {
-                if (! isVbCablePlaybackDevice (output)) continue;
+                if (! micforge::routing::isVbCablePlayback (output)) continue;
+                const auto input = micforge::routing::chooseMicrophone (
+                    manager.getAudioDeviceSetup().inputDeviceName, type->getDeviceNames (true));
+                if (input.isEmpty())
+                {
+                    if (notify) juce::AlertWindow::showMessageBoxAsync (
+                        juce::MessageBoxIconType::WarningIcon, "Virtual microphone",
+                        "Choose your physical microphone in Audio settings, then route to VB-CABLE again.");
+                    return false;
+                }
+                window->pluginHolder->getMuteInputValue().setValue (true);
                 if (manager.getCurrentAudioDeviceType() != type->getTypeName())
                     manager.setCurrentAudioDeviceType (type->getTypeName(), true);
                 auto setup = manager.getAudioDeviceSetup();
+                setup.inputDeviceName = input;
+                setup.useDefaultInputChannels = true;
                 setup.outputDeviceName = output;
                 setup.useDefaultOutputChannels = true;
                 const auto error = manager.setAudioDeviceSetup (setup, true);
@@ -224,10 +259,14 @@ private:
                     return false;
                 }
                 window->pluginHolder->getMuteInputValue().setValue (false);
+                enableLiveMicOutput();
                 window->pluginHolder->saveAudioDeviceState();
+                window->pluginHolder->savePluginState();
+                appProperties.saveIfNeeded();
+                virtualSetupFlag().deleteFile();
                 if (notify) juce::AlertWindow::showMessageBoxAsync (
                     juce::MessageBoxIconType::InfoIcon, "Virtual microphone",
-                    "MicForge is routed to CABLE Input. Select CABLE Output as your microphone in Discord or Windows.");
+                    "Live mic output is enabled and routed to CABLE Input. Select CABLE Output as your microphone in Discord or Windows.");
                 return true;
             }
         }

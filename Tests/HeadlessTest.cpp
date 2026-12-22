@@ -1,6 +1,7 @@
 #include "Dsp.h"
 #include "Calibration.h"
 #include "ReferenceMatch.h"
+#include "StandaloneRouting.h"
 #include <fstream>
 #include <cstdint>
 
@@ -302,9 +303,26 @@ static int testCalibration()
     return sane ? 0 : 1;
 }
 
+static int testStandaloneRouting()
+{
+    using namespace micforge::routing;
+    const juce::String mic ("Microphone (GXT 256 Microphone)");
+    const juce::String cable ("CABLE Output (VB-Audio Virtual Cable)");
+    const juce::String renamed ("MicForge Microphone (VB-Audio Virtual Cable)");
+    const bool ok = isVbCablePlayback ("CABLE Input (VB-Audio Virtual Cable)")
+        && ! isVbCablePlayback (cable)
+        && chooseMicrophone (mic, { mic, cable }) == mic
+        && chooseMicrophone (cable, { cable, renamed, mic }) == mic
+        && chooseMicrophone (cable, { cable, renamed }).isEmpty()
+        && chooseMicrophone (cable, { mic, "USB Microphone", cable }).isEmpty();
+    std::printf ("STANDALONE routing: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
 int main()
 {
     int fails = 0;
+    fails += testStandaloneRouting();
     fails += testGate();
     fails += testDenoiseReconstruction();
     fails += testStereoDenoise();

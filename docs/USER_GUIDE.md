@@ -31,7 +31,7 @@ For Discord and other Windows apps that select a microphone device, see
 ## Session
 
 - **Play** auditions the most recent successful calibration. **Loop** repeats it. The playhead follows playback.
-- **Live Monitor** controls whether the live microphone reaches the output. Turn it off when auditioning on speakers or when you want to hear only the session. Calibration still captures the raw input.
+- **Live Monitor**, called **Live mic output** in the standalone app, controls whether the live microphone reaches the selected output. Keep it on for Discord or Sound Recorder. Turn it off when auditioning on speakers or when you want to hear only the session. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for the device settings and optional Windows rename.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
 - **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
 

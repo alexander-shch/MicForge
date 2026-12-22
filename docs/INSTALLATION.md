@@ -4,8 +4,10 @@ Download the Windows standalone executable or VST3 ZIP from the [latest GitHub r
 
 The Windows setup executable installs the standalone app for your account. Sign-in
 startup and the optional VB-CABLE driver are selected by default. The driver needs
-administrator approval and a Windows restart. See [standalone microphone routing](STANDALONE.md)
-for setup and licensing details.
+administrator approval and a Windows restart. On the next launch, MicForge attempts
+to configure the cable and enable live mic output. Select a physical microphone if
+Windows offers several choices. See [standalone microphone routing](STANDALONE.md)
+for the device settings, optional rename and licensing details.
 
 ## Install VST3 on Windows
 

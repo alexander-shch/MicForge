@@ -10,13 +10,34 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
    Windows requests administrator approval for the driver. Restart Windows when
    prompted. If VB-CABLE is already installed, the installer skips this step.
    The portable executable still requires a separately installed virtual cable.
-2. Launch MicForge. Right-click its icon in the Windows notification area and choose
-   **Virtual microphone setup** → **Route to installed VB-CABLE**.
-3. Open **Audio settings** from the tray menu and select your physical microphone
-   as the input. The output should be **CABLE Input**. If using another virtual cable,
-   select its playback endpoint as the output and unmute input in the settings.
-4. Calibrate and adjust MicForge. In Discord, Windows Sound settings or another app,
-   select **CABLE Output** as the microphone. Keep MicForge running.
+2. Launch MicForge after the restart. When the installer added VB-CABLE, MicForge
+   configures the cable and enables **Live mic output** on its next launch. A fresh
+   profile also tries this automatically when VB-CABLE is available. If Windows has
+   several possible microphones and the current input is a virtual cable, select
+   your physical microphone in Audio settings to finish setup. Existing custom
+   routing is preserved on ordinary updates.
+3. Check **Options** → **Audio/MIDI Settings** or **Audio settings** in the tray
+   menu. Use the settings below. In Discord or Sound Recorder, select **CABLE Output**
+   as the microphone. Keep MicForge running.
+
+| Setting | Select |
+| --- | --- |
+| MicForge input | Your physical microphone |
+| MicForge output | **CABLE Input (VB-Audio Virtual Cable)** |
+| MicForge **Live mic output** | **On** |
+| Discord / Sound Recorder input | **CABLE Output (VB-Audio Virtual Cable)** |
+
+**Live mic output** sends the processed live microphone to the selected output
+device. Earlier versions called this switch **Live Monitor**. If it is off, the
+input meter can still move while the virtual microphone receives silence. The
+separate **Mute audio input** checkbox in Audio/MIDI Settings must be off too.
+Calibrate and adjust the gate if speech is too quiet to open it.
+
+To configure the route again, right-click the MicForge tray icon and choose
+**Virtual microphone setup** → **Route to installed VB-CABLE**. MicForge also
+enables live mic output when this route succeeds. For another virtual cable,
+select its playback endpoint as the MicForge output and its recording endpoint
+in the receiving app. Keep live mic output on.
 
 The names are from VB-CABLE. Other virtual cables use their own playback and recording
 device names. If no cable is installed, MicForge cannot create a Windows recording
@@ -35,6 +56,9 @@ In the Recording tab, open **CABLE Output** → **Properties** and change the na
 to **MicForge Microphone**. Keep the playback device **CABLE Input** unchanged so
 MicForge can find it automatically. Restart Discord if its device list is stale.
 Windows may still display the VB-Audio adapter name alongside the endpoint name.
+The shortcut opens Windows Sound settings for a manual rename. The installer does
+not rename the driver or endpoint automatically. The name is optional and has no
+effect on routing.
 
 ## Tray and startup
 
@@ -47,7 +71,9 @@ Windows may still display the VB-Audio adapter name alongside the endpoint name.
 - Settings are saved when the window is hidden or the app exits. Use **Presets** to
   save and load named processing settings.
 
-If the receiving app has no signal, check that MicForge is running, the physical
-microphone is selected, input is unmuted, and the receiving app uses the cable's
-recording endpoint. Avoid routing the cable back into MicForge or monitoring it
-through speakers to prevent feedback.
+If the receiving app has no signal, check the table above, then speak and watch
+MicForge's output meter. If input moves but output stays near silence, turn on
+**Live mic output**, check **Mute audio input**, and temporarily disable the gate
+to test its threshold. Restart the receiving app if its device list is stale.
+Avoid routing the cable back into MicForge or monitoring it through speakers to
+prevent feedback.

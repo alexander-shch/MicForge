@@ -48,6 +48,9 @@ Name: "{autodesktop}\MicForge"; Filename: "{app}\MicForge.exe"; Tasks: desktopic
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MicForge"; ValueData: """{app}\MicForge.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MicForge"; Flags: deletevalue; Check: not WizardIsTaskSelected('startup')
 
+[UninstallDelete]
+Type: files; Name: "{app}\configure-virtual-mic.flag"
+
 [Run]
 Filename: "{app}\MicForge.exe"; Description: "Launch MicForge"; Flags: nowait postinstall skipifsilent; Check: not CableRestartRequired
 
@@ -120,7 +123,12 @@ begin
                  ewWaitUntilTerminated, ResultCode) then
     begin
       if ResultCode = 0 then
-        RestartForCable := True
+      begin
+        RestartForCable := True;
+        { Configure MicForge on its next launch, after Windows restarts. }
+        if not SaveStringToFile(ExpandConstant('{app}\configure-virtual-mic.flag'), '1', False) then
+          MsgBox('Could not schedule automatic microphone setup. Use Virtual microphone setup from the MicForge tray menu.', mbInformation, MB_OK);
+      end
       else
         MsgBox('VB-CABLE setup returned an error. You can install it from https://www.vb-cable.com/ later.', mbInformation, MB_OK);
     end
