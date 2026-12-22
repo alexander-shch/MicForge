@@ -1,5 +1,22 @@
 cmake_minimum_required(VERSION 3.22)
-project(MicForge VERSION 0.1.0 LANGUAGES C CXX)
+set(MICFORGE_BASE_VERSION "0.1.0")
+if(NOT DEFINED MICFORGE_VERSION)
+    set(MICFORGE_VERSION "${MICFORGE_BASE_VERSION}")
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" tag --merged HEAD --list "v*" --sort=-version:refname
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE version_tags OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        string(REPLACE "\n" ";" version_tags "${version_tags}")
+        foreach(tag IN LISTS version_tags)
+            if(tag MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)$")
+                set(MICFORGE_VERSION "${CMAKE_MATCH_1}")
+                break()
+            endif()
+        endforeach()
+    endif()
+endif()
+project(MicForge VERSION ${MICFORGE_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

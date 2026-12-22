@@ -11,35 +11,38 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-2022
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
+
+      - name: Test release versioning
+        shell: pwsh
+        run: ./tools/test-release-version.ps1
 
       - name: Determine version
         id: version
         shell: pwsh
         run: |
-          $cmake = Get-Content CMakeLists.txt -Raw
-          if ($cmake -notmatch 'project\(MicForge VERSION ([0-9]+\.[0-9]+\.[0-9]+)') { throw 'Cannot find project version' }
-          $version = $Matches[1]
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME does not match CMake version $version"
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
-          $packageVersion = $version
-          if ($env:GITHUB_REF_TYPE -eq 'branch') {
-            $packageVersion = "${version}-build.$env:GITHUB_RUN_NUMBER"
-          }
-          "package_version=$packageVersion" >> $env:GITHUB_OUTPUT
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
+          $result = & ./tools/resolve-release-version.ps1 -Tag $tag -NotesPath "$env:RUNNER_TEMP/release-notes.md"
+          "version=$($result.Version)" >> $env:GITHUB_OUTPUT
+          "release=$($result.Release.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       - name: Configure CMake
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DMICFORGE_VERSION=${{ steps.version.outputs.version }}"
 
       - name: Build standalone, VST3 and tests
         run: cmake --build build --config Release --target MicForge_Standalone MicForge_VST3 MicForgeTests MicForgeProcessorTest --parallel 2
@@ -54,7 +57,7 @@ jobs:
 
       - name: Package downloads
         shell: pwsh
-        run: ./tools/package-windows.ps1 -Version '${{ steps.version.outputs.package_version }}'
+        run: ./tools/package-windows.ps1 -Version '${{ steps.version.outputs.version }}'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -62,8 +65,14 @@ jobs:
           path: build/release-assets/*
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MicForge-release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
   publish:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && needs.build.outputs.release == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -74,13 +83,18 @@ jobs:
           name: MicForge-Windows-x64
           path: release-assets
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: MicForge-release-notes
+          path: release-notes
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          tag_name: v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: ${{ github.ref_type == 'tag' && github.ref_name || format('MicForge {0} (build {1})', needs.build.outputs.version, github.run_number) }}
+          name: MicForge ${{ needs.build.outputs.version }}
           make_latest: true
           files: release-assets/*
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          body_path: release-notes/release-notes.md
