@@ -1959,6 +1959,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     resetButton.textColour = kText;
     resetButton.radius = 9.0f;
     resetButton.fontSize = 13.0f;
+    resetButton.setTooltip ("Restore default settings and clear Reference Match. Keep the learned noise profile.");
     resetButton.onClick = [this] { resetAllParameters(); };
     addAndMakeVisible (resetButton);
 
@@ -2146,10 +2147,9 @@ void MicForgeAudioProcessorEditor::setCalibrateAnalyzing()
 
 void MicForgeAudioProcessorEditor::resetAllParameters()
 {
-    for (auto* param : processor.getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
-            ranged->setValueNotifyingHost (ranged->getDefaultValue());
+    processor.resetToDefaults();
     analyzer.syncFromParameters();
+    analyzer.refreshReference();
     resetFlashUntilMs = juce::Time::getMillisecondCounterHiRes() + 2200.0;
 }
 

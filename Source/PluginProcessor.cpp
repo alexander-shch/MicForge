@@ -471,6 +471,23 @@ void MicForgeAudioProcessor::setParam (const char* id, float value)
     }
 }
 
+void MicForgeAudioProcessor::resetToDefaults()
+{
+    // The reference overlay is separate from the host parameters. Clear it too,
+    // otherwise it continues to override the default EQ and dynamics settings.
+    referenceEpoch->fetch_add (1);
+    referenceSnapshot.publish (nullptr);
+    setReferencePlot ({});
+    sessionGeneration.fetch_add (1); // Discard any session render using the old settings.
+    for (auto* parameter : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+        {
+            ranged->beginChangeGesture();
+            ranged->setValueNotifyingHost (ranged->getDefaultValue());
+            ranged->endChangeGesture();
+        }
+}
+
 void MicForgeAudioProcessor::applyAutoValues (const AutoValues& av)
 {
     visitAutoValues (av, [this] (const char* id, float v) { setParam (id, v); });

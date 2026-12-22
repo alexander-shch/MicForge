@@ -1278,6 +1278,43 @@ int main()
         if (! ok) { std::printf ("FAIL: preset round trip or validation\n"); ++fails; }
     }
 
+    {
+        MicForgeAudioProcessor subject, defaults;
+        std::array<float, 513> noise {};
+        noise.fill (0.002f);
+        subject.setNoiseProfile (noise);
+        ReferenceSettings reference;
+        reference.freq = { 200, 500, 3000, 9000 };
+        reference.q = { 1, 1.2f, 1, .8f };
+        reference.gain = { 5, -4, 3, 2 };
+        juce::String error;
+        bool ok = subject.importReferenceProfile (referenceProfile::toJson (reference), error);
+        auto* extra = subject.getAPVTS().getParameter (pid::extraEqEnabled[0]);
+        extra->setValueNotifyingHost (1);
+        ok = ok && subject.isEditingReferenceEq();
+        const auto before = subject.createPresetXml();
+        subject.resetToDefaults();
+        const auto after = subject.createPresetXml();
+        const auto actualEq = subject.getDisplayedChainParams();
+        const auto defaultEq = defaults.getDisplayedChainParams();
+        bool eqMatches = std::abs (actualEq.hpfHz - defaultEq.hpfHz) < .01f;
+        for (int i = 0; i < 4; ++i)
+            eqMatches = eqMatches && std::abs (actualEq.eqFreq[i] - defaultEq.eqFreq[i]) < .01f
+                && std::abs (actualEq.eqGain[i] - defaultEq.eqGain[i]) < .001f
+                && std::abs (actualEq.eqQ[i] - defaultEq.eqQ[i]) < .001f;
+        ok = ok && subject.exportReferenceProfile().isEmpty() && ! subject.isEditingReferenceEq()
+            && ! subject.getReferencePlot().hasPlot
+            && eqMatches
+            && before && after
+            && before->getFirstChildElement()->getStringAttribute ("noiseProfile").isNotEmpty()
+            && before->getFirstChildElement()->getStringAttribute ("noiseProfile")
+                == after->getFirstChildElement()->getStringAttribute ("noiseProfile");
+        for (auto* parameter : subject.getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
+                ok = ok && std::abs (ranged->getValue() - ranged->getDefaultValue()) < .00001f;
+        if (! ok) { std::printf ("FAIL: reset with active reference match\n"); ++fails; }
+    }
+
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "PROCESSOR TESTS PASSED" : "PROCESSOR TESTS FAILED", fails);
     return fails;
 }

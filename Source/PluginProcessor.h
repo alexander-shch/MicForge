@@ -48,6 +48,7 @@ public:
     // User presets include the complete plugin state, including the learned noise profile.
     std::unique_ptr<juce::XmlElement> createPresetXml();
     bool restorePresetXml (const juce::XmlElement&, juce::String& error);
+    void resetToDefaults(); // Message thread. Keeps the calibrated noise profile.
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 

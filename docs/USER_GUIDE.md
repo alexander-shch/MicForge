@@ -13,7 +13,7 @@ MicForge processes a microphone signal in a VST3 or AU host, or in the standalon
 
 - **Help** opens this guide on GitHub in your default browser.
 - **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
-- **Reset** restores parameter defaults while retaining the learned noise profile.
+- **Reset** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** captures the raw microphone and analyzes speech and pauses. The resulting settings and noise profile are saved with the host's plugin state. A failed calibration leaves the previous result in place.
 - The input and output meters show signal level. Gain reduction shows attenuation from the dynamics processors. The footer shows the sample rate and processing state.
 
