@@ -1,6 +1,6 @@
 # MicForge
 
-All-in-one voice processor VST3/AU for microphone channels (Elgato Wave Link, DAWs, etc.).
+All-in-one voice processor VST3/AU for microphone channels in compatible hosts and DAWs.
 One plugin replaces gate + noise reduction + EQ + compressor + de-esser + limiter and
 auto-tunes itself from an 8 second voice calibration.
 
@@ -54,7 +54,7 @@ frames, sets range from measured SNR, and picks hold/release defaults.
 
 ## Calibration
 
-1. Put the plugin on a Wave Link microphone channel (or any input) at **48 kHz**.
+1. Put the plugin on your microphone input in a compatible host, or use the standalone app.
 2. Press **Calibrate**, speak normally at your usual distance/volume for 5-15 s
    (default 8 s) and leave **2-3 s of silence / natural pauses** in the recording.
 3. Press **Stop & Analyze** early or let it finish automatically. Analysis and the first
@@ -196,9 +196,9 @@ Reported to host (`setLatencySamples`), at 48 kHz with defaults:
 | Limiter lookahead | 240 | 5.0 |
 | **Total** | **2223** | **46.3** |
 
-Latency is constant regardless of which modules are toggled. Wave Link does not
-compensate plugin latency, so ~46 ms lip-sync offset applies to video capture; you can
-lower gate lookahead (or set 0) in Gate settings if needed.
+Latency is constant regardless of which modules are toggled. Hosts without plugin
+latency compensation may introduce a ~46 ms offset at 48 kHz. You can lower gate
+lookahead in Gate settings if needed.
 
 ## Build (Windows)
 
@@ -253,35 +253,32 @@ The calculated version is embedded in the build and used for the tag, download
 names and grouped release notes. Each release contains a standalone `.exe`, a VST3
 `.zip`, and `SHA256SUMS.txt`. A manually pushed `vX.Y.Z` tag also publishes that
 exact version after the tests pass.
-Extract the ZIP and copy the entire `MicForge.vst3` folder to
-`C:\Program Files\Common Files\VST3` on Windows, then rescan plugins in your host.
+Extract the ZIP and follow the VST3 installation steps below.
 The executable can be run directly. Windows may show a warning for unsigned builds.
 
 For a build without publishing, run **Windows release** from the Actions tab.
 Its downloadable artifact contains the same files. To package an existing local
 Release build, run `./tools/package-windows.ps1 -Version 0.1.0`.
 
-## Install into Wave Link (Windows)
+## Install VST3 on Windows
 
 1. Copy `build\MicForge_artefacts\Release\VST3\MicForge.vst3` to
    `C:\Program Files\Common Files\VST3\MicForge.vst3` (run `install-vst3.ps1` as admin).
-2. In Wave Link: Preferences -> **Rescan Folders**.
-3. Open your mic channel's Audio Effects -> add **MicForge** (one effect replaces all
-   the others).
-4. Keep the Wave device at 48 kHz; Wave Link's VST processing expects it.
-5. Discord/OBS keep using the Wave Link MicrophoneFX output as before.
+2. Rescan plugins in your VST3 host if MicForge does not appear automatically.
+3. Add **MicForge** to the microphone or audio track's effects chain.
 
-macOS: re-run CMake on macOS; the same `CMakeLists.txt` also builds an AU
-(`MicForge.component`) which Wave Link uses on macOS per Elgato's docs.
+On macOS, build with CMake to produce VST3 and AU (`MicForge.component`) formats
+for compatible hosts.
 
-## Current limitations / next steps
+## Usage notes and limitations
 
 - EQ matching is heuristic (target speech curve + local resonance detection) and
   deliberately conservative; treat it as a good starting point, then tweak.
 - Calibration only sees audio while the plugin is processing. In a host that suspends
   the plugin when idle, keep a signal or use the Standalone app to calibrate offline.
-- No preset browser yet (host presets/state only); one in-memory session at a time — the
-  calibration capture (5-15 s) in the UI, or up to 60 s via the processor record API.
+- **Presets** saves and loads `.micforge` files. There is no built-in preset library.
+  One session is held in memory at a time, using the calibration capture (5-15 s)
+  in the UI or up to 60 s via the processor record API.
 - Live tweaking while a session is loaded updates the processed side after a short debounce
   (~180 ms), on a background thread; during the render the previous processed render keeps
   playing.

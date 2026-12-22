@@ -4,7 +4,7 @@ MicForge processes a microphone signal in a VST3 or AU host, or in the standalon
 
 ## Get started
 
-1. Add MicForge to your microphone's effects chain in your host. In Wave Link on Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins.
+1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
 2. Set your microphone to a comfortable recording level. Watch the input meter and avoid clipping. In the standalone app, select your audio devices in Settings and use headphones to avoid feedback. Unmute input if the app displays the feedback protection banner.
 3. Choose a capture length in Input Analyzer, then press **Calibrate**. Speak at your normal distance and volume, with a few seconds of natural pauses so MicForge can measure the room noise. Press **Stop & Analyze** to finish early or let the capture complete.
 4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. Recalibrate when your microphone or room conditions change.
