@@ -22,6 +22,7 @@ struct ReferenceSettings
 class ReferenceSnapshot
 {
 public:
+    unsigned long long getVersion() const noexcept { return version.load(); }
     void publish (const ReferenceSettings* r)
     {
         const std::lock_guard<std::mutex> lock (writer);
@@ -111,8 +112,8 @@ inline bool fromJson (const juce::String& json, ReferenceSettings& r, juce::Stri
         auto* a = v.getArray();
         for (int i = 0; i < 4; ++i)
             dst[i] = read (a != nullptr && i < a->size() ? (*a)[i] : juce::var(), dst[i],
-                           kind == 0 ? lo[i] : kind == 1 ? .3f : -4.5f,
-                           kind == 0 ? hi[i] : kind == 1 ? 5.0f : 4.5f);
+                           kind == 0 ? lo[i] : kind == 1 ? .3f : -12.0f,
+                           kind == 0 ? hi[i] : kind == 1 ? 5.0f : 12.0f);
     };
     readArray ("frequency", result.freq, 0); readArray ("q", result.q, 1); readArray ("gain", result.gain, 2);
     auto scalar = [&] (const char* key, float def, float loV, float hiV)

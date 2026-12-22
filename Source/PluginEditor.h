@@ -38,17 +38,17 @@ inline juce::Font makeFont (const char* family, float height, bool bold, float k
 
 inline juce::Font uiFont (float h, bool bold = false, float kerning = 0.0f)
 {
-    return makeFont ("Segoe UI", h, bold, kerning);
+    return makeFont ("Segoe UI", h <= 13 ? std::max (12.5f, h * 1.30f) : h * 1.12f, bold, kerning);
 }
 
 inline juce::Font capsFont (float h)
 {
-    return makeFont ("Segoe UI", h, true, 0.13f);
+    return makeFont ("Segoe UI", std::max (12.5f, h * 1.30f), true, 0.04f);
 }
 
 inline juce::Font numFont (float h, bool bold = true)
 {
-    return makeFont ("Consolas", h, bold, 0.0f);
+    return makeFont ("Consolas", h <= 13 ? std::max (12.5f, h * 1.30f) : h * 1.12f, bold, 0.0f);
 }
 } // namespace mfui
 
@@ -122,8 +122,13 @@ public:
     void setResult (std::shared_ptr<const micforge::CalibrationResult> r);
     void setRecording (bool rec, float progress, int durationSeconds);
     void setFailureText (const juce::String& text);
-    void showReference (bool show) { referenceVisible = show; repaint(); }
+    void showReference (bool show) { referenceVisible = show; hoveredCurve = -1; repaint(); }
+    void showDynamics (bool show) { dynamicsVisible = show; repaint(); }
+    bool isDynamicsVisible() const noexcept { return dynamicsVisible && ! referenceVisible; }
+    void setCompareBefore (bool before) { compareBefore = before; repaint(); }
     void paint (juce::Graphics& g) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
 
 private:
     MicForgeAudioProcessor& proc;
@@ -131,6 +136,8 @@ private:
     juce::String failureText;
     bool recording = false;
     bool referenceVisible = false;
+    bool dynamicsVisible = true, compareBefore = false;
+    int hoveredCurve = -1;
     float progress = 0.0f;
     int recordSeconds = 8;
 };
@@ -150,7 +157,7 @@ public:
     bool isBefore() const noexcept { return beforeMode; }
     void tickRecording();
     void tickLive();
-    void refreshReference() { wave.repaint(); }
+    void refreshReference() { if (curveButton.getToggleState()) wave.repaint(); }
     void syncFromParameters();
 
 private:
@@ -160,6 +167,7 @@ private:
     WaveformView wave;
     void chooseProfile (bool save);
     ConsoleButton beforeBtn, afterBtn, curveButton, profileButton;
+    juce::ToggleButton dynamicsButton;
     juce::Slider amountSlider;
     juce::ToggleButton bypassMatch;
     std::unique_ptr<juce::FileChooser> profileChooser;
@@ -247,6 +255,8 @@ public:
     explicit VisualEq (MicForgeAudioProcessor&);
     void resized() override;
     void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -254,6 +264,8 @@ public:
 private:
     void timerCallback() override;
     void selectBand (int);
+    void setNodeValue (const char*, float);
+    void enableSelectedExtra();
     float value (const char*) const;
     float xForHz (float) const;
     float hzForX (float) const;
@@ -262,13 +274,13 @@ private:
     juce::Rectangle<float> plotBounds() const;
     MicForgeAudioProcessor& proc;
     int selected = 1;
+    int hoveredRegion = -1;
     bool dragging = false;
     juce::Slider frequency, gain, width;
+    juce::ComboBox bandSelector;
+    juce::ToggleButton extraEnabled;
     juce::Label frequencyLabel, gainLabel, widthLabel, hint;
-    using Attachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    std::unique_ptr<Attachment> frequencyAttach, gainAttach, widthAttach;
-    std::vector<juce::RangedAudioParameter*> dragParams;
-    std::array<float, 13> lastValues {};
+    std::array<float, 22> lastValues {};
 };
 
 class ModulePanel : public CardComponent
@@ -336,7 +348,7 @@ private:
 
     MicForgeAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
-    ConsoleButton badgeButton, resetButton, calibrateButton, referenceButton;
+    ConsoleButton helpButton, resetButton, calibrateButton, referenceButton;
     std::unique_ptr<juce::FileChooser> referenceChooser;
     juce::String referenceStatus;
     double referenceStatusUntil = 0;

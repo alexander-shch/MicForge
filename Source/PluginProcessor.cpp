@@ -303,6 +303,8 @@ MicForgeAudioProcessor::MicForgeAudioProcessor()
     for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
                       pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
                       pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass }) cache (id);
+    for (int i = 0; i < 2; ++i)
+        for (auto* id : { pid::extraEqEnabled[i], pid::extraEqFreq[i], pid::extraEqGain[i], pid::extraEqQ[i] }) cache (id);
     for (auto* p : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
             apvts.addParameterListener (ranged->getParameterID(), this);
@@ -407,6 +409,10 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     liveInputFilled.store (0, std::memory_order_relaxed);
     silentSamples = 0;
     inputSilent.store (false);
+    dynamicsWritten.store (0, std::memory_order_relaxed);
+    dynamicsSampleCount = 0;
+    dynamicsFrameSamples = std::max (1, (int) std::round (sampleRate * .02));
+    pendingDynamics = {};
 
     calWritePos = 0;
     calRecording.store (false);
@@ -872,6 +878,64 @@ bool MicForgeAudioProcessor::importReferenceProfile (const juce::String& json, j
     return true;
 }
 
+bool MicForgeAudioProcessor::isEditingReferenceEq() const
+{
+    ReferenceSettings r;
+    return rawValue (pid::eqEnabled) > .5f && rawValue (pid::referenceBypass) <= .5f
+        && rawValue (pid::referenceAmount) > 0 && referenceSnapshot.read (r);
+}
+
+void MicForgeAudioProcessor::setDisplayedEqValue (const char* id, float value)
+{
+    if (! std::isfinite (value)) return;
+    auto* parameter = apvts.getParameter (id);
+    if (parameter == nullptr) return;
+
+    ReferenceSettings live;
+    const float amount = clampf (rawValue (pid::referenceAmount) * .01f, 0, 1);
+    if (amount > 0 && rawValue (pid::eqEnabled) > .5f && rawValue (pid::referenceBypass) <= .5f
+        && referenceSnapshot.read (live))
+    {
+        auto r = getReferencePlot();
+        r.freq = live.freq; r.q = live.q; r.gain = live.gain;
+        bool edited = false;
+        constexpr float lo[] { 60, 250, 1000, 4000 }, hi[] { 350, 1500, 6000, 16000 };
+        for (int i = 0; i < 4; ++i)
+        {
+            if (std::strcmp (id, pid::eqFreq[i]) == 0)
+            {
+                const float base = rawValue (pid::eqFreq[i]);
+                const float desired = std::log (std::max (value, 1.0f));
+                const float target = (desired - (1 - amount) * std::log (base)) / amount;
+                r.freq[i] = std::exp (clampf (target, std::log (lo[i]), std::log (hi[i])));
+                edited = true;
+            }
+            else if (std::strcmp (id, pid::eqGain[i]) == 0)
+            {
+                const float base = rawValue (pid::eqGain[i]);
+                r.gain[i] = clampf ((value - (1 - amount) * base) / amount, -12, 12);
+                edited = true;
+            }
+            else if (std::strcmp (id, pid::eqQ[i]) == 0)
+            {
+                const float base = rawValue (pid::eqQ[i]);
+                r.q[i] = clampf ((value - (1 - amount) * base) / amount, .3f, 5);
+                edited = true;
+            }
+        }
+        if (edited)
+        {
+            referenceEpoch->fetch_add (1);
+            setReferencePlot (r);
+            referenceSnapshot.publish (&r);
+            return;
+        }
+    }
+    parameter->beginChangeGesture();
+    parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    parameter->endChangeGesture();
+}
+
 ChainParams MicForgeAudioProcessor::readEffectiveParams (bool* active, ChainParams* base) const
 {
     auto p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
@@ -1212,6 +1276,22 @@ std::vector<float> MicForgeAudioProcessor::getLiveSessionWaveformMinMax (int buc
     return out;
 }
 
+MicForgeAudioProcessor::DynamicsHistory MicForgeAudioProcessor::getDynamicsHistory() const noexcept
+{
+    DynamicsHistory history;
+    const auto written = dynamicsWritten.load (std::memory_order_acquire);
+    history.count = (int) std::min<unsigned long long> (written, dynamicsHistorySize);
+    const auto first = written - (unsigned long long) history.count;
+    for (int i = 0; i < history.count; ++i)
+    {
+        const auto& frame = dynamicsFrames[(first + (unsigned long long) i) % dynamicsHistorySize];
+        history.frames[i] = { frame.input.load (std::memory_order_relaxed),
+                              frame.gate.load (std::memory_order_relaxed),
+                              frame.compressor.load (std::memory_order_relaxed) };
+    }
+    return history;
+}
+
 std::vector<float> MicForgeAudioProcessor::getLiveInputWaveformMinMax (int buckets) const
 {
     std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
@@ -1448,6 +1528,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         AutoEq::Settings settings;
         settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
         settings.freq = p.eqFreq; settings.gain = p.eqGain; settings.q = p.eqQ;
+        settings.extra = p.extraEq;
         e.process (audio, numSamples, settings);
         c.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
                      p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
@@ -1676,13 +1757,32 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         }
     }
 
+    // Downsample detector readings for the UI. No allocation or locking on the audio thread.
+    pendingDynamics.input = std::max (pendingDynamics.input, gainToDb (inPeak));
+    if (effective.gateEnabled) pendingDynamics.gate = std::max (pendingDynamics.gate, gate.getEnvelopeDb());
+    if (effective.compEnabled)
+        pendingDynamics.compressor = std::max (pendingDynamics.compressor,
+            referenceActive ? matchedCompressor.getInputPeakDb() : compressor.getInputPeakDb());
+    dynamicsSampleCount += numSamples;
+    while (dynamicsSampleCount >= dynamicsFrameSamples)
+    {
+        const auto index = dynamicsWritten.load (std::memory_order_relaxed);
+        auto& frame = dynamicsFrames[index % dynamicsHistorySize];
+        frame.input.store (pendingDynamics.input, std::memory_order_relaxed);
+        frame.gate.store (pendingDynamics.gate, std::memory_order_relaxed);
+        frame.compressor.store (pendingDynamics.compressor, std::memory_order_relaxed);
+        dynamicsWritten.store (index + 1, std::memory_order_release);
+        dynamicsSampleCount -= dynamicsFrameSamples;
+        pendingDynamics = {};
+    }
+
     // ---- meters ----
     float outPeak = 0.0f;
     for (int c = 0; c < numCh; ++c)
         outPeak = std::max (outPeak, buffer.getMagnitude (c, 0, numSamples));
     outputLevelDb.store (gainToDb (outPeak));
     gateOpen.store (gate.isOpen());
-    compGrDb.store (compressor.getGainReductionDb());
+    compGrDb.store (referenceActive ? matchedCompressor.getGainReductionDb() : compressor.getGainReductionDb());
     deessGrDb.store (deEsser.getGainReductionDb());
     limiterGrDb.store (limiter.getGainReductionDb());
 }

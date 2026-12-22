@@ -79,6 +79,10 @@ public:
     }
     juce::String exportReferenceProfile() const;
     bool importReferenceProfile (const juce::String&, juce::String& warning);
+    unsigned long long getReferenceRevision() const noexcept { return referenceSnapshot.getVersion(); }
+    micforge::ChainParams getDisplayedChainParams() const { return readEffectiveParams(); }
+    bool isEditingReferenceEq() const;
+    void setDisplayedEqValue (const char* id, float value);
 
     // ---- session recorder / audition (record raw input, compare raw vs processed) ----
     static constexpr double maxSessionSeconds = 60.0;
@@ -131,6 +135,15 @@ public:
     /** 2*buckets interleaved min/max of the most recent ~2 s of raw input, normalised. */
     std::vector<float> getLiveInputWaveformMinMax (int buckets) const;
 
+    static constexpr int dynamicsHistorySize = 256;
+    struct DynamicsFrame { float input = -120, gate = -120, compressor = -120; };
+    struct DynamicsHistory
+    {
+        std::array<DynamicsFrame, dynamicsHistorySize> frames {};
+        int count = 0;
+    };
+    DynamicsHistory getDynamicsHistory() const noexcept;
+
     // ---- meters ----
     float getInputLevelDb() const noexcept { return inputLevelDb.load(); }
     float getOutputLevelDb() const noexcept { return outputLevelDb.load(); }
@@ -165,7 +178,7 @@ private:
         std::atomic<float>* value = nullptr;
         float fallback = 0, minimum = 0, maximum = 1;
     };
-    std::array<RawParameter, 64> rawParameters {};
+    std::array<RawParameter, 96> rawParameters {};
     int rawParameterCount = 0;
     float rawValue (const char* id) const noexcept
     {
@@ -319,6 +332,16 @@ private:
     std::atomic<int> liveInputFilled { 0 };
     int silentSamples = 0;
     std::atomic<bool> inputSilent { false };
+
+    // Audio-thread writer, message-thread reader. One frame per 20 ms.
+    struct AtomicDynamicsFrame
+    {
+        std::atomic<float> input { -120 }, gate { -120 }, compressor { -120 };
+    };
+    std::array<AtomicDynamicsFrame, dynamicsHistorySize> dynamicsFrames;
+    std::atomic<unsigned long long> dynamicsWritten { 0 };
+    int dynamicsSampleCount = 0, dynamicsFrameSamples = 960;
+    DynamicsFrame pendingDynamics;
 
     // meters
     std::atomic<float> inputLevelDb { -120.0f }, outputLevelDb { -120.0f };

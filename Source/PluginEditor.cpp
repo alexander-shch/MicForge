@@ -1,4 +1,6 @@
 #include "PluginEditor.h"
+#include <cstring>
+#include <iterator>
 
 using namespace micforge;
 using namespace mfui;
@@ -57,6 +59,8 @@ juce::String formatSeconds (double seconds)
 uint64_t computeParameterSignature (MicForgeAudioProcessor& p)
 {
     uint64_t h = 1469598103934665603ull;
+    h ^= p.getReferenceRevision();
+    h *= 1099511628211ull;
     for (auto* param : p.getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
         {
@@ -333,6 +337,76 @@ void WaveformView::setFailureText (const juce::String& text)
     repaint();
 }
 
+namespace
+{
+struct ReferenceGraph
+{
+    juce::Rectangle<float> bounds;
+    std::array<juce::Rectangle<int>, 3> labels;
+    std::array<std::array<float, reference::bands>, 3> curves;
+    float low = -12, high = 12;
+
+    float y (float value) const
+    {
+        return bounds.getBottom() - bounds.getHeight() * (value - low) / (high - low);
+    }
+};
+
+ReferenceGraph makeReferenceGraph (const WaveformView& view, MicForgeAudioProcessor& proc,
+                                   const ReferenceSettings& plot)
+{
+    ReferenceGraph graph;
+    const auto inner = view.getLocalBounds().toFloat().reduced (8.0f, 10.0f);
+    graph.bounds = inner.reduced (12, 16);
+    graph.bounds.removeFromTop (14);
+    auto legend = inner.toNearestInt().reduced (8, 0).removeFromTop (16);
+    graph.labels[0] = legend.removeFromLeft (76);
+    graph.labels[1] = legend.removeFromLeft (48);
+    graph.labels[2] = legend.removeFromLeft (72);
+    graph.curves = { plot.targetShape, plot.sourceShape,
+                     predictReferenceEqShape (plot.sourceShape, proc.getDisplayedChainParams(), proc.getCurrentSampleRate()) };
+    for (const auto& curve : graph.curves)
+        for (float v : curve)
+        {
+            graph.low = std::min (graph.low, v - 2);
+            graph.high = std::max (graph.high, v + 2);
+        }
+    return graph;
+}
+}
+
+void WaveformView::mouseMove (const juce::MouseEvent& e)
+{
+    int next = -1;
+    const auto plot = proc.getReferencePlot();
+    if (referenceVisible && plot.hasPlot)
+    {
+        const auto graph = makeReferenceGraph (*this, proc, plot);
+        for (int i = 0; i < 3; ++i)
+            if (graph.labels[i].contains (e.getPosition())) next = i;
+        if (next < 0 && graph.bounds.getWidth() > 0 && graph.bounds.contains (e.position))
+        {
+            const float position = juce::jlimit (0.0f, (float) (reference::bands - 1),
+                (e.position.x - graph.bounds.getX()) / graph.bounds.getWidth() * (reference::bands - 1));
+            const int a = (int) position, b = std::min (a + 1, reference::bands - 1);
+            const float t = position - a;
+            float distance = 14.0f;
+            for (int i = 0; i < 3; ++i)
+            {
+                const float v = graph.curves[i][a] + t * (graph.curves[i][b] - graph.curves[i][a]);
+                const float d = std::abs (e.position.y - graph.y (v));
+                if (d < distance) { distance = d; next = i; }
+            }
+        }
+    }
+    if (next != hoveredCurve) { hoveredCurve = next; repaint(); }
+}
+
+void WaveformView::mouseExit (const juce::MouseEvent&)
+{
+    if (hoveredCurve != -1) { hoveredCurve = -1; repaint(); }
+}
+
 void WaveformView::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
@@ -429,36 +503,29 @@ void WaveformView::paint (juce::Graphics& g)
     const auto& plot = proc.getReferencePlot();
     if (referenceVisible && plot.hasPlot)
     {
-        auto graph = inner.reduced (12, 16);
-        graph.removeFromTop (14);
+        const auto graph = makeReferenceGraph (*this, proc, plot);
         g.setFont (uiFont (11.0f));
-        auto legend = inner.toNearestInt().reduced (8, 0).removeFromTop (16);
-        g.setColour (kAmber);
-        g.drawText ("Reference", legend.removeFromLeft (76), juce::Justification::centredLeft, false);
-        g.setColour (kTextDim);
-        g.drawText ("Input", legend.removeFromLeft (48), juce::Justification::centredLeft, false);
-        g.setColour (kTeal);
-        g.drawText ("Fitted EQ", legend.removeFromLeft (72), juce::Justification::centredLeft, false);
-        float lo = 0, hi = 0;
-        for (int i = 0; i < 20; ++i)
-            for (float v : { plot.sourceShape[i], plot.targetShape[i], plot.fittedShape[i] })
-            { lo = std::min (lo, v); hi = std::max (hi, v); }
-        lo = std::min (-12.0f, lo - 2); hi = std::max (12.0f, hi + 2);
-        auto drawCurve = [&] (const std::array<float, 20>& values, juce::Colour colour)
+        const std::array<juce::Colour, 3> colours { kAmber, kTextDim, kTeal };
+        const std::array<const char*, 3> names { "Reference", "Input", "After EQ" };
+        for (int i = 0; i < 3; ++i)
+        {
+            g.setColour (colours[i].withMultipliedAlpha (hoveredCurve < 0 || hoveredCurve == i ? 1.0f : .45f));
+            g.drawText (names[i], graph.labels[i], juce::Justification::centredLeft, false);
+        }
+        auto drawCurve = [&] (int index)
         {
             juce::Path path;
-            for (int i = 0; i < 20; ++i)
+            for (int i = 0; i < reference::bands; ++i)
             {
-                float x = graph.getX() + graph.getWidth() * (float) i / 19;
-                float y = graph.getBottom() - graph.getHeight() * (values[i] - lo) / (hi - lo);
+                float x = graph.bounds.getX() + graph.bounds.getWidth() * (float) i / (reference::bands - 1);
+                float y = graph.y (graph.curves[index][i]);
                 if (i == 0) path.startNewSubPath (x, y); else path.lineTo (x, y);
             }
-            g.setColour (colour);
-            g.strokePath (path, juce::PathStrokeType (1.8f));
+            g.setColour (colours[index].withMultipliedAlpha (hoveredCurve < 0 || hoveredCurve == index ? 1.0f : .3f));
+            g.strokePath (path, juce::PathStrokeType (hoveredCurve == index ? 3.2f : 1.8f));
         };
-        drawCurve (plot.sourceShape, kTextDim);
-        drawCurve (plot.targetShape, kAmber);
-        drawCurve (plot.fittedShape, kTeal);
+        for (int i : { 1, 0, 2 }) if (i != hoveredCurve) drawCurve (i);
+        if (hoveredCurve >= 0) drawCurve (hoveredCurve);
         return;
     }
 
@@ -469,6 +536,67 @@ void WaveformView::paint (juce::Graphics& g)
         g.setFont (uiFont (12.5f));
         g.drawFittedText (failureText, inner.toNearestInt().reduced (24, 12),
                           juce::Justification::centred, 2);
+        return;
+    }
+
+    if (dynamicsVisible)
+    {
+        const auto params = proc.getDisplayedChainParams();
+        const auto history = proc.getDynamicsHistory();
+        const bool gateOn = ! compareBefore && params.gateEnabled;
+        const bool compOn = ! compareBefore && params.compEnabled;
+        const juce::Colour gateColour = kAmber, compColour (0xffb49aff);
+        auto graph = inner.reduced (0, 3);
+        graph.removeFromTop (22);
+        graph.removeFromLeft (42);
+        graph.removeFromRight (10);
+        graph.removeFromBottom (12);
+        if (graph.getHeight() < 15) return;
+        auto y = [&] (float db) { return graph.getBottom() - graph.getHeight() * juce::jlimit (0.0f, 1.0f, (db + 80) / 80); };
+        g.setFont (uiFont (10.0f));
+        for (int db : { 0, -20, -40, -60, -80 })
+        {
+            const float py = y ((float) db);
+            g.setColour (kTrack);
+            g.drawHorizontalLine ((int) py, graph.getX(), graph.getRight());
+            g.setColour (kTextDim);
+            g.drawText (juce::String (db), (int) inner.getX(), (int) py - 7, 36, 14,
+                        juce::Justification::centredRight, false);
+        }
+        auto legend = inner.toNearestInt().reduced (3, 0).removeFromTop (19);
+        auto label = [&] (const juce::String& text, int width, juce::Colour colour)
+        {
+            g.setColour (colour);
+            g.drawText (text, legend.removeFromLeft (width), juce::Justification::centredLeft, false);
+        };
+        label ("Input peak", 102, kTeal);
+        if (gateOn) label ("Gate " + juce::String (params.gateThresholdDb, 1) + " dB", 145, gateColour);
+        if (compOn) label ("Comp " + juce::String (params.compThresholdDb, 1) + " dB", 150, compColour);
+        if (compOn) label ("GR " + juce::String (proc.getCompGrDb(), 1) + " dB", 100, compColour);
+        if (gateOn || compOn) label ("Dotted = threshold", 165, kTextDim);
+
+        auto trace = [&] (int channel, juce::Colour colour)
+        {
+            juce::Path path;
+            bool started = false;
+            for (int i = 0; i < history.count; ++i)
+            {
+                const auto& f = history.frames[i];
+                const float db = channel == 0 ? f.input : channel == 1 ? f.gate : f.compressor;
+                if (! std::isfinite (db) || db <= -80) { started = false; continue; }
+                const float x = graph.getRight() - graph.getWidth() * (history.count - 1 - i)
+                                                    / (MicForgeAudioProcessor::dynamicsHistorySize - 1);
+                if (! started) { path.startNewSubPath (x, y (db)); started = true; }
+                else path.lineTo (x, y (db));
+            }
+            g.setColour (colour.withAlpha (.9f));
+            g.strokePath (path, juce::PathStrokeType (1.7f));
+        };
+        trace (0, kTeal);
+        if (gateOn) trace (1, gateColour);
+        if (compOn) trace (2, compColour);
+        if (gateOn) drawDashedLine (g, graph.getX(), graph.getRight(), y (params.gateThresholdDb), 3, 4, 1.5f, gateColour);
+        if (compOn) drawDashedLine (g, graph.getX(), graph.getRight(), y (params.compThresholdDb), 3, 4, 1.5f, compColour);
         return;
     }
 
@@ -529,26 +657,6 @@ void WaveformView::paint (juce::Graphics& g)
         g.fillRect (x, yTop, barW, std::max (1.0f, yBot - yTop));
     }
 
-    // gate threshold overlay (dB scale between -60 dBFS and the captured peak)
-    if (result->peakDb > -59.0f)
-    {
-        const float span = std::max (1.0f, result->peakDb + 60.0f);
-        const float frac = juce::jlimit (0.0f, 1.0f, (result->values.gateThresholdDb + 60.0f) / span);
-        const float y = centreY - frac * ampH;
-        drawDashedLine (g, inner.getX(), inner.getRight(), y, 5.0f, 4.0f, 1.3f, kAmber.withAlpha (0.85f));
-
-        const juce::String label = "Gate " + juce::String (result->values.gateThresholdDb, 1) + " dBFS";
-        const auto pillFont = uiFont (10.5f, true);
-        const float tw = textW (pillFont, label);
-        const auto pill = juce::Rectangle<float> (bounds.getRight() - 12.0f - tw - 18.0f, bounds.getY() + 9.0f, tw + 18.0f, 22.0f);
-        g.setColour (kAmberBg);
-        g.fillRoundedRectangle (pill, 5.0f);
-        g.setColour (kAmberBorder);
-        g.drawRoundedRectangle (pill, 5.0f, 1.0f);
-        g.setColour (kAmber);
-        g.setFont (pillFont);
-        g.drawText (label, pill, juce::Justification::centred, false);
-    }
 }
 
 //==============================================================================
@@ -583,9 +691,29 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
 
     curveButton.setButtonText ("Curve");
     curveButton.setClickingTogglesState (true);
-    curveButton.setTooltip ("Show reference, input and fitted EQ curves after matching.");
-    curveButton.onClick = [this] { wave.showReference (curveButton.getToggleState()); };
+    curveButton.setTooltip ("Show reference, input and live predicted EQ response after matching.");
+    curveButton.onClick = [this]
+    {
+        const bool show = curveButton.getToggleState();
+        dynamicsButton.setToggleState (! show, juce::dontSendNotification);
+        wave.showDynamics (! show);
+        wave.showReference (show);
+    };
     addAndMakeVisible (curveButton);
+
+    dynamicsButton.setButtonText ("Dynamics");
+    dynamicsButton.setToggleState (true, juce::dontSendNotification);
+    dynamicsButton.setTooltip ("Live input peak, gate sidechain envelope and compressor input peak. Dotted lines mark active thresholds.");
+    dynamicsButton.onClick = [this]
+    {
+        if (dynamicsButton.getToggleState())
+        {
+            curveButton.setToggleState (false, juce::dontSendNotification);
+            wave.showReference (false);
+        }
+        wave.showDynamics (dynamicsButton.getToggleState());
+    };
+    addAndMakeVisible (dynamicsButton);
 
     profileButton.setButtonText ("Profile");
     profileButton.setTooltip ("Load or save a reference profile");
@@ -620,7 +748,7 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
     addAndMakeVisible (matchButton);
 
     static const int secs[] = { 5, 8, 10, 12, 15 };
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < (int) std::size (secs); ++i)
         captureCombo.addItem (juce::String (secs[i]) + " s", i + 1);
     captureCombo.setJustificationType (juce::Justification::centred);
     captureCombo.setWantsKeyboardFocus (false);
@@ -673,6 +801,7 @@ void AnalyzerCard::resized()
     profileButton.setBounds (466, 18, 64, 28);
     amountSlider.setBounds (536, 18, std::max (80, getWidth()-536-96), 28);
     bypassMatch.setBounds (getWidth()-88, 18, 76, 28);
+    dynamicsButton.setBounds (142, 59, 120, 22);
 
     const int statsH = 56;
     wave.setBounds (16, 84, getWidth() - 32, std::max (80, getHeight() - 84 - 16 - statsH - 8));
@@ -712,6 +841,7 @@ void AnalyzerCard::setRecording (bool rec, float p)
 void AnalyzerCard::setCompare (bool before)
 {
     beforeMode = before;
+    wave.setCompareBefore (before);
     if (beforeBtn.getToggleState() != before)
         beforeBtn.setToggleState (before, juce::dontSendNotification);
     if (afterBtn.getToggleState() != ! before)
@@ -729,7 +859,7 @@ void AnalyzerCard::tickRecording()
 
 void AnalyzerCard::tickLive()
 {
-    if (! recording && (result == nullptr || ! result->valid))
+    if (! recording && (wave.isDynamicsVisible() || result == nullptr || ! result->valid))
         wave.repaint();
 }
 
@@ -738,7 +868,7 @@ void AnalyzerCard::syncFromParameters()
     static const int secs[] = { 5, 8, 10, 12, 15 };
     const int current = (int) std::round (proc.getAPVTS().getRawParameterValue (pid::calSeconds)->load());
     int bestId = 2, bestDiff = 1000;
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < (int) std::size (secs); ++i)
     {
         const int d = std::abs (secs[i] - current);
         if (d < bestDiff) { bestDiff = d; bestId = i + 1; }
@@ -1293,7 +1423,31 @@ void ChainCard::paint (juce::Graphics& g)
 //==============================================================================
 namespace
 {
-const char* eqNodeFrequency (int i) { return i == 0 ? pid::eqHpfFreq : pid::eqFreq[i-1]; }
+const char* eqNodeFrequency (int i)
+{ return i == 0 ? pid::eqHpfFreq : i <= 4 ? pid::eqFreq[i-1] : pid::extraEqFreq[i-5]; }
+const char* eqNodeGain (int i) { return i <= 4 ? pid::eqGain[i-1] : pid::extraEqGain[i-5]; }
+const char* eqNodeQ (int i) { return i <= 4 ? pid::eqQ[i-1] : pid::extraEqQ[i-5]; }
+
+struct EqRegion
+{
+    float low, high;
+    const char* name;
+    const char* range;
+    const char* description;
+    juce::uint32 colour;
+};
+
+// Approximate listening regions, used only for the visual guide.
+constexpr std::array<EqRegion, 8> eqRegions {{
+    { 20, 80, "Rumble", "20-80 Hz", "Low vibration and handling noise.", 0xff7798df },
+    { 80, 250, "Warmth", "80-250 Hz", "Low-end body and warmth.", 0xff6faee2 },
+    { 250, 500, "Boxiness", "250-500 Hz", "A hollow or boxy low-mid sound.", 0xff58c1ce },
+    { 500, 1000, "Nasal", "500-1k Hz", "Nose-like midrange resonance.", 0xff58c6a5 },
+    { 1000, 2000, "Clarity", "1-2k Hz", "Speech definition and articulation.", 0xff82c887 },
+    { 2000, 5000, "Presence", "2-5k Hz", "Forwardness and speech presence.", 0xffc6c56a },
+    { 5000, 10000, "Sibilance", "5-10k Hz", "S and sh sounds, brightness and harshness.", 0xffe6a668 },
+    { 10000, 20000, "Air", "10-20k Hz", "High-frequency openness and air.", 0xffdf87a8 }
+}};
 }
 
 VisualEq::VisualEq (MicForgeAudioProcessor& p) : proc (p)
@@ -1313,6 +1467,25 @@ VisualEq::VisualEq (MicForgeAudioProcessor& p) : proc (p)
     setup (frequency, frequencyLabel, "Frequency");
     setup (gain, gainLabel, "Level");
     setup (width, widthLabel, "Width (Q)");
+    frequency.onValueChange = [this] { setNodeValue (eqNodeFrequency (selected), (float) frequency.getValue()); };
+    gain.onValueChange = [this] { if (selected > 0) setNodeValue (eqNodeGain (selected), (float) gain.getValue()); };
+    width.onValueChange = [this] { if (selected > 0) setNodeValue (eqNodeQ (selected), (float) width.getValue()); };
+    const std::array<const char*, 7> names { "High-pass", "1 - Low", "2 - Low mid", "3 - Presence", "4 - High", "5 - Mid bell", "6 - High shelf" };
+    for (int i = 0; i < (int) names.size(); ++i) bandSelector.addItem (names[i], i+1);
+    bandSelector.onChange = [this] { if (bandSelector.getSelectedId() > 0) selectBand (bandSelector.getSelectedId()-1); };
+    addAndMakeVisible (bandSelector);
+    extraEnabled.setButtonText ("Enabled");
+    extraEnabled.onClick = [this]
+    {
+        if (selected < 5) return;
+        if (auto* p = proc.getAPVTS().getParameter (pid::extraEqEnabled[selected-5]))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (extraEnabled.getToggleState() ? 1.0f : 0.0f);
+            p->endChangeGesture();
+        }
+    };
+    addAndMakeVisible (extraEnabled);
     hint.setText ("Drag a dot to shape the sound. Width controls how much of the spectrum it affects.", juce::dontSendNotification);
     hint.setFont (uiFont (11));
     hint.setColour (juce::Label::textColourId, kTextDim);
@@ -1323,31 +1496,70 @@ VisualEq::VisualEq (MicForgeAudioProcessor& p) : proc (p)
 
 float VisualEq::value (const char* id) const
 {
+    const auto p = proc.getDisplayedChainParams();
+    for (int i = 0; i < 4; ++i)
+    {
+        if (std::strcmp (id, pid::eqFreq[i]) == 0) return p.eqFreq[i];
+        if (std::strcmp (id, pid::eqGain[i]) == 0) return p.eqGain[i];
+        if (std::strcmp (id, pid::eqQ[i]) == 0) return p.eqQ[i];
+    }
     return proc.getAPVTS().getRawParameterValue (id)->load();
 }
 
 void VisualEq::selectBand (int band)
 {
-    selected = juce::jlimit (0, 4, band);
-    frequencyAttach.reset(); gainAttach.reset(); widthAttach.reset();
+    selected = juce::jlimit (0, 6, band);
+    bandSelector.setSelectedId (selected + 1, juce::dontSendNotification);
+    extraEnabled.setVisible (selected >= 5);
+    if (selected >= 5) extraEnabled.setToggleState (value (pid::extraEqEnabled[selected-5]) > .5f, juce::dontSendNotification);
     auto& state = proc.getAPVTS();
-    frequencyAttach = std::make_unique<Attachment> (state, eqNodeFrequency (selected), frequency);
+    auto configure = [&] (juce::Slider& slider, const char* id)
+    {
+        if (auto* p = state.getParameter (id))
+        {
+            const auto& range = p->getNormalisableRange();
+            slider.setRange (range.start, range.end, range.interval);
+            slider.setSkewFactor (range.skew);
+            slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+            slider.setValue (value (id), juce::dontSendNotification);
+        }
+    };
+    configure (frequency, eqNodeFrequency (selected));
     frequency.setTextValueSuffix (" Hz");
     gain.setVisible (selected != 0); gainLabel.setVisible (selected != 0);
     width.setVisible (selected != 0); widthLabel.setVisible (selected != 0);
     if (selected != 0)
     {
-        gainAttach = std::make_unique<Attachment> (state, pid::eqGain[selected-1], gain);
-        widthAttach = std::make_unique<Attachment> (state, pid::eqQ[selected-1], width);
+        configure (gain, eqNodeGain (selected));
+        configure (width, eqNodeQ (selected));
         gain.setTextValueSuffix (" dB");
     }
+    resized();
     repaint();
+}
+
+void VisualEq::enableSelectedExtra()
+{
+    if (selected < 5 || value (pid::extraEqEnabled[selected-5]) > .5f) return;
+    if (auto* p = proc.getAPVTS().getParameter (pid::extraEqEnabled[selected-5]))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (1);
+        p->endChangeGesture();
+        extraEnabled.setToggleState (true, juce::dontSendNotification);
+    }
+}
+
+void VisualEq::setNodeValue (const char* id, float v)
+{
+    enableSelectedExtra();
+    proc.setDisplayedEqValue (id, v);
 }
 
 juce::Rectangle<float> VisualEq::plotBounds() const
 {
-    return { 32.0f, 10.0f, std::max (20.0f, (float) getWidth() - 42.0f),
-             std::max (40.0f, (float) getHeight() - 135.0f) };
+    return { 32.0f, 42.0f, std::max (20.0f, (float) getWidth() - 42.0f),
+             std::max (40.0f, (float) getHeight() - 167.0f) };
 }
 float VisualEq::xForHz (float hz) const
 {
@@ -1370,6 +1582,27 @@ void VisualEq::paint (juce::Graphics& g)
     auto b = plotBounds();
     g.setColour (kInset);
     g.fillRoundedRectangle (b, 5);
+    for (int i = 0; i < (int) eqRegions.size(); ++i)
+    {
+        const auto& region = eqRegions[i];
+        const juce::Colour colour (region.colour);
+        const float left = xForHz (region.low), right = xForHz (region.high);
+        g.setColour (colour.withAlpha (hoveredRegion == i ? .12f : .045f));
+        g.fillRect (left, b.getY(), right - left, b.getHeight());
+        const juce::Rectangle<float> strip (left + 1, 1, std::max (0.0f, right - left - 2), 32);
+        g.setColour (colour.withAlpha (hoveredRegion == i ? .36f : .18f));
+        g.fillRoundedRectangle (strip, 3);
+        g.setColour (colour);
+        g.fillRect (strip.getX() + 2, strip.getY(), std::max (0.0f, strip.getWidth() - 4), 2.0f);
+        g.setFont (uiFont (11.0f, true));
+        g.setColour (kText);
+        g.drawFittedText (region.name, strip.toNearestInt().withTrimmedTop (3).withHeight (15),
+                          juce::Justification::centred, 1, .8f);
+        g.setFont (uiFont (9.5f));
+        g.setColour (kTextSoft);
+        g.drawFittedText (region.range, strip.toNearestInt().withTrimmedTop (18).withHeight (13),
+                          juce::Justification::centred, 1, .8f);
+    }
     g.setFont (uiFont (10));
     for (float db : { -12.0f, -6.0f, 0.0f, 6.0f, 12.0f })
     {
@@ -1389,10 +1622,14 @@ void VisualEq::paint (juce::Graphics& g)
         g.drawText (label, (int)x - 17, (int)b.getBottom() + 2, 34, 14, juce::Justification::centred, false);
     }
     const double sr = std::max (22050.0, proc.getCurrentSampleRate());
-    std::array<micforge::Biquad, 5> filters;
+    std::array<micforge::Biquad, 7> filters;
     filters[0].setHPF (sr, value (pid::eqHpfFreq));
     for (int i = 0; i < 4; ++i)
         filters[i+1].setPeak (sr, value (pid::eqFreq[i]), value (pid::eqGain[i]), value (pid::eqQ[i]));
+    if (value (pid::extraEqEnabled[0]) > .5f)
+        filters[5].setPeak (sr, value (pid::extraEqFreq[0]), value (pid::extraEqGain[0]), value (pid::extraEqQ[0]));
+    if (value (pid::extraEqEnabled[1]) > .5f)
+        filters[6].setHighShelf (sr, value (pid::extraEqFreq[1]), value (pid::extraEqGain[1]), value (pid::extraEqQ[1]));
     juce::Path curve;
     for (int n = 0; n <= (int)b.getWidth(); ++n)
     {
@@ -1408,11 +1645,12 @@ void VisualEq::paint (juce::Graphics& g)
     bool enabled = value (pid::eqEnabled) > .5f;
     g.setColour (enabled ? kTeal : kTextMuted);
     g.strokePath (curve, juce::PathStrokeType (2.2f));
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         float x = xForHz (value (eqNodeFrequency (i)));
-        float y = yForDb (i == 0 ? -3.0f : value (pid::eqGain[i-1]));
-        g.setColour (i == selected ? kAmber : kTeal);
+        float y = yForDb (i == 0 ? -3.0f : value (eqNodeGain (i)));
+        const bool active = i < 5 || value (pid::extraEqEnabled[i-5]) > .5f;
+        g.setColour (! active ? kTextMuted : i == selected ? kAmber : kTeal);
         g.fillEllipse (x-9, y-9, 18, 18);
         g.setColour (kDark);
         g.setFont (uiFont (10, true));
@@ -1423,8 +1661,10 @@ void VisualEq::paint (juce::Graphics& g)
 void VisualEq::resized()
 {
     int y = (int) plotBounds().getBottom() + 19;
-    hint.setBounds (4, y, getWidth()-8, 17);
-    y += 18;
+    bandSelector.setBounds (4, y, 132, 22);
+    extraEnabled.setBounds (140, y, 88, 22);
+    hint.setBounds (selected >= 5 ? 232 : 140, y, std::max (20, getWidth() - (selected >= 5 ? 236 : 144)), 22);
+    y += 22;
     auto row = [&] (juce::Label& label, juce::Slider& slider)
     {
         label.setBounds (5, y, 85, 25);
@@ -1434,25 +1674,35 @@ void VisualEq::resized()
     row (frequencyLabel, frequency); row (gainLabel, gain); row (widthLabel, width);
 }
 
+void VisualEq::mouseMove (const juce::MouseEvent& e)
+{
+    int next = -1;
+    if (e.position.y >= 0 && e.position.y <= 33)
+        for (int i = 0; i < (int) eqRegions.size(); ++i)
+            if (e.position.x >= xForHz (eqRegions[i].low) && e.position.x <= xForHz (eqRegions[i].high))
+            { next = i; break; }
+    if (next != hoveredRegion) { hoveredRegion = next; repaint(); }
+}
+
+void VisualEq::mouseExit (const juce::MouseEvent&)
+{
+    if (hoveredRegion >= 0) { hoveredRegion = -1; repaint(); }
+}
+
 void VisualEq::mouseDown (const juce::MouseEvent& e)
 {
     if (! plotBounds().contains (e.position)) return;
     int nearest = 0;
     float dist = 1.0e9f;
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         juce::Point<float> pt (xForHz (value (eqNodeFrequency (i))),
-                               yForDb (i == 0 ? -3.0f : value (pid::eqGain[i-1])));
+                               yForDb (i == 0 ? -3.0f : value (eqNodeGain (i))));
         float d = pt.getDistanceFrom (e.position);
         if (d < dist) { dist = d; nearest = i; }
     }
     selectBand (nearest);
     if (dist > 28) return;
-    auto& state = proc.getAPVTS();
-    dragParams.clear();
-    dragParams.push_back (state.getParameter (eqNodeFrequency (selected)));
-    if (selected != 0) dragParams.push_back (state.getParameter (pid::eqGain[selected-1]));
-    for (auto* p : dragParams) p->beginChangeGesture();
     dragging = true;
 }
 
@@ -1460,25 +1710,19 @@ void VisualEq::setFromPoint (juce::Point<float> pt)
 {
     auto b = plotBounds();
     float db = 12.0f - 24.0f * (pt.y - b.getY()) / b.getHeight();
-    auto set = [] (juce::RangedAudioParameter* p, float v)
-    {
-        p->setValueNotifyingHost (p->convertTo0to1 (v));
-    };
-    if (! dragParams.empty()) set (dragParams[0], hzForX (pt.x));
-    if (dragParams.size() > 1) set (dragParams[1], db);
+    setNodeValue (eqNodeFrequency (selected), hzForX (pt.x));
+    if (selected > 0) setNodeValue (eqNodeGain (selected), db);
     repaint();
 }
 void VisualEq::mouseDrag (const juce::MouseEvent& e) { if (dragging) setFromPoint (e.position); }
 void VisualEq::mouseUp (const juce::MouseEvent&)
 {
-    if (dragging) for (auto* p : dragParams) p->endChangeGesture();
     dragging = false;
-    dragParams.clear();
 }
 void VisualEq::timerCallback()
 {
     if (! isShowing()) return;
-    std::array<float, 13> current {};
+    std::array<float, 22> current {};
     current[0] = value (pid::eqHpfFreq);
     for (int i = 0; i < 4; ++i)
     {
@@ -1486,6 +1730,26 @@ void VisualEq::timerCallback()
         current[2+i*3] = value (pid::eqGain[i]);
         current[3+i*3] = value (pid::eqQ[i]);
     }
+    for (int i = 0; i < 2; ++i)
+    {
+        current[13+i*4] = value (pid::extraEqEnabled[i]);
+        current[14+i*4] = value (pid::extraEqFreq[i]);
+        current[15+i*4] = value (pid::extraEqGain[i]);
+        current[16+i*4] = value (pid::extraEqQ[i]);
+    }
+    current[21] = value (pid::eqEnabled);
+    frequency.setValue (value (eqNodeFrequency (selected)), juce::dontSendNotification);
+    if (selected > 0)
+    {
+        gain.setValue (value (eqNodeGain (selected)), juce::dontSendNotification);
+        width.setValue (value (eqNodeQ (selected)), juce::dontSendNotification);
+    }
+    if (selected >= 5)
+        extraEnabled.setToggleState (value (pid::extraEqEnabled[selected-5]) > .5f, juce::dontSendNotification);
+    hint.setText (hoveredRegion >= 0 ? juce::String (eqRegions[hoveredRegion].name) + ": " + eqRegions[hoveredRegion].description
+                  : proc.isEditingReferenceEq() ? "Editing matched EQ. Run Reference Match again to replace these adjustments."
+                                             : "Drag a dot to shape the sound. Frequency regions are approximate.",
+                  juce::dontSendNotification);
     if (current != lastValues) { lastValues = current; repaint(); }
 }
 
@@ -1655,16 +1919,21 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
 {
     setLookAndFeel (&lnf);
 
-    badgeButton.setButtonText ("VST3 / AU");
-    badgeButton.fill = kCard;
-    badgeButton.border = kCardBorder;
-    badgeButton.textColour = kTextDim;
-    badgeButton.radius = 8.0f;
-    badgeButton.fontSize = 10.0f;
-    badgeButton.kerning = 0.12f;
-    badgeButton.setInterceptsMouseClicks (false, false);
-    badgeButton.setWantsKeyboardFocus (false);
-    addAndMakeVisible (badgeButton);
+    helpButton.setButtonText ("Help");
+    helpButton.fill = kCard;
+    helpButton.border = kCardBorder;
+    helpButton.textColour = kText;
+    helpButton.radius = 9.0f;
+    helpButton.fontSize = 13.0f;
+    helpButton.setTooltip ("Open the MicForge user guide on GitHub");
+    helpButton.onClick = []
+    {
+        const juce::URL guide ("https://github.com/alexander-shch/MicForge/blob/main/docs/USER_GUIDE.md");
+        if (! guide.launchInDefaultBrowser())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "MicForge Help", "Could not open the browser. Visit " + guide.toString (false));
+    };
+    addAndMakeVisible (helpButton);
 
     resetButton.setButtonText ("Reset");
     resetButton.fill = juce::Colour (0xFF18222B);
@@ -1867,6 +2136,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
             processor.collectSessionRefresh();
 
         const uint64_t sig = computeParameterSignature (processor);
+        if (sig != paramSignature) analyzer.refreshReference();
         if (processor.hasSession() && ! processor.isSessionRecording())
         {
             if (sig != paramSignature)
@@ -2082,7 +2352,7 @@ void MicForgeAudioProcessorEditor::resized()
     right -= 72 + 8;
     referenceButton.setBounds (right - 116, topY, 116, btnH);
     right -= 116 + 8;
-    badgeButton.setBounds (right - 92, topY + 1, 92, 38);
+    helpButton.setBounds (right - 92, topY, 92, btnH);
 
     area.removeFromTop (92);
     footer.setBounds (area.removeFromBottom (34));

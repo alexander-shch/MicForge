@@ -25,6 +25,10 @@ inline constexpr const char* eqHpfFreq = "eqHpfFreq";
 inline constexpr const char* eqFreq[4] = { "eq1Freq", "eq2Freq", "eq3Freq", "eq4Freq" };
 inline constexpr const char* eqGain[4] = { "eq1Gain", "eq2Gain", "eq3Gain", "eq4Gain" };
 inline constexpr const char* eqQ[4] = { "eq1Q", "eq2Q", "eq3Q", "eq4Q" };
+inline constexpr const char* extraEqEnabled[2] = { "eq5Enabled", "eq6Enabled" };
+inline constexpr const char* extraEqFreq[2] = { "eq5Freq", "eq6Freq" };
+inline constexpr const char* extraEqGain[2] = { "eq5Gain", "eq6Gain" };
+inline constexpr const char* extraEqQ[2] = { "eq5Q", "eq6Q" };
 inline constexpr const char* compEnabled = "compEnabled";
 inline constexpr const char* compThreshold = "compThreshold";
 inline constexpr const char* compRatio = "compRatio";
@@ -175,6 +179,16 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     addBool (pid::monitorEnabled, "Live Monitor", true);
     addFloat (pid::referenceAmount, "Reference Match Amount", 0.0f, 100.0f, 100.0f, 0.1f, "%");
     addBool (pid::referenceBypass, "Bypass Reference Match", false);
+
+    // Append new parameters to preserve existing host parameter indices.
+    addBool (pid::extraEqEnabled[0], "EQ 5 Mid Enabled", false);
+    addFloat (pid::extraEqFreq[0], "EQ 5 Mid Frequency", 500, 1500, 850, 1, "Hz");
+    addFloat (pid::extraEqGain[0], "EQ 5 Mid Gain", -12, 12, 0, .1f, "dB");
+    addFloat (pid::extraEqQ[0], "EQ 5 Mid Q", .3f, 5, 1, .01f, "");
+    addBool (pid::extraEqEnabled[1], "EQ 6 High Shelf Enabled", false);
+    addFloat (pid::extraEqFreq[1], "EQ 6 High Shelf Frequency", 6000, 16000, 10000, 1, "Hz");
+    addFloat (pid::extraEqGain[1], "EQ 6 High Shelf Gain", -12, 12, 0, .1f, "dB");
+    addFloat (pid::extraEqQ[1], "EQ 6 High Shelf Q", .5f, 1.2f, .707f, .001f, "");
 
     return { params.begin(), params.end() };
 }

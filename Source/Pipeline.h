@@ -26,6 +26,7 @@ struct ChainParams
     std::array<float, 4> eqFreq { 180.0f, 450.0f, 2800.0f, 8000.0f };
     std::array<float, 4> eqGain { 0.0f, 0.0f, 0.0f, 0.0f };
     std::array<float, 4> eqQ { 1.0f, 1.2f, 1.0f, 0.8f };
+    ExtraEqBands extraEq;
 
     bool compEnabled = true;
     float compThresholdDb = -20.0f, compRatio = 3.0f, compAttackMs = 20.0f;
@@ -86,6 +87,13 @@ struct ChainParams
             p.eqGain[(size_t) i] = get (pid::eqGain[i]);
             p.eqQ[(size_t) i] = get (pid::eqQ[i]);
         }
+        for (int i = 0; i < 2; ++i)
+        {
+            p.extraEq.enabled[i] = get (pid::extraEqEnabled[i]) > .5f;
+            p.extraEq.freq[i] = get (pid::extraEqFreq[i]);
+            p.extraEq.gain[i] = get (pid::extraEqGain[i]);
+            p.extraEq.q[i] = get (pid::extraEqQ[i]);
+        }
 
         p.compEnabled = get (pid::compEnabled) > 0.5f;
         p.compThresholdDb = get (pid::compThreshold);
@@ -135,6 +143,11 @@ inline ChainParams safeChainParams (ChainParams p)
         p.eqGain[i] = safe (p.eqGain[i], d.eqGain[i], -12, 12);
         p.eqQ[i] = safe (p.eqQ[i], d.eqQ[i], .3f, 5);
     }
+    p.extraEq.freq[0] = safe (p.extraEq.freq[0], d.extraEq.freq[0], 500, 1500);
+    p.extraEq.freq[1] = safe (p.extraEq.freq[1], d.extraEq.freq[1], 6000, 16000);
+    for (int i = 0; i < 2; ++i) p.extraEq.gain[i] = safe (p.extraEq.gain[i], 0, -12, 12);
+    p.extraEq.q[0] = safe (p.extraEq.q[0], 1, .3f, 5);
+    p.extraEq.q[1] = safe (p.extraEq.q[1], .707f, .5f, 1.2f);
     p.compThresholdDb = safe (p.compThresholdDb, d.compThresholdDb, -60, 0);
     p.compRatio = safe (p.compRatio, d.compRatio, 1, 10);
     p.compAttackMs = safe (p.compAttackMs, d.compAttackMs, .5f, 100);
@@ -260,6 +273,7 @@ struct Pipeline
         eqs.freq = p.eqFreq;
         eqs.gain = p.eqGain;
         eqs.q = p.eqQ;
+        eqs.extra = p.extraEq;
         eq.process (buffer, numSamples, eqs);
 
         compressor.setParams (p.compEnabled, p.compThresholdDb, p.compRatio,

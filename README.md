@@ -4,6 +4,9 @@ All-in-one voice processor VST3/AU for microphone channels (Elgato Wave Link, DA
 One plugin replaces gate + noise reduction + EQ + compressor + de-esser + limiter and
 auto-tunes itself from an 8 second voice calibration.
 
+See the [MicForge user guide](docs/USER_GUIDE.md) for a walkthrough of the controls,
+visualizations, Reference Match and troubleshooting.
+
 ## Reference-guided tuning
 
 Reference Match uses a clean mono recording to suggest EQ and dynamics settings for
@@ -17,11 +20,17 @@ chain. Profiles can be saved and loaded as versioned JSON.
 ## Signal chain
 
 ```
-Input -> Input Trim -> Pre-Open Gate -> Spectral Denoise -> EQ (HPF + 4 peaking bands)
+Input -> Input Trim -> Pre-Open Gate -> Spectral Denoise -> EQ (HPF + 4 peaking bands + optional mid bell and high shelf)
       -> Compressor -> De-Esser -> Output Trim -> Lookahead Limiter -> Output
 ```
 
 Everything is bypassable per module; every auto value can be tweaked by hand afterwards.
+
+The **Dynamics** view in the input analyzer shows live input peak, the gate
+sidechain envelope, and compressor input peak on a dBFS scale. Dotted lines mark
+the thresholds of enabled processors. The compressor readout shows gain reduction.
+Turn Dynamics off to return to the waveform. The EQ runs before the compressor
+so EQ cuts and boosts influence its detector and gain reduction.
 
 ## The gate (emphasis: pop-free pre-open)
 
@@ -149,7 +158,7 @@ durable copy. Recalibrating replaces the session.
 
 ## Interface
 
-- **Header:** logo, `VST3 / AU` badge, **Reset** (restores every parameter to its default,
+- **Header:** logo, **Help** (opens the user guide on GitHub), **Reset** (restores every parameter to its default,
   keeping the learned noise profile) and **Calibrate / Stop & Analyze**.
 - **Session card:** Play/Stop, Loop, Save WAVs, session waveform with playhead and status
   line, plus the Live Monitor switch.
@@ -168,8 +177,13 @@ durable copy. Recalibrating replaces the session.
 ## Manual controls
 
 Tabs: Gate, Denoise, EQ, Compressor, De-Esser, Limiter, Global. Each module has an
-Enabled toggle and standard knobs. Recalibrating overwrites manual values (by design:
-calibration is the "auto-tune everything" button).
+Enabled toggle and standard controls. Recalibrating replaces the settings generated
+by calibration. The two optional EQ bands remain under manual control.
+
+The visual EQ includes an optional **5 - Mid bell** (500–1,500 Hz) and
+**6 - High shelf** (6–16 kHz). Select a band from the menu or click its dot,
+then enable it or drag the dot to adjust it. Reference Match continues to fit
+the original four bands. The optional bands remain available for manual adjustments.
 
 ## Latency
 

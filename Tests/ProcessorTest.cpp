@@ -1090,6 +1090,125 @@ int main()
         }
     }
 
+    // Dynamics history reports the active detector stages and clears disabled ones.
+    {
+        MicForgeAudioProcessor dynamics;
+        dynamics.setPlayConfigDetails (1, 1, sr, 512);
+        dynamics.prepareToPlay (sr, 512);
+        juce::MidiBuffer midi;
+        auto feed = [&]
+        {
+            for (int block = 0; block < 24; ++block)
+            {
+                juce::AudioBuffer<float> audio (1, 512);
+                for (int n = 0; n < 512; ++n)
+                    audio.setSample (0, n, .15f * std::sin (2 * juce::MathConstants<float>::pi * 440 * (block*512+n) / (float) sr));
+                dynamics.processBlock (audio, midi);
+            }
+        };
+        feed();
+        auto h = dynamics.getDynamicsHistory();
+        bool ok = h.count > 0 && h.frames[h.count-1].input > -40
+               && h.frames[h.count-1].gate > -60 && h.frames[h.count-1].compressor > -80;
+        for (auto* id : { pid::gateEnabled, pid::compEnabled })
+            dynamics.getAPVTS().getParameter (id)->setValueNotifyingHost (0);
+        feed();
+        h = dynamics.getDynamicsHistory();
+        ok = ok && h.count > 0 && h.frames[h.count-1].gate == -120 && h.frames[h.count-1].compressor == -120;
+        if (! ok) { std::printf ("FAIL: dynamics detector history\n"); ++fails; }
+    }
+
+    // Optional manual bands survive host state and remain outside the reference fit.
+    {
+        MicForgeAudioProcessor extra;
+        auto set = [&] (const char* id, float v)
+        {
+            auto* p = extra.getAPVTS().getParameter (id);
+            if (p) p->setValueNotifyingHost (p->convertTo0to1 (v));
+        };
+        set (pid::extraEqEnabled[0], 1); set (pid::extraEqGain[0], 5);
+        set (pid::extraEqEnabled[1], 1); set (pid::extraEqGain[1], -4);
+        juce::MemoryBlock state;
+        extra.getStateInformation (state);
+        MicForgeAudioProcessor restored;
+        restored.setStateInformation (state.getData(), (int) state.getSize());
+        const auto p = restored.getDisplayedChainParams();
+        if (! p.extraEq.enabled[0] || ! p.extraEq.enabled[1] || std::abs (p.extraEq.gain[0] - 5) > .01f
+            || std::abs (p.extraEq.gain[1] + 4) > .01f)
+        { std::printf ("FAIL: optional EQ state round-trip\n"); ++fails; }
+    }
+
+    // Editing the visible matched EQ must be audible, and a fresh match must replace
+    // those edits while leaving the calibrated chain available for bypass.
+    {
+        MicForgeAudioProcessor matched;
+        ReferenceSettings profile;
+        profile.freq = { 180, 450, 2800, 8000 };
+        profile.q = { 1, 1.2f, 1, .8f };
+        profile.gain = { 2, -3, 1, 0 };
+        const auto original = referenceProfile::toJson (profile);
+        juce::String warning;
+        bool ok = matched.importReferenceProfile (original, warning);
+        std::array<float, reference::bands> inputShape {};
+        const auto initialCurve = predictReferenceEqShape (inputShape, matched.getDisplayedChainParams(), 48000);
+        const auto baseGain = matched.getAPVTS().getRawParameterValue (pid::eqGain[0])->load();
+        matched.setDisplayedEqValue (pid::eqGain[0], 9);
+        const auto editedCurve = predictReferenceEqShape (inputShape, matched.getDisplayedChainParams(), 48000);
+        ok = ok && initialCurve != editedCurve;
+        auto disabled = matched.getDisplayedChainParams();
+        disabled.eqEnabled = false;
+        ok = ok && predictReferenceEqShape (inputShape, disabled, 48000) == inputShape;
+        ok = ok && std::abs (matched.getDisplayedChainParams().eqGain[0] - 9) < .001f;
+        ok = ok && matched.getAPVTS().getRawParameterValue (pid::eqGain[0])->load() == baseGain;
+        const auto edited = matched.exportReferenceProfile();
+        MicForgeAudioProcessor restored;
+        ok = ok && restored.importReferenceProfile (edited, warning);
+        ok = ok && std::abs (restored.getDisplayedChainParams().eqGain[0] - 9) < .001f;
+        ok = ok && matched.importReferenceProfile (original, warning);
+        ok = ok && std::abs (matched.getDisplayedChainParams().eqGain[0] - 2) < .001f;
+        auto* amount = matched.getAPVTS().getParameter (pid::referenceAmount);
+        amount->setValueNotifyingHost (amount->convertTo0to1 (50));
+        matched.setDisplayedEqValue (pid::eqGain[0], 3);
+        ok = ok && std::abs (matched.getDisplayedChainParams().eqGain[0] - 3) < .001f;
+        amount->setValueNotifyingHost (0);
+        ok = ok && matched.getDisplayedChainParams().eqGain[0] == baseGain;
+        if (! ok) { std::printf ("FAIL: matched EQ editing and replacement\n"); ++fails; }
+    }
+
+    // Re-selecting the same recording replaces manual edits with the new fit.
+    {
+        juce::TemporaryFile referenceFile (".wav");
+        bool ok = false;
+        {
+            std::unique_ptr<juce::OutputStream> stream (referenceFile.getFile().createOutputStream().release());
+            juce::WavAudioFormat wav;
+            auto options = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24);
+            auto writer = stream != nullptr ? wav.createWriterFor (stream, options) : nullptr;
+            if (writer != nullptr)
+            {
+                juce::AudioBuffer<float> data (1, (int) (sr * 3));
+                data.copyFrom (0, 0, speech.data(), data.getNumSamples());
+                ok = writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples());
+            }
+        }
+        auto runMatch = [&]
+        {
+            if (! proc->startReferenceMatch (referenceFile.getFile())) return false;
+            for (int ms = 0; proc->isReferenceMatchRunning() && ms < 60000; ms += 10)
+                juce::Thread::sleep (10);
+            juce::String status;
+            return proc->collectReferenceMatch (status) && status.startsWith ("Reference matched:");
+        };
+        ok = ok && runMatch();
+        const auto first = proc->getDisplayedChainParams().eqGain;
+        proc->setDisplayedEqValue (pid::eqGain[0], first[0] > 0 ? -9.0f : 9.0f);
+        ok = ok && std::abs (proc->getDisplayedChainParams().eqGain[0] - first[0]) > 1;
+        ok = ok && runMatch();
+        const auto second = proc->getDisplayedChainParams().eqGain;
+        for (int i = 0; i < 4; ++i) ok = ok && std::abs (first[i] - second[i]) < .001f;
+        if (! ok) { std::printf ("FAIL: re-matching did not replace manual EQ\n"); ++fails; }
+    }
+
     {
         const juce::File wrongRate ("Tests/fixtures/reference/clean_reference.wav");
         if (! proc->startReferenceMatch (wrongRate)) ++fails;

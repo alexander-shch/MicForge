@@ -177,7 +177,7 @@ static int testReferenceFixtures()
     ReferenceSettings r; juce::String warning;
     if (referenceProfile::fromJson ("{bad", r, warning)) ++failures;
     if (! referenceProfile::fromJson ("{\"version\":1,\"gain\":[999,null]}", r, warning)
-        || warning.isEmpty() || r.gain[0] > 4.5f) ++failures;
+        || warning.isEmpty() || r.gain[0] != 12.0f) ++failures;
     std::vector<float> bad (24000, 0);
     if (reference::checkAudio (bad, 24000).valid) ++failures;
     std::fill (bad.begin(), bad.end(), 1.0f);
@@ -206,6 +206,34 @@ static int testLimiter()
     const float ceilLin = dbToGain (-6.0f);
     std::printf ("LIMITER: peak=%.4f (%.2f dB) ceiling=%.4f (%.2f dB)\n", peak, gainToDb (peak), ceilLin, -6.0f);
     return peak <= ceilLin * 1.001f ? 0 : 1;
+}
+
+static int testExtraEqBands()
+{
+    auto level = [] (float hz, int band)
+    {
+        constexpr int count = 48000;
+        juce::AudioBuffer<float> audio (1, count);
+        for (int i = 0; i < count; ++i) audio.setSample (0, i, sine (48000, i, hz, .1f));
+        AutoEq eq;
+        eq.prepare (48000, 1);
+        AutoEq::Settings settings;
+        settings.hpfHz = 20;
+        if (band >= 0)
+        {
+            settings.extra.enabled[band] = true;
+            settings.extra.gain[band] = 8;
+        }
+        eq.process (audio, count, settings);
+        double energy = 0;
+        for (int i = 4000; i < count; ++i) energy += (double) audio.getSample (0, i) * audio.getSample (0, i);
+        return 10 * std::log10 (energy / (count - 4000));
+    };
+    const double mid = level (850, 0) - level (850, -1);
+    const double air = level (16000, 1) - level (16000, -1);
+    const double shelfLow = level (1000, 1) - level (1000, -1);
+    std::printf ("EXTRA EQ: mid=%.2f dB shelf high=%.2f dB low=%.2f dB\n", mid, air, shelfLow);
+    return mid > 7 && air > 5 && std::abs (shelfLow) < 1 ? 0 : 1;
 }
 
 static std::vector<float> makeSyntheticSpeech (double sr)
@@ -283,6 +311,7 @@ int main()
     fails += testReferenceMatch();
     fails += testReferenceFixtures();
     fails += testLimiter();
+    fails += testExtraEqBands();
     fails += testCalibration();
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", fails);
     return fails;

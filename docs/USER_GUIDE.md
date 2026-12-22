@@ -1,0 +1,93 @@
+# MicForge user guide
+
+MicForge processes a microphone signal in a VST3 or AU host, or in the standalone app. Calibrate it with your own microphone, audition the result, then adjust the processing to taste.
+
+## Get started
+
+1. Add MicForge to your microphone's effects chain in your host. In Wave Link on Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins.
+2. Set your microphone to a comfortable recording level. Watch the input meter and avoid clipping. In the standalone app, select your audio devices in Settings and use headphones to avoid feedback. Unmute input if the app displays the feedback protection banner.
+3. Choose a capture length in Input Analyzer, then press **Calibrate**. Speak at your normal distance and volume, with a few seconds of natural pauses so MicForge can measure the room noise. Press **Stop & Analyze** to finish early or let the capture complete.
+4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. Recalibrate when your microphone or room conditions change.
+
+## Header and meters
+
+- **Help** opens this guide on GitHub in your default browser.
+- **Reset** restores parameter defaults while retaining the learned noise profile.
+- **Calibrate** captures the raw microphone and analyzes speech and pauses. The resulting settings and noise profile are saved with the host's plugin state. A failed calibration leaves the previous result in place.
+- The input and output meters show signal level. Gain reduction shows attenuation from the dynamics processors. The footer shows the sample rate and processing state.
+
+## Input Analyzer and listening
+
+- **Before** sends the dry microphone signal to the output, or plays the raw capture during session playback. **After** sends the processed signal, or plays the processed capture. The live comparison is latency-aligned and crossfaded to make switching smoother.
+- **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. It affects the comparison, not your saved processing settings.
+- **Dynamics** shows live input peak, gate detector level and compressor input peak. Colored dotted lines mark the thresholds for enabled processors. Move the relevant threshold while speaking to see where the signal crosses it. The compressor receives the signal after EQ.
+- **Curve** shows the reference, input and predicted EQ response after a reference is available. The response updates as you adjust EQ. Hover over a line to highlight it. The prediction shows EQ shaping and excludes dynamics processing.
+- The noise floor, speech level and SNR readouts summarize the calibration. SNR describes the difference between speech and background noise. If there is no input signal, check the host routing and standalone input mute setting.
+
+## Session
+
+- **Play** auditions the most recent successful calibration. **Loop** repeats it. The playhead follows playback.
+- **Live Monitor** controls whether the live microphone reaches the output. Turn it off when auditioning on speakers or when you want to hear only the session. Calibration still captures the raw input.
+- Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
+- **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
+
+## Reference Match
+
+Reference Match suggests tonal and dynamics settings using a clean reference recording as a guide. Your microphone remains the audio source.
+
+1. Calibrate first. Press **Reference Match** and choose a clean mono WAV, FLAC or AIFF recording at the same sample rate as the session. Use clear speech without music, game sounds or clipping.
+2. Open **Curve** to compare the reference and predicted EQ response. Select the EQ module to adjust the bands manually.
+3. Use **Match Amount** to blend the suggested settings with your calibrated settings. At 0% the reference adjustment is removed. At 100% the full suggested adjustment is applied.
+4. **Bypass** temporarily removes the reference adjustment so you can hear the calibrated chain. The Input Analyzer's Before/After comparison controls the whole chain independently.
+5. **Profile** loads or saves a versioned JSON reference profile. A saved profile stores the match settings for reuse. Check any warnings about invalid or corrected values.
+
+If the reference is noisy, heavily compressed or clipped, the match may be unreliable or rejected. Try a cleaner recording. The match does not replace the noise profile captured from your microphone.
+
+## Processing Chain
+
+Select a row to open its controls. Each processing module has an **Enabled** switch. Drag knobs vertically, use the arrow keys when a knob has focus, double-click a knob to reset it, or double-click its value to type a number.
+
+The signal passes through Input Trim, Gate, Denoise, EQ, Compressor, De-Esser, Output Trim and Limiter in that order.
+
+### Gate
+
+The gate reduces sound between phrases. Set **Threshold** near the level where speech should open the gate. **Hysteresis** keeps the closing threshold below the opening threshold. **Range** sets how much the closed gate attenuates. **Attack**, **Hold** and **Release** control how it opens and closes. **Lookahead** delays the audio so the gate can open in advance. **Sidechain HPF** filters low frequencies from the detector to reduce false openings from rumble.
+
+If word beginnings or endings disappear, lower the threshold or increase hold and release. Use Dynamics to see the detector and threshold together.
+
+### Denoise
+
+Denoise uses the noise profile captured during calibration to reduce steady background sound. Raise **Amount** for more reduction. Lower it if speech sounds watery or metallic. Capture a new calibration if the background changes substantially.
+
+### EQ
+
+The high-pass filter (**HPF**) removes low-frequency energy below its cutoff. The four main bell bands adjust the tone at a chosen frequency. **Gain** boosts or cuts, **Frequency** moves the center, and **Q** controls width. A higher Q makes a narrower adjustment.
+
+Select a band in the menu or click its dot on the graph. Drag a dot horizontally to change frequency and vertically to change gain. The labels above the graph describe common sound regions such as rumble, boxiness, nasal tone, presence and air. Their boundaries are approximate.
+
+The optional **5 - Mid bell** and **6 - High shelf** provide extra manual shaping. Enable them individually. The shelf affects frequencies above its transition. Reference Match fits the four main bands; the optional bands remain under manual control.
+
+### Compressor
+
+The compressor reduces louder passages. **Threshold** sets the level where compression begins, **Ratio** sets the strength, and **Knee** softens the transition. **Attack** and **Release** control how quickly gain reduction changes. **Makeup** adds level afterward. Watch the gain reduction meter and the Dynamics threshold while adjusting.
+
+### De-Esser
+
+The de-esser reduces harsh s and sh sounds. **Frequency** selects the high-frequency region to detect, **Threshold** sets when reduction starts, **Ratio** controls its strength, and **Max Reduction** limits how much it can reduce. Lower the reduction if speech starts to sound lispy.
+
+### Limiter
+
+The lookahead limiter controls final peaks. **Ceiling** sets the maximum output level in dBFS while the limiter is enabled. If it is working constantly, lower Output Trim or compressor makeup.
+
+### Global
+
+**Input Trim** changes the level entering the chain and affects gate and compressor behavior. **Output Trim** changes the level just before the limiter. Use the meters to leave headroom and avoid clipping upstream.
+
+## Troubleshooting
+
+- **No sound or calibration fails** Check the host's input routing, whether the host is processing the plugin, and the standalone input mute setting. Include both speech and pauses in the capture.
+- **The reference curve or settings seem unchanged** Confirm that matching completed, Reference Match Bypass is off and Match Amount is above 0%. Enable EQ to see its contribution to the predicted curve.
+- **Speech sounds chopped** Lower the gate threshold or lengthen hold and release. Check the detector in Dynamics.
+- **The sound is louder after processing** Turn on Level match for an unbiased comparison, then adjust Output Trim for the level you need.
+- **Feedback or doubled audio** Use headphones and turn off Live Monitor while playing a session if needed. Check for duplicate monitoring in your host.
+- **Timing feels delayed** MicForge uses lookahead and spectral processing, which add latency. Lower Gate Lookahead if necessary and check your host's latency compensation.

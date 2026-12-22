@@ -64,6 +64,21 @@ struct Biquad
         a1 = (-2.0 * c) / a0;
         a2 = (1.0 - alpha / A) / a0;
     }
+
+    void setHighShelf (double sr, double f, double gainDb, double q) noexcept
+    {
+        f = std::min (f, sr * .45);
+        const double A = std::pow (10.0, gainDb / 40.0);
+        const double w = 2.0 * juce::MathConstants<double>::pi * f / sr;
+        const double c = std::cos (w), alpha = std::sin (w) / (2.0 * std::max (.5, q));
+        const double beta = 2.0 * std::sqrt (A) * alpha;
+        const double a0 = (A + 1) - (A - 1) * c + beta;
+        b0 = A * ((A + 1) + (A - 1) * c + beta) / a0;
+        b1 = -2 * A * ((A - 1) + (A + 1) * c) / a0;
+        b2 = A * ((A + 1) + (A - 1) * c - beta) / a0;
+        a1 = 2 * ((A - 1) - (A + 1) * c) / a0;
+        a2 = ((A + 1) - (A - 1) * c - beta) / a0;
+    }
 };
 
 //==============================================================================
@@ -478,7 +493,13 @@ private:
 };
 
 //==============================================================================
-/** 4-band peaking EQ + HPF. */
+struct ExtraEqBands
+{
+    std::array<bool, 2> enabled { false, false };
+    std::array<float, 2> freq { 850, 10000 }, gain { 0, 0 }, q { 1, .707f };
+};
+
+/** Four peaking bands, HPF, and optional mid bell and high shelf. */
 class AutoEq
 {
 public:
@@ -489,6 +510,7 @@ public:
         std::array<float, 4> freq { 180.0f, 400.0f, 2500.0f, 8000.0f };
         std::array<float, 4> gain { 0.0f, 0.0f, 0.0f, 0.0f };
         std::array<float, 4> q { 1.0f, 1.2f, 1.0f, 0.8f };
+        ExtraEqBands extra;
     };
 
     void prepare (double sampleRate, int numChannels)
@@ -519,6 +541,19 @@ public:
                     for (int c = 0; c < nCh; ++c)
                         filters[(size_t) c][(size_t) (b + 1)].setPeak (sr, s.freq[(size_t) b], s.gain[(size_t) b], s.q[(size_t) b]);
             }
+            for (int b = 0; b < 2; ++b)
+            {
+                if (! s.extra.enabled[b]) continue;
+                if (! last.enabled || ! last.extra.enabled[b] || s.extra.freq[b] != last.extra.freq[b]
+                    || s.extra.gain[b] != last.extra.gain[b] || s.extra.q[b] != last.extra.q[b])
+                    for (int c = 0; c < nCh; ++c)
+                    {
+                        auto& f = filters[c][b+5];
+                        if (! last.enabled || ! last.extra.enabled[b]) f.reset();
+                        if (b == 0) f.setPeak (sr, s.extra.freq[b], s.extra.gain[b], s.extra.q[b]);
+                        else f.setHighShelf (sr, s.extra.freq[b], s.extra.gain[b], s.extra.q[b]);
+                    }
+            }
         }
         last = s;
 
@@ -537,6 +572,8 @@ public:
                 x = f[2].process (x);
                 x = f[3].process (x);
                 x = f[4].process (x);
+                if (s.extra.enabled[0]) x = f[5].process (x);
+                if (s.extra.enabled[1]) x = f[6].process (x);
                 d[n] = x;
             }
         }
@@ -545,7 +582,7 @@ public:
 private:
     double sr = 48000.0;
     int chans = 1;
-    std::array<std::array<Biquad, 5>, 2> filters;
+    std::array<std::array<Biquad, 7>, 2> filters;
     Settings last;
 };
 
@@ -559,7 +596,7 @@ public:
         reset();
     }
 
-    void reset() noexcept { grDb = 0.0f; }
+    void reset() noexcept { grDb = 0.0f; inputPeakDb = -120.0f; }
 
     void setParams (bool en, float thrDb, float ratioIn, float attackMs, float releaseMs,
                     float makeupDb, float kneeDbIn, float maxReductionDb = 120.0f)
@@ -579,9 +616,11 @@ public:
         if (! enabled)
         {
             grDb = 0.0f;
+            inputPeakDb = -120.0f;
             return;
         }
         const int nCh = buffer.getNumChannels();
+        float blockPeak = 0;
         const float slope = 1.0f - 1.0f / ratio;
         const float makeupLin = dbToGain (makeup);
 
@@ -590,6 +629,7 @@ public:
             float peak = 0.0f;
             for (int c = 0; c < nCh; ++c)
                 peak = std::max (peak, std::abs (buffer.getSample (c, n)));
+            blockPeak = std::max (blockPeak, peak);
             const float levelDb = gainToDb (peak);
             const float over = levelDb - thresholdDb;
             float targetGr = 0.0f;
@@ -611,16 +651,18 @@ public:
             for (int c = 0; c < nCh; ++c)
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
+        inputPeakDb = gainToDb (blockPeak);
     }
 
     float getGainReductionDb() const noexcept { return grDb; }
+    float getInputPeakDb() const noexcept { return inputPeakDb; }
 
 private:
     double sr = 48000.0;
     bool enabled = true;
     float thresholdDb = -20.0f, ratio = 3.0f, makeup = 0.0f, kneeDb = 6.0f;
     float attackCoeff = 0.01f, releaseCoeff = 0.001f;
-    float grDb = 0.0f, maxReduction = 120.0f;
+    float grDb = 0.0f, maxReduction = 120.0f, inputPeakDb = -120.0f;
 };
 
 //==============================================================================
