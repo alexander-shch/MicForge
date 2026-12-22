@@ -1,0 +1,1772 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+using namespace micforge;
+
+namespace
+{
+void applyEdgeFades (std::vector<float>& samples, double sampleRate, float ms = 6.0f)
+{
+    const int n = (int) samples.size();
+    const int fade = std::min (n / 2, (int) std::round (sampleRate * (double) ms * 0.001));
+    if (fade <= 0)
+        return;
+    for (int i = 0; i < fade; ++i)
+    {
+        const float g = smoothStep ((float) (i + 1) / (float) (fade + 1));
+        samples[(size_t) i] *= g;
+        samples[(size_t) (n - 1 - i)] *= g;
+    }
+}
+
+/** Single mapping from calibrated AutoValues to parameter id + value, shared by the live
+    parameter write (applyAutoValues) and the offline wet render of the calibration capture. */
+template <typename Setter>
+void visitAutoValues (const AutoValues& av, Setter&& set)
+{
+    set (pid::inputGain, av.inputGainDb);
+
+    set (pid::gateEnabled, av.gateEnabled ? 1.0f : 0.0f);
+    set (pid::gateThreshold, av.gateThresholdDb);
+    set (pid::gateCloseOffset, av.gateCloseOffsetDb);
+    set (pid::gateRange, av.gateRangeDb);
+    set (pid::gateAttack, av.gateAttackMs);
+    set (pid::gateHold, av.gateHoldMs);
+    set (pid::gateRelease, av.gateReleaseMs);
+    set (pid::gateLookahead, av.gateLookaheadMs);
+    set (pid::gateScFreq, av.gateScFreq);
+
+    set (pid::nrEnabled, av.nrEnabled ? 1.0f : 0.0f);
+    set (pid::nrStrength, av.nrStrength);
+
+    set (pid::eqEnabled, av.eqEnabled ? 1.0f : 0.0f);
+    set (pid::eqHpfFreq, av.hpfHz);
+    for (int i = 0; i < 4; ++i)
+    {
+        set (pid::eqFreq[i], av.eqFreq[(size_t) i]);
+        set (pid::eqGain[i], av.eqGain[(size_t) i]);
+        set (pid::eqQ[i], av.eqQ[(size_t) i]);
+    }
+
+    set (pid::compEnabled, 1.0f);
+    set (pid::compThreshold, av.compThresholdDb);
+    set (pid::compRatio, av.compRatio);
+    set (pid::compAttack, av.compAttackMs);
+    set (pid::compRelease, av.compReleaseMs);
+    set (pid::compMakeup, av.compMakeupDb);
+    set (pid::compKnee, av.compKneeDb);
+
+    set (pid::deessEnabled, av.deessEnabled ? 1.0f : 0.0f);
+    set (pid::deessFreq, av.deessFreq);
+    set (pid::deessThreshold, av.deessThresholdDb);
+    set (pid::deessRatio, av.deessRatio);
+    set (pid::deessMaxReduction, av.deessMaxReductionDb);
+
+    set (pid::limiterCeiling, av.limiterCeilingDb);
+}
+
+ChainParams paramsWithAutoValues (ChainParams p, const AutoValues& av)
+{
+    visitAutoValues (av, [&p] (const char* id, float v)
+    {
+        auto is = [id] (const char* other) { return std::strcmp (id, other) == 0; };
+        if (is (pid::inputGain)) p.inputGainDb = v;
+        else if (is (pid::gateEnabled)) p.gateEnabled = v > 0.5f;
+        else if (is (pid::gateThreshold)) p.gateThresholdDb = v;
+        else if (is (pid::gateCloseOffset)) p.gateCloseOffsetDb = v;
+        else if (is (pid::gateRange)) p.gateRangeDb = v;
+        else if (is (pid::gateAttack)) p.gateAttackMs = v;
+        else if (is (pid::gateHold)) p.gateHoldMs = v;
+        else if (is (pid::gateRelease)) p.gateReleaseMs = v;
+        else if (is (pid::gateLookahead)) p.gateLookaheadMs = v;
+        else if (is (pid::gateScFreq)) p.gateScFreq = v;
+        else if (is (pid::nrEnabled)) p.nrEnabled = v > 0.5f;
+        else if (is (pid::nrStrength)) p.nrStrength = v;
+        else if (is (pid::eqEnabled)) p.eqEnabled = v > 0.5f;
+        else if (is (pid::eqHpfFreq)) p.hpfHz = v;
+        else if (is (pid::compEnabled)) p.compEnabled = v > 0.5f;
+        else if (is (pid::compThreshold)) p.compThresholdDb = v;
+        else if (is (pid::compRatio)) p.compRatio = v;
+        else if (is (pid::compAttack)) p.compAttackMs = v;
+        else if (is (pid::compRelease)) p.compReleaseMs = v;
+        else if (is (pid::compMakeup)) p.compMakeupDb = v;
+        else if (is (pid::compKnee)) p.compKneeDb = v;
+        else if (is (pid::deessEnabled)) p.deessEnabled = v > 0.5f;
+        else if (is (pid::deessFreq)) p.deessFreq = v;
+        else if (is (pid::deessThreshold)) p.deessThresholdDb = v;
+        else if (is (pid::deessRatio)) p.deessRatio = v;
+        else if (is (pid::deessMaxReduction)) p.deessMaxReductionDb = v;
+        else if (is (pid::limiterCeiling)) p.limiterCeilingDb = v;
+        else
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                if (is (pid::eqFreq[i])) { p.eqFreq[(size_t) i] = v; return; }
+                if (is (pid::eqGain[i])) { p.eqGain[(size_t) i] = v; return; }
+                if (is (pid::eqQ[i])) p.eqQ[(size_t) i] = v;
+            }
+        }
+    });
+    return p;
+}
+
+/** Offline render of the raw voice through the chain (no smoothing warm-up, latency trimmed). */
+std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampleRate, const ChainParams& params,
+                                     bool hasNoise, const std::array<float, 513>& noisePsd)
+{
+    const int n = (int) dry.size();
+    std::vector<float> wet ((size_t) n, 0.0f);
+    if (n <= 0 || sampleRate <= 0.0)
+        return wet;
+
+    Pipeline pipeline;
+    pipeline.prepare (sampleRate, 1);
+    if (hasNoise)
+        pipeline.setNoiseProfile (noisePsd);
+    const int latency = pipeline.getLatencySamples (params);
+
+    constexpr int renderBlock = 512;
+    const int total = n + latency;
+    for (int offset = 0; offset < total; offset += renderBlock)
+    {
+        const int len = std::min (renderBlock, total - offset);
+        juce::AudioBuffer<float> block (1, len);
+        for (int i = 0; i < len; ++i)
+        {
+            const int src = offset + i;
+            block.setSample (0, i, src < n ? dry[(size_t) src] : 0.0f);
+        }
+        pipeline.process (block, len, params);
+        for (int i = 0; i < len; ++i)
+        {
+            const int outIndex = offset + i - latency;
+            if (outIndex >= 0 && outIndex < n)
+                wet[(size_t) outIndex] = block.getSample (0, i);
+        }
+    }
+    return wet;
+}
+
+/** A/B level-match gains. The raw (Before) side is brought to the processed RMS; if that would
+    push raw peaks past full scale, both sides are trimmed down together so Before and After stay
+    equally loud and neither can clip. */
+struct MatchGains
+{
+    float before = 1.0f;
+    float after = 1.0f;
+};
+
+MatchGains computeMatchGains (const std::vector<float>& dry, const std::vector<float>& wet)
+{
+    const size_t n = std::min (dry.size(), wet.size());
+    if (n == 0)
+        return {};
+    double dSq = 0.0, wSq = 0.0;
+    float dryPeak = 0.0f;
+    for (size_t i = 0; i < n; ++i)
+    {
+        dSq += (double) dry[i] * dry[i];
+        wSq += (double) wet[i] * wet[i];
+        dryPeak = std::max (dryPeak, std::abs (dry[i]));
+    }
+    if (dSq < 1.0e-12 || wSq < 1.0e-12)
+        return {};
+    const float g = juce::jlimit (0.25f, 4.0f, (float) std::sqrt (wSq / dSq));
+    float trim = 1.0f;
+    if (dryPeak > 1.0e-6f && dryPeak * g > 0.99f)
+        trim = 0.99f / (dryPeak * g);
+    return { g * trim, trim };
+}
+
+/** Band-limited windowed-sinc resampler (Hann window, 32 taps). Used once on the message
+    thread when a session captured at one sample rate is played at another. */
+std::vector<float> resampleWindowedSinc (const std::vector<float>& in, double srIn, double srOut)
+{
+    if (in.empty() || srIn <= 0.0 || srOut <= 0.0 || std::abs (srIn - srOut) < 1.0e-6)
+        return in;
+    const double ratio = srOut / srIn;
+    const int outN = std::max (1, (int) std::llround ((double) in.size() * ratio));
+    const double cutoff = std::min (1.0, ratio) * 0.95;   // anti-alias when downsampling
+    constexpr int half = 16;
+    const double pi = 3.14159265358979323846;
+    std::vector<float> out ((size_t) outN, 0.0f);
+    const int inN = (int) in.size();
+    for (int i = 0; i < outN; ++i)
+    {
+        const double pos = (double) i / ratio;
+        const int centre = (int) std::floor (pos);
+        double acc = 0.0, wsum = 0.0;
+        for (int k = centre - half + 1; k <= centre + half; ++k)
+        {
+            if (k < 0 || k >= inN)
+                continue;
+            const double x = pos - (double) k;
+            const double sx = x * cutoff;
+            const double sinc = std::abs (sx) < 1.0e-9 ? 1.0 : std::sin (pi * sx) / (pi * sx);
+            const double t = juce::jlimit (-1.0, 1.0, x / (double) half);
+            const double w = 0.5 * (1.0 + std::cos (pi * t));
+            const double c = sinc * cutoff * w;
+            acc += (double) in[(size_t) k] * c;
+            wsum += c;
+        }
+        out[(size_t) i] = (float) (std::abs (wsum) > 1.0e-9 ? acc / wsum : 0.0);
+    }
+    return out;
+}
+
+/** Writes the raw + processed WAV pair into Documents/MicForge/Sessions (or MICFORGE_SESSION_DIR).
+    Free function so the background save thread never touches the processor instance. */
+bool writeWavPair (const std::vector<float>& dry, const std::vector<float>& wet, double sampleRate,
+                   juce::String* statusMessage)
+{
+    auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                      .getChildFile ("MicForge").getChildFile ("Sessions");
+    const auto overrideDir = juce::SystemStats::getEnvironmentVariable ("MICFORGE_SESSION_DIR", {});
+    if (overrideDir.isNotEmpty())
+        folder = juce::File (overrideDir);
+    const auto created = folder.createDirectory();
+    if (created.failed())
+    {
+        if (statusMessage != nullptr)
+            *statusMessage = "Could not create " + folder.getFullPathName();
+        return false;
+    }
+    const bool isDefaultFolder = overrideDir.isEmpty();
+
+    static std::mutex saveMutex;
+    const std::lock_guard<std::mutex> saveLock (saveMutex);
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
+    juce::File dryFile, wetFile;
+    for (int suffix = 0; ; ++suffix)
+    {
+        const auto base = "micforge-" + stamp + (suffix == 0 ? juce::String() : "-" + juce::String (suffix));
+        dryFile = folder.getChildFile (base + "-raw.wav");
+        wetFile = folder.getChildFile (base + "-processed.wav");
+        if (! dryFile.exists() && ! wetFile.exists()) break;
+    }
+
+    auto writeOne = [sampleRate] (const juce::File& file, const std::vector<float>& samples) -> bool
+    {
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
+        if (stream == nullptr)
+            return false;
+        juce::WavAudioFormat wav;
+        const auto options = juce::AudioFormatWriterOptions()
+                                 .withSampleRate (sampleRate)
+                                 .withNumChannels (1)
+                                 .withBitsPerSample (24);
+        auto writer = wav.createWriterFor (stream, options);
+        if (writer == nullptr)
+            return false;
+        juce::AudioBuffer<float> ab (1, (int) samples.size());
+        if (! samples.empty())
+            std::copy (samples.begin(), samples.end(), ab.getWritePointer (0));
+        return writer->writeFromAudioSampleBuffer (ab, 0, (int) samples.size());
+    };
+
+    bool ok = writeOne (dryFile, dry);
+    if (ok)
+        ok = writeOne (wetFile, wet);
+
+    if (statusMessage != nullptr)
+    {
+        *statusMessage = ok
+            ? ("Saved " + dryFile.getFileName() + " + " + wetFile.getFileName() + " to "
+               + (isDefaultFolder ? juce::String ("Documents/MicForge/Sessions") : folder.getFullPathName()))
+            : juce::String ("Could not save WAV files.");
+    }
+    return ok;
+}
+}
+
+MicForgeAudioProcessor::MicForgeAudioProcessor()
+    : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "MICFORGE", createParameterLayout())
+{
+    auto cache = [this] (const char* id)
+    {
+        if (rawParameterCount >= (int) rawParameters.size()) return;
+        auto* v = apvts.getRawParameterValue (id);
+        auto* p = apvts.getParameter (id);
+        if (v && p)
+        {
+            const auto& range = p->getNormalisableRange();
+            rawParameters[rawParameterCount++] = { id, v, p->convertFrom0to1 (p->getDefaultValue()), range.start, range.end };
+        }
+    };
+    for (const auto& info : getParamTable()) cache (info.id);
+    for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
+                      pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
+                      pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass }) cache (id);
+    for (auto* p : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+            apvts.addParameterListener (ranged->getParameterID(), this);
+    analysisJob = std::make_shared<AnalysisJob>();
+}
+
+MicForgeAudioProcessor::~MicForgeAudioProcessor()
+{
+    cancelPendingUpdate();
+    for (auto* p : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+            apvts.removeParameterListener (ranged->getParameterID(), this);
+}
+
+bool MicForgeAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    if (layouts.inputBuses.size() != 1 || layouts.outputBuses.size() != 1)
+        return false;
+    auto supported = [] (const juce::AudioChannelSet& s)
+    {
+        return s == juce::AudioChannelSet::mono() || s == juce::AudioChannelSet::stereo();
+    };
+    // Accept every mono/stereo combination (mono->stereo and stereo->mono included):
+    // microphone plugins are routinely instantiated in asymmetric bus slots by hosts.
+    return supported (layouts.getMainInputChannelSet()) && supported (layouts.getMainOutputChannelSet());
+}
+
+void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    currentSampleRate.store (sampleRate);
+    // Processing channel count is max(in, out): mono->stereo duplicates the mono input, so the
+    // whole chain, the dry ring and the meters run dual-mono on 2 channels.
+    const int maxCh = std::max (1, std::min (2, std::max (getTotalNumInputChannels(), getTotalNumOutputChannels())));
+
+    inputGainSmoothed.reset (sampleRate, 0.02);
+    outputGainSmoothed.reset (sampleRate, 0.02);
+    inputGainSmoothed.setCurrentAndTargetValue (dbToGain (rawValue (pid::inputGain)));
+    outputGainSmoothed.setCurrentAndTargetValue (dbToGain (rawValue (pid::outputGain)));
+
+    gate.prepare (sampleRate, maxCh);
+    denoiser.prepare (sampleRate);
+    if (hasCalibrationProfile)
+        denoiser.setNoiseProfile (savedNoisePsd);
+    eq.prepare (sampleRate, maxCh);
+    compressor.prepare (sampleRate);
+    deEsser.prepare (sampleRate, maxCh);
+    limiter.prepare (sampleRate, maxCh);
+    matchedEq.prepare (sampleRate, maxCh);
+    matchedCompressor.prepare (sampleRate);
+    matchedDeEsser.prepare (sampleRate, maxCh);
+    matchedLimiter.prepare (sampleRate, maxCh);
+    matchedBuffer.setSize (maxCh, std::max (1, samplesPerBlock));
+    matchedWasActive = false;
+
+    calRecordBuffer.assign ((size_t) std::ceil (sampleRate * 16.0) + 16, 0.0f);
+
+    // dry comparison ring: long enough for max gate lookahead (50 ms) + STFT + limiter
+    maxProcessBlock = std::max (1, samplesPerBlock);
+    const int ringSize = chainLatencySamples (sampleRate, maxGateLookaheadMs) + maxProcessBlock + 16;
+    compareRing.assign ((size_t) maxCh, std::vector<float> ((size_t) ringSize, 0.0f));
+    compareDryWritePos = 0;
+    baseCompare.mix.reset (sampleRate, 0.015);
+    baseCompare.mix.setCurrentAndTargetValue (rawValue (pid::compareDry) > 0.5f ? 1.0f : 0.0f);
+    baseCompare.dryMs = 0.0;
+    baseCompare.wetMs = 0.0;
+    baseCompare.initialized = false;
+    baseCompare.dryPeak = 0.0f;
+    baseCompare.match.reset (sampleRate, 0.03);
+    baseCompare.match.setCurrentAndTargetValue (1.0f);
+    baseCompare.trim.reset (sampleRate, 0.03);
+    baseCompare.trim.setCurrentAndTargetValue (1.0f);
+
+    // session recorder + audition
+    sessionRecordBuffer.assign ((size_t) std::ceil (sampleRate * maxSessionSeconds) + 16, 0.0f);
+    sessionRecordWritePos = 0;
+    sessionRecording.store (false);
+    sessionRequestStart.store (false);
+    sessionRequestStop.store (false);
+    sessionRecordedSamples.store (0);
+    sessionTargetAtomic.store (0);
+    sessionSampleRate.store (sampleRate);
+    sessionPlayRequest.store (false);
+    sessionStopRequest.store (false);
+    sessionPlaying.store (false);
+    sessionPlayPosition.store (0);
+    sessionPlayPosDouble = 0.0;
+    sessionMixSmoothed.reset (sampleRate, 0.015);
+    sessionMixSmoothed.setCurrentAndTargetValue (rawValue (pid::compareDry) > 0.5f ? 1.0f : 0.0f);
+    sessionMatchSmoothed.reset (sampleRate, 0.015);
+    sessionMatchSmoothed.setCurrentAndTargetValue (1.0f);
+    sessionTrimSmoothed.reset (sampleRate, 0.015);
+    sessionTrimSmoothed.setCurrentAndTargetValue (1.0f);
+    monitorMixSmoothed.reset (sampleRate, 0.015);
+    monitorMixSmoothed.setCurrentAndTargetValue (rawValue (pid::monitorEnabled) > 0.5f ? 1.0f : 0.0f);
+
+    // live input diagnostics: ~2 s of raw input for the idle waveform (atomic: read on the message thread)
+    liveInputRingSize = (int) std::ceil (sampleRate * 2.0);
+    liveInputRing = std::make_unique<std::atomic<float>[]> ((size_t) liveInputRingSize);
+    for (int i = 0; i < liveInputRingSize; ++i)
+        liveInputRing[(size_t) i].store (0.0f, std::memory_order_relaxed);
+    liveInputWritePos.store (0, std::memory_order_relaxed);
+    liveInputFilled.store (0, std::memory_order_relaxed);
+    silentSamples = 0;
+    inputSilent.store (false);
+
+    calWritePos = 0;
+    calRecording.store (false);
+    calAnalysisReady.store (false);
+    calNumSamples.store (0);
+    calRequestStart.store (false);
+    calRequestStop.store (false);
+    calTargetSamples = 0;
+
+    updateReportedLatency();
+}
+
+void MicForgeAudioProcessor::releaseResources()
+{
+    calRecording.store (false);
+    if (sessionRecording.load())
+    {
+        sessionRecordedSamples.store (sessionRecordWritePos);
+        sessionRecording.store (false);
+    }
+    sessionPlaying.store (false);
+}
+
+void MicForgeAudioProcessor::updateReportedLatency()
+{
+    const double sr = currentSampleRate.load();
+    const float laMs = rawValue (pid::gateLookahead);
+    const int total = chainLatencySamples (sr, laMs);
+    if (total != lastReportedLatency)
+    {
+        lastReportedLatency = total;
+        setLatencySamples (total);
+    }
+}
+
+void MicForgeAudioProcessor::handleAsyncUpdate()
+{
+    updateReportedLatency();
+}
+
+void MicForgeAudioProcessor::parameterChanged (const juce::String& parameterID, float)
+{
+    referenceEpoch->fetch_add (1, std::memory_order_relaxed);
+    // Host latency notifications belong on the message thread; AsyncUpdater also cancels
+    // safely if the processor is destroyed before the message runs.
+    if (parameterID == pid::gateLookahead)
+        triggerAsyncUpdate();
+}
+
+void MicForgeAudioProcessor::setParam (const char* id, float value)
+{
+    if (auto* p = apvts.getParameter (id))
+    {
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    }
+}
+
+void MicForgeAudioProcessor::applyAutoValues (const AutoValues& av)
+{
+    visitAutoValues (av, [this] (const char* id, float v) { setParam (id, v); });
+}
+
+void MicForgeAudioProcessor::setNoiseProfile (const std::array<float, 513>& psd)
+{
+    savedNoisePsd = psd;
+    hasCalibrationProfile = true;
+    denoiser.setNoiseProfile (psd);
+}
+
+void MicForgeAudioProcessor::requestCalibrationStart()
+{
+    referenceEpoch->fetch_add (1);
+    calRequestStop.store (false);
+    calRequestStart.store (true);
+}
+
+void MicForgeAudioProcessor::requestCalibrationStop()
+{
+    calRequestStop.store (true);
+}
+
+float MicForgeAudioProcessor::getCalibrationProgress() const noexcept
+{
+    const int target = calTargetAtomic.load();
+    if (target <= 0) return 0.0f;
+    return std::min (1.0f, (float) calNumSamples.load() / (float) target);
+}
+
+std::vector<float> MicForgeAudioProcessor::getLiveCalibrationSamples (int maxSamples) const
+{
+    const int n = std::min ({ calNumSamples.load(), (int) calRecordBuffer.size(), maxSamples });
+    std::vector<float> out;
+    if (n <= 0) return out;
+    out.assign (calRecordBuffer.begin(), calRecordBuffer.begin() + n);
+    return out;
+}
+
+std::vector<float> MicForgeAudioProcessor::getLiveWaveformMinMax (int buckets) const
+{
+    std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
+    const int n = std::min ({ calNumSamples.load(), (int) calRecordBuffer.size() });
+    if (n <= 0 || buckets <= 0) return out;
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i) peak = std::max (peak, std::abs (calRecordBuffer[(size_t) i]));
+    const float invPeak = peak > 1.0e-6f ? 1.0f / peak : 0.0f;
+    for (int b = 0; b < buckets; ++b)
+    {
+        const int s = (int) ((long long) b * n / buckets);
+        const int e = std::max (s + 1, (int) ((long long) (b + 1) * n / buckets));
+        float mn = 0.0f, mx = 0.0f;
+        for (int i = s; i < e && i < n; ++i)
+        {
+            const float v = calRecordBuffer[(size_t) i] * invPeak;
+            mn = std::min (mn, v);
+            mx = std::max (mx, v);
+        }
+        out[(size_t) (b * 2)] = mn;
+        out[(size_t) (b * 2 + 1)] = mx;
+    }
+    return out;
+}
+
+void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& result, std::vector<float> dry,
+                                                      std::vector<float> wet, double sampleRate, bool sessionReady)
+{
+    if (result.valid)
+    {
+        referenceEpoch->fetch_add (1);
+        referenceSnapshot.publish (nullptr);
+        setReferencePlot ({});
+        savedNoisePsd = result.noisePsd;
+        hasCalibrationProfile = true;
+        savedSummary = juce::String();
+        for (const auto& line : result.notes) savedSummary << line << "\n";
+        applyAutoValues (result.values);
+        denoiser.setNoiseProfile (result.noisePsd);
+
+        // The calibration capture doubles as the first A/B session: the same raw voice
+        // rendered through the freshly calibrated chain, ready to audition.
+        if (sessionReady)
+            installSessionBuffers (std::move (dry), std::move (wet), sampleRate);
+    }
+    {
+        const juce::SpinLock::ScopedLockType lock (resultLock);
+        latestResult = std::make_shared<CalibrationResult> (result);
+    }
+    calAnalysisReady.store (false);
+}
+
+CalibrationResult MicForgeAudioProcessor::runCalibrationAnalysis()
+{
+    const double sr = currentSampleRate.load();
+    const int n = std::max (0, std::min (calNumSamples.load(), (int) calRecordBuffer.size()));
+    std::vector<float> samples (calRecordBuffer.begin(), calRecordBuffer.begin() + n);
+    auto result = analyzeCalibration (samples.data(), (int) samples.size(), sr);
+
+    std::vector<float> dry, wet;
+    bool sessionReady = false;
+    if (result.valid)
+    {
+        dry = samples;
+        applyEdgeFades (dry, sr);
+        // Render with the auto values before they are written to the APVTS, so the first
+        // session already reflects the calibrated chain.
+        const auto params = paramsWithAutoValues (ChainParams::read (apvts), result.values);
+        wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
+        applyEdgeFades (wet, sr);
+        sessionReady = true;
+    }
+    commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady);
+    return result;
+}
+
+bool MicForgeAudioProcessor::startCalibrationAnalysis()
+{
+    if (analysisJob == nullptr)
+        analysisJob = std::make_shared<AnalysisJob>();
+    if (analysisJob->running.load())
+        return false;
+
+    const double sr = currentSampleRate.load();
+    const int n = std::max (0, std::min (calNumSamples.load(), (int) calRecordBuffer.size()));
+    if (n <= 0)
+        return false;
+
+    std::vector<float> samples (calRecordBuffer.begin(), calRecordBuffer.begin() + n);
+    const ChainParams baseParams = ChainParams::read (apvts);
+
+    // The background thread only touches its own copies and the shared job state; it never
+    // dereferences the processor, so it is safe even if the plugin is destroyed meanwhile.
+    auto job = analysisJob;
+    job->hasResult.store (false, std::memory_order_relaxed);   // previous job is finished (running == false)
+    job->running.store (true, std::memory_order_release);
+    calAnalysisReady.store (false);
+
+    const bool launched = juce::Thread::launch (
+        [job, samples = std::move (samples), sr, baseParams]() mutable
+        {
+            auto result = analyzeCalibration (samples.data(), (int) samples.size(), sr);
+            std::vector<float> dry, wet;
+            if (result.valid)
+            {
+                dry = samples;
+                applyEdgeFades (dry, sr);
+                const auto params = paramsWithAutoValues (baseParams, result.values);
+                wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
+                applyEdgeFades (wet, sr);
+            }
+            {
+                const std::lock_guard<std::mutex> lock (job->mutex);
+                job->result = std::move (result);
+                job->dry = std::move (dry);
+                job->wet = std::move (wet);
+                job->sampleRate = sr;
+                job->hasResult.store (true, std::memory_order_release);
+            }
+            job->running.store (false, std::memory_order_release);
+        });
+
+    if (! launched)
+    {
+        job->running.store (false, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
+bool MicForgeAudioProcessor::isCalibrationAnalysisRunning() const noexcept
+{
+    return analysisJob != nullptr && analysisJob->running.load (std::memory_order_acquire);
+}
+
+bool MicForgeAudioProcessor::hasPendingCalibrationResult() const noexcept
+{
+    if (analysisJob == nullptr || analysisJob->running.load (std::memory_order_acquire))
+        return false;
+    return analysisJob->hasResult.load (std::memory_order_acquire);
+}
+
+std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::collectCalibrationAnalysis()
+{
+    if (analysisJob == nullptr || analysisJob->running.load (std::memory_order_acquire))
+        return nullptr;
+
+    CalibrationResult result;
+    std::vector<float> dry, wet;
+    double sr = 48000.0;
+    {
+        const std::lock_guard<std::mutex> lock (analysisJob->mutex);
+        if (! analysisJob->hasResult.exchange (false, std::memory_order_acq_rel))
+            return nullptr;
+        result = std::move (analysisJob->result);
+        dry = std::move (analysisJob->dry);
+        wet = std::move (analysisJob->wet);
+        sr = analysisJob->sampleRate;
+    }
+    const bool sessionReady = result.valid && ! dry.empty() && wet.size() == dry.size();
+    commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady);
+    return getLatestResult();
+}
+
+std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::getLatestResult() const
+{
+    const juce::SpinLock::ScopedLockType lock (resultLock);
+    return latestResult;
+}
+
+//==============================================================================
+// Session recorder / audition
+//==============================================================================
+void MicForgeAudioProcessor::requestSessionStart()
+{
+    referenceEpoch->fetch_add (1);
+    sessionRequestStop.store (false);
+    sessionRequestStart.store (true);
+}
+
+void MicForgeAudioProcessor::requestSessionStop()
+{
+    sessionRequestStart.store (false);
+    sessionRequestStop.store (true);
+}
+
+float MicForgeAudioProcessor::getSessionRecordProgress() const noexcept
+{
+    const int target = sessionTargetAtomic.load();
+    if (target <= 0) return 0.0f;
+    return std::min (1.0f, (float) sessionRecordedSamples.load() / (float) target);
+}
+
+float MicForgeAudioProcessor::getSessionDurationSeconds() const
+{
+    auto s = std::atomic_load (&sessionBuffers);
+    if (s == nullptr || s->dry.empty() || s->sampleRate <= 0.0)
+        return 0.0f;
+    return (float) ((double) s->dry.size() / s->sampleRate);
+}
+
+float MicForgeAudioProcessor::getSessionPositionSeconds() const
+{
+    auto s = std::atomic_load (&sessionBuffers);
+    if (s == nullptr || s->sampleRate <= 0.0)
+        return 0.0f;
+    return (float) ((double) sessionPlayPosition.load() / s->sampleRate);
+}
+
+bool MicForgeAudioProcessor::hasSession() const
+{
+    auto s = std::atomic_load (&sessionBuffers);
+    return s != nullptr && ! s->dry.empty();
+}
+
+void MicForgeAudioProcessor::requestSessionPlay()
+{
+    // A session captured at another sample rate is converted once here (message thread) so
+    // the audio thread plays it at its native rate with no fractional stepping / aliasing.
+    auto s = std::atomic_load (&sessionBuffers);
+    const double hostSr = currentSampleRate.load();
+    if (s != nullptr && ! s->dry.empty() && s->sampleRate > 0.0 && hostSr > 0.0
+        && std::abs (s->sampleRate - hostSr) > 0.5)
+    {
+        auto converted = std::make_shared<SessionBuffers>();
+        converted->sampleRate = hostSr;
+        converted->dry = resampleWindowedSinc (s->dry, s->sampleRate, hostSr);
+        applyEdgeFades (converted->dry, hostSr);
+        if (s->wet.size() == s->dry.size())
+        {
+            converted->wet = resampleWindowedSinc (s->wet, s->sampleRate, hostSr);
+            applyEdgeFades (converted->wet, hostSr);
+        }
+        if (converted->wet.size() != converted->dry.size())
+        {
+            converted->wet = renderSessionWet (converted->dry, hostSr);
+            applyEdgeFades (converted->wet, hostSr);
+        }
+        const auto gains = computeMatchGains (converted->dry, converted->wet);
+        converted->matchGain = gains.before;
+        converted->matchTrim = gains.after;
+        std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (converted));
+        sessionGeneration.fetch_add (1);
+    referenceEpoch->fetch_add (1);
+    }
+    sessionStopRequest.store (false);
+    sessionPlayRequest.store (true);
+}
+
+void MicForgeAudioProcessor::requestSessionStopPlayback()
+{
+    sessionPlayRequest.store (false);
+    sessionStopRequest.store (true);
+}
+
+bool MicForgeAudioProcessor::startReferenceMatch (const juce::File& file)
+{
+    auto session = std::atomic_load (&sessionBuffers);
+    auto job = referenceJob;
+    if (! session || session->dry.empty() || job->running.load() || ! file.existsAsFile())
+        return false;
+    const double sr = session->sampleRate;
+    if (sr < 24000 || session->dry.size() < (size_t) sr) return false;
+    const float gain = dbToGain (rawValue (pid::inputGain));
+    job->epoch = referenceEpoch->load();
+    job->sessionGeneration = sessionGeneration.load();
+    auto epoch = referenceEpoch;
+    const auto expected = job->epoch;
+    job->ready.store (false);
+    job->running.store (true);
+    const bool launched = juce::Thread::launch ([job, session, file, sr, gain, epoch, expected]()
+    {
+        job->ok = false;
+        job->status = "Could not read reference audio";
+        try
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+            if (! reader) job->status = "Unsupported or unreadable reference file";
+            else if (! std::isfinite (reader->sampleRate) || reader->sampleRate < 24000 || reader->sampleRate > 192000)
+                job->status = "Invalid reference sample rate";
+            else if (std::abs (reader->sampleRate - sr) > .5)
+                job->status = "Reference sample rate differs from capture. Convert it to " + juce::String (sr, 0) + " Hz first.";
+            else if (reader->numChannels != 1)
+                job->status = "Reference must be mono to match the microphone capture. Export a mono WAV first.";
+            else if (reader->lengthInSamples < (juce::int64) sr)
+                job->status = "Reference must contain at least one second of audio";
+            else
+            {
+                const int frames = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (sr * 20));
+                juce::AudioBuffer<float> audio (1, frames);
+                if (! reader->read (&audio, 0, frames, 0, true, false))
+                    job->status = "Could not decode reference audio";
+                else
+                {
+                    std::vector<float> ref (audio.getReadPointer (0), audio.getReadPointer (0) + frames);
+                    auto source = session->dry;
+                    source.resize (std::min (source.size(), (size_t) (sr * 8)));
+                    const auto refQuality = reference::checkAudio (ref, sr);
+                    const auto srcQuality = reference::checkAudio (source, sr);
+                    if (! refQuality.valid) job->status = "Reference: " + refQuality.message;
+                    else if (! srcQuality.valid) job->status = "Capture: " + srcQuality.message;
+                    else if (epoch->load() != expected) job->status = "Reference match cancelled";
+                    else
+                    {
+                        for (auto& v : source) v *= gain;
+                        job->settings = reference::match (source, ref, sr, epoch.get(), expected);
+                        if (epoch->load() != expected) job->status = "Reference match cancelled";
+                        else
+                        {
+                            job->ok = true;
+                            job->status = refQuality.lowConfidence ? refQuality.message
+                                        : srcQuality.lowConfidence ? "Capture: " + srcQuality.message : juce::String();
+                        }
+                    }
+                }
+            }
+        }
+        catch (...) { job->status = "Reference analysis failed"; }
+        job->ready.store (true, std::memory_order_release);
+        job->running.store (false, std::memory_order_release);
+    });
+    if (! launched) job->running.store (false);
+    return launched;
+}
+
+bool MicForgeAudioProcessor::isReferenceMatchRunning() const noexcept
+{
+    return referenceJob->running.load (std::memory_order_acquire);
+}
+
+bool MicForgeAudioProcessor::collectReferenceMatch (juce::String& status)
+{
+    auto job = referenceJob;
+    if (job->running.load (std::memory_order_acquire) || ! job->ready.exchange (false)) return false;
+    if (job->epoch != referenceEpoch->load() || job->sessionGeneration != sessionGeneration.load())
+    {
+        status = "Reference match discarded because the chain or session changed";
+        return true;
+    }
+    status = job->status;
+    if (! job->ok) return true;
+    const auto& r = job->settings;
+    setReferencePlot (r);
+    referenceSnapshot.publish (&r);
+    status = "Reference matched: EQ error " + juce::String (r.beforeError, 1)
+             + " to " + juce::String (r.afterError, 1) + " dB";
+    if (job->status.isNotEmpty()) status += " | " + job->status;
+    return true;
+}
+
+juce::String MicForgeAudioProcessor::exportReferenceProfile() const
+{
+    ReferenceSettings r;
+    return referenceSnapshot.read (r) ? referenceProfile::toJson (r) : juce::String();
+}
+
+bool MicForgeAudioProcessor::importReferenceProfile (const juce::String& json, juce::String& warning)
+{
+    ReferenceSettings r;
+    if (! referenceProfile::fromJson (json, r, warning)) return false;
+    referenceEpoch->fetch_add (1);
+    setReferencePlot (r);
+    referenceSnapshot.publish (&r);
+    return true;
+}
+
+ChainParams MicForgeAudioProcessor::readEffectiveParams (bool* active, ChainParams* base) const
+{
+    auto p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
+    if (base) *base = p;
+    ReferenceSettings r;
+    const float amount = rawValue (pid::referenceAmount) * .01f;
+    const bool use = rawValue (pid::referenceBypass) <= .5f && amount > 0 && referenceSnapshot.read (r);
+    if (active) *active = use;
+    if (use) applyReference (p, r, amount);
+    return safeChainParams (p);
+}
+
+std::vector<float> MicForgeAudioProcessor::renderSessionWet (const std::vector<float>& dry, double sampleRate) const
+{
+    return renderWetOffline (dry, sampleRate, readEffectiveParams(), hasCalibrationProfile, savedNoisePsd);
+}
+
+bool MicForgeAudioProcessor::writeSessionFiles (const SessionBuffers& buffers, juce::String* statusMessage) const
+{
+    return writeWavPair (buffers.dry, buffers.wet, buffers.sampleRate, statusMessage);
+}
+
+void MicForgeAudioProcessor::installSessionBuffers (std::vector<float> dry, std::vector<float> wet, double sampleRate)
+{
+    if (dry.empty())
+        return;
+
+    auto sb = std::make_shared<SessionBuffers>();
+    sb->sampleRate = sampleRate > 0.0 ? sampleRate : currentSampleRate.load();
+    sb->dry = std::move (dry);
+    if (wet.size() != sb->dry.size())
+    {
+        wet = renderSessionWet (sb->dry, sb->sampleRate);
+        applyEdgeFades (wet, sb->sampleRate);
+    }
+    sb->wet = std::move (wet);
+    const auto gains = computeMatchGains (sb->dry, sb->wet);
+    sb->matchGain = gains.before;
+    sb->matchTrim = gains.after;
+
+    std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (sb));
+    sessionGeneration.fetch_add (1);
+    referenceEpoch->fetch_add (1);
+    sessionPlayPosition.store (0);
+    sessionPlaying.store (false);
+}
+
+bool MicForgeAudioProcessor::installSession (std::vector<float> dry, double sampleRate,
+                                             juce::String* statusMessage, bool writeFiles)
+{
+    if (dry.empty())
+    {
+        if (statusMessage != nullptr)
+            *statusMessage = "No audio was captured.";
+        return false;
+    }
+
+    const double sr = sampleRate > 0.0 ? sampleRate : currentSampleRate.load();
+    applyEdgeFades (dry, sr);
+    auto wet = renderSessionWet (dry, sr);
+    applyEdgeFades (wet, sr);
+    installSessionBuffers (std::move (dry), std::move (wet), sr);
+
+    if (writeFiles)
+    {
+        auto sb = std::atomic_load (&sessionBuffers);
+        return sb != nullptr && writeSessionFiles (*sb, statusMessage);
+    }
+    return true;
+}
+
+float MicForgeAudioProcessor::getSessionMatchGain() const
+{
+    auto s = std::atomic_load (&sessionBuffers);
+    return s != nullptr && s->matchGain > 0.0f ? s->matchGain : 1.0f;
+}
+
+float MicForgeAudioProcessor::getSessionMatchTrim() const
+{
+    auto s = std::atomic_load (&sessionBuffers);
+    return s != nullptr && s->matchTrim > 0.0f ? s->matchTrim : 1.0f;
+}
+
+bool MicForgeAudioProcessor::finalizeSession (juce::String* statusMessage)
+{
+    const int n = std::min (sessionRecordedSamples.load(), (int) sessionRecordBuffer.size());
+    if (n <= 0)
+    {
+        if (statusMessage != nullptr)
+            *statusMessage = "No audio was captured.";
+        return false;
+    }
+
+    std::vector<float> dry (sessionRecordBuffer.begin(), sessionRecordBuffer.begin() + n);
+    return installSession (std::move (dry), sessionSampleRate.load(), statusMessage, true);
+}
+
+bool MicForgeAudioProcessor::refreshSessionProcessing()
+{
+    auto current = std::atomic_load (&sessionBuffers);
+    if (current == nullptr || current->dry.empty())
+        return false;
+
+    auto updated = std::make_shared<SessionBuffers>();
+    updated->sampleRate = current->sampleRate;
+    updated->dry = current->dry;
+    updated->wet = renderSessionWet (updated->dry, updated->sampleRate);
+    applyEdgeFades (updated->wet, updated->sampleRate);
+    const auto gains = computeMatchGains (updated->dry, updated->wet);
+    updated->matchGain = gains.before;
+    updated->matchTrim = gains.after;
+    std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (updated));
+    sessionGeneration.fetch_add (1);
+    referenceEpoch->fetch_add (1);
+    return true;
+}
+
+bool MicForgeAudioProcessor::saveSessionWavs (juce::String* statusMessage)
+{
+    auto current = std::atomic_load (&sessionBuffers);
+    if (current == nullptr || current->dry.empty())
+    {
+        if (statusMessage != nullptr)
+            *statusMessage = "No session to save yet.";
+        return false;
+    }
+    return writeSessionFiles (*current, statusMessage);
+}
+
+bool MicForgeAudioProcessor::startSessionRefresh()
+{
+    if (sessionRefreshJob == nullptr)
+        sessionRefreshJob = std::make_shared<SessionRefreshJob>();
+    if (sessionRefreshJob->running.load())
+        return false;
+    auto current = std::atomic_load (&sessionBuffers);
+    if (current == nullptr || current->dry.empty())
+        return false;
+
+    auto job = sessionRefreshJob;
+    const ChainParams params = readEffectiveParams();
+    const bool hasNoise = hasCalibrationProfile;
+    const std::array<float, 513> noisePsd = savedNoisePsd;
+    const double sr = current->sampleRate;
+    const int baseGen = sessionGeneration.load();
+    auto dry = current->dry;
+    job->hasResult.store (false, std::memory_order_relaxed);
+    job->running.store (true, std::memory_order_release);
+
+    // The background thread works on snapshots only and never dereferences the processor.
+    const bool launched = juce::Thread::launch (
+        [job, dry = std::move (dry), sr, params, hasNoise, noisePsd, baseGen]() mutable
+        {
+            auto wet = renderWetOffline (dry, sr, params, hasNoise, noisePsd);
+            applyEdgeFades (wet, sr);
+            const auto gains = computeMatchGains (dry, wet);
+            {
+                const std::lock_guard<std::mutex> lock (job->mutex);
+                job->wet = std::move (wet);
+                job->sampleRate = sr;
+                job->matchGain = gains.before;
+                job->matchTrim = gains.after;
+                job->baseGeneration = baseGen;
+                job->hasResult.store (true, std::memory_order_release);
+            }
+            job->running.store (false, std::memory_order_release);
+        });
+    if (! launched)
+    {
+        job->running.store (false, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
+bool MicForgeAudioProcessor::isSessionRefreshRunning() const noexcept
+{
+    return sessionRefreshJob != nullptr && sessionRefreshJob->running.load (std::memory_order_acquire);
+}
+
+bool MicForgeAudioProcessor::hasPendingSessionRefresh() const noexcept
+{
+    if (sessionRefreshJob == nullptr || sessionRefreshJob->running.load (std::memory_order_acquire))
+        return false;
+    return sessionRefreshJob->hasResult.load (std::memory_order_acquire);
+}
+
+bool MicForgeAudioProcessor::collectSessionRefresh()
+{
+    auto job = sessionRefreshJob;
+    if (job == nullptr || job->running.load (std::memory_order_acquire))
+        return false;
+
+    std::vector<float> wet;
+    double sr = 0.0;
+    float gain = 1.0f, trim = 1.0f;
+    int baseGen = 0;
+    {
+        const std::lock_guard<std::mutex> lock (job->mutex);
+        if (! job->hasResult.exchange (false, std::memory_order_acq_rel))
+            return false;
+        wet = std::move (job->wet);
+        sr = job->sampleRate;
+        gain = job->matchGain;
+        trim = job->matchTrim;
+        baseGen = job->baseGeneration;
+    }
+
+    auto current = std::atomic_load (&sessionBuffers);
+    if (current == nullptr || current->dry.empty() || wet.size() != current->dry.size()
+        || sessionGeneration.load() != baseGen || std::abs (sr - current->sampleRate) > 0.5)
+        return false;   // the session was replaced or re-rendered while this job ran; drop stale output
+
+    auto updated = std::make_shared<SessionBuffers>();
+    updated->sampleRate = current->sampleRate;
+    updated->dry = current->dry;
+    updated->wet = std::move (wet);
+    updated->matchGain = gain;
+    updated->matchTrim = trim;
+    std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (updated));
+    sessionGeneration.fetch_add (1);
+    referenceEpoch->fetch_add (1);
+    return true;
+}
+
+bool MicForgeAudioProcessor::startSessionSave()
+{
+    if (sessionSaveJob == nullptr)
+        sessionSaveJob = std::make_shared<SessionSaveJob>();
+    if (sessionSaveJob->running.load())
+        return false;
+    auto current = std::atomic_load (&sessionBuffers);
+    if (current == nullptr || current->dry.empty())
+        return false;
+
+    auto job = sessionSaveJob;
+    job->hasStatus.store (false, std::memory_order_relaxed);
+    job->running.store (true, std::memory_order_release);
+
+    // Keep the immutable session snapshot alive; the thread never dereferences the processor.
+    const bool launched = juce::Thread::launch (
+        [job, current]()
+        {
+            juce::String msg;
+            const bool ok = writeWavPair (current->dry, current->wet, current->sampleRate, &msg);
+            {
+                const std::lock_guard<std::mutex> lock (job->mutex);
+                job->message = msg;
+                job->ok = ok;
+                job->hasStatus.store (true, std::memory_order_release);
+            }
+            job->running.store (false, std::memory_order_release);
+        });
+    if (! launched)
+    {
+        job->running.store (false, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
+bool MicForgeAudioProcessor::isSessionSaveRunning() const noexcept
+{
+    return sessionSaveJob != nullptr && sessionSaveJob->running.load (std::memory_order_acquire);
+}
+
+bool MicForgeAudioProcessor::hasPendingSessionSave() const noexcept
+{
+    if (sessionSaveJob == nullptr || sessionSaveJob->running.load (std::memory_order_acquire))
+        return false;
+    return sessionSaveJob->hasStatus.load (std::memory_order_acquire);
+}
+
+bool MicForgeAudioProcessor::collectSessionSaveResult (juce::String& statusMessage, bool& wasOk)
+{
+    auto job = sessionSaveJob;
+    if (job == nullptr || job->running.load (std::memory_order_acquire))
+        return false;
+    const std::lock_guard<std::mutex> lock (job->mutex);
+    if (! job->hasStatus.exchange (false, std::memory_order_acq_rel))
+        return false;
+    statusMessage = job->message;
+    wasOk = job->ok;
+    return true;
+}
+
+std::vector<float> MicForgeAudioProcessor::getSessionWaveformMinMax (int buckets, bool processed) const
+{
+    std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
+    auto s = std::atomic_load (&sessionBuffers);
+    if (s == nullptr || buckets <= 0 || s->dry.empty())
+        return out;
+    const auto& source = (processed && ! s->wet.empty()) ? s->wet : s->dry;
+    const int n = (int) source.size();
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i) peak = std::max (peak, std::abs (source[(size_t) i]));
+    const float invPeak = peak > 1.0e-6f ? 1.0f / peak : 0.0f;
+    for (int b = 0; b < buckets; ++b)
+    {
+        const int s0 = (int) ((long long) b * n / buckets);
+        const int e0 = std::max (s0 + 1, (int) ((long long) (b + 1) * n / buckets));
+        float mn = 0.0f, mx = 0.0f;
+        for (int i = s0; i < e0 && i < n; ++i)
+        {
+            const float v = source[(size_t) i] * invPeak;
+            mn = std::min (mn, v);
+            mx = std::max (mx, v);
+        }
+        out[(size_t) (b * 2)] = mn;
+        out[(size_t) (b * 2 + 1)] = mx;
+    }
+    return out;
+}
+
+std::vector<float> MicForgeAudioProcessor::getLiveSessionWaveformMinMax (int buckets) const
+{
+    std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
+    const int n = std::min (sessionRecordedSamples.load(), (int) sessionRecordBuffer.size());
+    if (n <= 0 || buckets <= 0)
+        return out;
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i) peak = std::max (peak, std::abs (sessionRecordBuffer[(size_t) i]));
+    const float invPeak = peak > 1.0e-6f ? 1.0f / peak : 0.0f;
+    for (int b = 0; b < buckets; ++b)
+    {
+        const int s0 = (int) ((long long) b * n / buckets);
+        const int e0 = std::max (s0 + 1, (int) ((long long) (b + 1) * n / buckets));
+        float mn = 0.0f, mx = 0.0f;
+        for (int i = s0; i < e0 && i < n; ++i)
+        {
+            const float v = sessionRecordBuffer[(size_t) i] * invPeak;
+            mn = std::min (mn, v);
+            mx = std::max (mx, v);
+        }
+        out[(size_t) (b * 2)] = mn;
+        out[(size_t) (b * 2 + 1)] = mx;
+    }
+    return out;
+}
+
+std::vector<float> MicForgeAudioProcessor::getLiveInputWaveformMinMax (int buckets) const
+{
+    std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
+    const int ringN = liveInputRingSize;
+    if (liveInputRing == nullptr || ringN <= 0 || buckets <= 0)
+        return out;
+    const int filled = std::min (liveInputFilled.load (std::memory_order_acquire), ringN);
+    const int writePos = liveInputWritePos.load (std::memory_order_acquire);
+    if (filled <= 0)
+        return out;
+    const int start = ((writePos - filled) % ringN + ringN) % ringN;
+    auto ringAt = [this, ringN] (int i)
+    {
+        return liveInputRing[(size_t) (((i % ringN) + ringN) % ringN)].load (std::memory_order_relaxed);
+    };
+    float peak = 0.0f;
+    for (int i = 0; i < filled; ++i)
+        peak = std::max (peak, std::abs (ringAt (start + i)));
+    const float invPeak = peak > 1.0e-6f ? 1.0f / peak : 0.0f;
+    for (int b = 0; b < buckets; ++b)
+    {
+        const int s0 = (int) ((long long) b * filled / buckets);
+        const int e0 = std::max (s0 + 1, (int) ((long long) (b + 1) * filled / buckets));
+        float mn = 0.0f, mx = 0.0f;
+        for (int i = s0; i < e0 && i < filled; ++i)
+        {
+            const float v = ringAt (start + i) * invPeak;
+            mn = std::min (mn, v);
+            mx = std::max (mx, v);
+        }
+        out[(size_t) (b * 2)] = mn;
+        out[(size_t) (b * 2 + 1)] = mx;
+    }
+    return out;
+}
+
+void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    juce::ignoreUnused (midi);
+
+    const int numSamples = buffer.getNumSamples();
+    const int numCh = buffer.getNumChannels();
+    if (numSamples <= 0 || numCh <= 0)
+        return;
+
+    // Hosts may exceed the block size advertised at preparation. Split oversized
+    // blocks so the A/B history cannot be overwritten before it is read.
+    if (numSamples > maxProcessBlock && numCh <= 2)
+    {
+        for (int offset = 0; offset < numSamples; offset += maxProcessBlock)
+        {
+            const int len = std::min (maxProcessBlock, numSamples - offset);
+            std::array<float*, 2> pointers {};
+            for (int c = 0; c < numCh; ++c) pointers[(size_t) c] = buffer.getWritePointer (c, offset);
+            juce::AudioBuffer<float> part (pointers.data(), numCh, len);
+            processBlock (part, midi);
+        }
+        return;
+    }
+
+    // Mono input feeding a stereo output buffer: mirror the mono input into channel 1 so the
+    // whole chain, the A/B dry ring and the meters run dual-mono and both outputs are filled.
+    if (getTotalNumInputChannels() == 1 && numCh >= 2)
+        buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
+
+    const double sr = currentSampleRate.load();
+
+    // ---- capture raw input for latency-aligned A/B compare ----
+    int dryWriteStart = compareDryWritePos;
+    const int compareChans = std::min (numCh, (int) compareRing.size());
+    if (! compareRing.empty() && (int) compareRing[0].size() > 0)
+    {
+        const int ringSize = (int) compareRing[0].size();
+        dryWriteStart = compareDryWritePos;
+        for (int n = 0; n < numSamples; ++n)
+        {
+            for (int c = 0; c < compareChans; ++c)
+                compareRing[(size_t) c][(size_t) compareDryWritePos] = buffer.getSample (c, n);
+            compareDryWritePos = (compareDryWritePos + 1) % ringSize;
+        }
+    }
+
+    // ---- input meter (raw) ----
+    float inPeak = 0.0f;
+    for (int c = 0; c < numCh; ++c)
+        inPeak = std::max (inPeak, buffer.getMagnitude (c, 0, numSamples));
+    inputLevelDb.store (gainToDb (inPeak));
+
+    // ---- live input waveform + digital-silence detector (raw input, pre-processing) ----
+    if (liveInputRing != nullptr && liveInputRingSize > 0)
+    {
+        const int ringN = liveInputRingSize;
+        const float invCh = 1.0f / (float) numCh;
+        int wp = liveInputWritePos.load (std::memory_order_relaxed);
+        for (int n = 0; n < numSamples; ++n)
+        {
+            float mono = 0.0f;
+            for (int c = 0; c < numCh; ++c) mono += buffer.getSample (c, n);
+            liveInputRing[(size_t) wp].store (mono * invCh, std::memory_order_relaxed);
+            wp = (wp + 1) % ringN;
+        }
+        liveInputWritePos.store (wp, std::memory_order_relaxed);
+        const int oldFilled = liveInputFilled.load (std::memory_order_relaxed);
+        liveInputFilled.store (std::min (ringN, oldFilled + numSamples), std::memory_order_release);
+    }
+    // A real microphone never produces bit-exact zeros: this catches a muted input device
+    // (e.g. the JUCE standalone's "Mute input" feedback guard) or a host sending silence.
+    if (inPeak < 1.0e-5f)
+    {
+        silentSamples = std::min (silentSamples + numSamples, (int) std::ceil (sr * 10.0));
+        if (silentSamples >= (int) std::round (sr * 2.0))
+            inputSilent.store (true);
+    }
+    else
+    {
+        silentSamples = 0;
+        inputSilent.store (false);
+    }
+
+    // ---- calibration capture (raw input, mono mix) ----
+    if (calRequestStart.exchange (false))
+    {
+        calWritePos = 0;
+        const float secs = rawValue (pid::calSeconds);
+        calTargetSamples = std::min ((int) calRecordBuffer.size(), (int) std::round (secs * sr));
+        calNumSamples.store (0);
+        calTargetAtomic.store (calTargetSamples);
+        calAnalysisReady.store (false);
+        calRecording.store (true);
+    }
+    if (calRequestStop.exchange (false) && calRecording.load())
+    {
+        calRecording.store (false);
+        calAnalysisReady.store (calNumSamples.load() > 0);
+    }
+    if (calRecording.load())
+    {
+        const float invCh = 1.0f / (float) numCh;
+        for (int n = 0; n < numSamples && calWritePos < calTargetSamples; ++n)
+        {
+            float mono = 0.0f;
+            for (int c = 0; c < numCh; ++c) mono += buffer.getSample (c, n);
+            calRecordBuffer[(size_t) calWritePos++] = mono * invCh;
+        }
+        calNumSamples.store (calWritePos);
+        if (calWritePos >= calTargetSamples)
+        {
+            calRecording.store (false);
+            calAnalysisReady.store (true);
+        }
+    }
+
+    // ---- session recorder (raw input, mono mix) ----
+    if (sessionRequestStart.exchange (false))
+    {
+        sessionPlayRequest.store (false);
+        sessionStopRequest.store (false);
+        sessionPlaying.store (false);
+        sessionRecordWritePos = 0;
+        const int target = std::min ((int) sessionRecordBuffer.size(),
+                                     (int) std::round (sr * maxSessionSeconds));
+        sessionTargetAtomic.store (target);
+        sessionRecordedSamples.store (0);
+        sessionSampleRate.store (sr);
+        sessionRecording.store (true);
+    }
+    if (sessionRequestStop.exchange (false) && sessionRecording.load())
+    {
+        sessionRecordedSamples.store (sessionRecordWritePos);
+        sessionRecording.store (false);
+    }
+    if (sessionRecording.load())
+    {
+        const int target = sessionTargetAtomic.load();
+        const float invCh = 1.0f / (float) numCh;
+        for (int n = 0; n < numSamples && sessionRecordWritePos < target
+                                && sessionRecordWritePos < (int) sessionRecordBuffer.size(); ++n)
+        {
+            float mono = 0.0f;
+            for (int c = 0; c < numCh; ++c) mono += buffer.getSample (c, n);
+            sessionRecordBuffer[(size_t) sessionRecordWritePos++] = mono * invCh;
+        }
+        sessionRecordedSamples.store (sessionRecordWritePos);
+        if (sessionRecordWritePos >= target)
+            sessionRecording.store (false);
+    }
+
+    bool referenceActive = false;
+    ChainParams base;
+    const auto effective = readEffectiveParams (&referenceActive, &base);
+    // ---- input trim ----
+    const float inTrim = dbToGain (effective.inputGainDb);
+    inputGainSmoothed.setTargetValue (inTrim);
+    for (int n = 0; n < numSamples; ++n)
+    {
+        const float g = inputGainSmoothed.getNextValue();
+        for (int c = 0; c < numCh; ++c)
+            buffer.setSample (c, n, buffer.getSample (c, n) * g);
+    }
+
+    // ---- gate (lookahead / pre-open) ----
+    gate.setParams (effective.gateThresholdDb, effective.gateCloseOffsetDb, effective.gateRangeDb,
+                    effective.gateAttackMs, effective.gateHoldMs, effective.gateReleaseMs,
+                    effective.gateLookaheadMs, effective.gateScFreq, effective.gateEnabled);
+    gate.process (buffer, numSamples);
+
+    // ---- spectral denoise ----
+    denoiser.setParams (rawValue (pid::nrEnabled) > 0.5f,
+                        rawValue (pid::nrStrength));
+    denoiser.process (buffer, numSamples);
+
+    // Keep the calibrated chain running independently, even during a match.
+    // Its filter, compressor and limiter histories remain untouched by the overlay.
+    juce::AudioBuffer<float> matchedView;
+    if (referenceActive)
+    {
+        if (! matchedWasActive)
+        {
+            matchedEq = eq;
+            matchedCompressor = compressor;
+            matchedDeEsser = deEsser;
+            matchedLimiter.copyStateFrom (limiter);
+            matchedCompare = baseCompare;
+        }
+        for (int c = 0; c < numCh; ++c)
+            matchedBuffer.copyFrom (c, 0, buffer, c, 0, numSamples);
+        matchedView.setDataToReferTo (matchedBuffer.getArrayOfWritePointers(), numCh, numSamples);
+    }
+    matchedWasActive = referenceActive;
+    auto processVoice = [numSamples] (juce::AudioBuffer<float>& audio, const ChainParams& p,
+                                       AutoEq& e, Compressor& c, DeEsser& d)
+    {
+        AutoEq::Settings settings;
+        settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
+        settings.freq = p.eqFreq; settings.gain = p.eqGain; settings.q = p.eqQ;
+        e.process (audio, numSamples, settings);
+        c.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
+                     p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
+        c.process (audio, numSamples);
+        d.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio, p.deessMaxReductionDb);
+        d.process (audio, numSamples);
+    };
+    processVoice (buffer, base, eq, compressor, deEsser);
+    if (referenceActive)
+        processVoice (matchedView, effective, matchedEq, matchedCompressor, matchedDeEsser);
+
+    // ---- output trim ----
+    const float outTrim = dbToGain (effective.outputGainDb);
+    outputGainSmoothed.setTargetValue (outTrim);
+    if (std::abs (outTrim - 1.0f) > 1.0e-5f || outputGainSmoothed.isSmoothing())
+    {
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const float g = outputGainSmoothed.getNextValue();
+            for (int c = 0; c < numCh; ++c)
+            {
+                buffer.setSample (c, n, buffer.getSample (c, n) * g);
+                if (referenceActive) matchedView.setSample (c, n, matchedView.getSample (c, n) * g);
+            }
+        }
+    }
+
+    // ---- limiter ----
+    limiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
+    limiter.process (buffer, numSamples);
+    if (referenceActive)
+    {
+        matchedLimiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
+        matchedLimiter.process (matchedView, numSamples);
+    }
+
+    // ---- A/B compare: blend live chain to latency-aligned raw input (optionally level-matched) ----
+    auto processCompare = [&] (juce::AudioBuffer<float>& audio, CompareState& ab)
+    {
+        const bool compareOn = rawValue (pid::compareDry) > 0.5f;
+        const bool matchOn = rawValue (pid::compareMatch) > 0.5f;
+        ab.mix.setTargetValue (compareOn ? 1.0f : 0.0f);
+        const int ringSize = compareRing.empty() ? 0 : (int) compareRing[0].size();
+        if (ringSize > 0 && compareChans > 0)
+        {
+            const int totalLat = chainLatencySamples (sr, rawValue (pid::gateLookahead));
+            if (matchOn)
+            {
+                // Learn the wet/dry RMS ratio on speech-active blocks only: in pauses the
+                // processed side is gated/denoised to silence and would drag the ratio to zero.
+                double drySq = 0.0, wetSq = 0.0, dryPeak = 0.0;
+                for (int n = 0; n < numSamples; ++n)
+                {
+                    int idx = (dryWriteStart + n - totalLat) % ringSize;
+                    if (idx < 0) idx += ringSize;
+                    const double d = compareRing[0][(size_t) idx];
+                    const double w = audio.getSample (0, n);
+                    drySq += d * d;
+                    wetSq += w * w;
+                    dryPeak = std::max (dryPeak, std::abs (d));
+                }
+                drySq /= (double) numSamples;
+                wetSq /= (double) numSamples;
+                const double blockSecs = (double) numSamples / std::max (1.0, sr);
+                if (wetSq > 1.0e-6 && drySq > 1.0e-12)   // processed speech above ~-60 dBFS RMS
+                {
+                    const double a = 1.0 - std::exp (-blockSecs / 0.25);
+                    if (! ab.initialized)
+                    {
+                        ab.dryMs = drySq;
+                        ab.wetMs = wetSq;
+                        ab.initialized = true;
+                    }
+                    else
+                    {
+                        ab.dryMs += a * (drySq - ab.dryMs);
+                        ab.wetMs += a * (wetSq - ab.wetMs);
+                    }
+                }
+                // Peak hold with slow release so the After trim does not flutter on each loud block.
+                ab.dryPeak *= (float) std::exp (-blockSecs / 0.5);
+                ab.dryPeak = std::max (ab.dryPeak, (float) dryPeak);
+
+                float beforeGain = 1.0f;
+                if (ab.initialized && ab.dryMs > 1.0e-12)
+                    beforeGain = juce::jlimit (0.25f, 4.0f, (float) std::sqrt (ab.wetMs / ab.dryMs));
+                // If the raw side would clip at the matched level, trim both sides together.
+                float trim = 1.0f;
+                if (ab.dryPeak > 1.0e-6f && ab.dryPeak * beforeGain > 0.99f)
+                    trim = 0.99f / (ab.dryPeak * beforeGain);
+                ab.match.setTargetValue (beforeGain * trim);
+                ab.trim.setTargetValue (trim);
+            }
+            else
+            {
+                ab.dryPeak = 0.0f;
+                ab.match.setTargetValue (1.0f);
+                ab.trim.setTargetValue (1.0f);
+            }
+
+            if (compareOn || matchOn || ab.mix.isSmoothing() || ab.mix.getCurrentValue() > 1.0e-4f
+                || ab.match.isSmoothing() || ab.trim.isSmoothing())
+            {
+                for (int n = 0; n < numSamples; ++n)
+                {
+                    const float m = ab.mix.getNextValue();
+                    const float beforeGain = ab.match.getNextValue();
+                    const float afterGain = ab.trim.getNextValue();
+                    int idx = (dryWriteStart + n - totalLat) % ringSize;
+                    if (idx < 0) idx += ringSize;
+                    for (int c = 0; c < compareChans; ++c)
+                    {
+                        const float dry = compareRing[(size_t) c][(size_t) idx] * beforeGain;
+                        const float wet = audio.getSample (c, n) * afterGain;
+                        audio.setSample (c, n, wet + (dry - wet) * m);
+                    }
+                }
+            }
+        }
+    };
+    processCompare (buffer, baseCompare);
+    if (referenceActive)
+    {
+        processCompare (matchedView, matchedCompare);
+        for (int c = 0; c < numCh; ++c)
+            buffer.copyFrom (c, 0, matchedView, c, 0, numSamples);
+    }
+
+    // ---- live monitor gate: when off, live input is muted to the output ----
+    // Applied to the live chain before session playback overwrites the block, so a session
+    // that ends mid-block never leaks the remaining live samples while monitoring is off.
+    {
+        const bool monitorOn = rawValue (pid::monitorEnabled) > 0.5f;
+        monitorMixSmoothed.setTargetValue (monitorOn ? 1.0f : 0.0f);
+        if (! monitorOn || monitorMixSmoothed.isSmoothing() || monitorMixSmoothed.getCurrentValue() < 0.9999f)
+        {
+            for (int n = 0; n < numSamples; ++n)
+            {
+                const float g = monitorMixSmoothed.getNextValue();
+                for (int c = 0; c < numCh; ++c)
+                    buffer.setSample (c, n, buffer.getSample (c, n) * g);
+            }
+        }
+    }
+
+    // ---- session audition playback: replaces output while playing ----
+    {
+        if (sessionPlayRequest.exchange (false) && ! sessionRecording.load())
+        {
+            auto pending = std::atomic_load (&sessionBuffers);
+            if (pending != nullptr && ! pending->dry.empty())
+            {
+                sessionStopRequest.store (false);
+                sessionPlayPosDouble = 0.0;
+                sessionPlayPosition.store (0);
+                sessionMixSmoothed.setCurrentAndTargetValue (
+                    rawValue (pid::compareDry) > 0.5f ? 1.0f : 0.0f);
+                const bool matchOn = rawValue (pid::compareMatch) > 0.5f;
+                sessionMatchSmoothed.setCurrentAndTargetValue (matchOn ? pending->matchGain : 1.0f);
+                sessionTrimSmoothed.setCurrentAndTargetValue (matchOn ? pending->matchTrim : 1.0f);
+                sessionPlaying.store (true);
+            }
+        }
+        if (sessionStopRequest.exchange (false))
+        {
+            sessionPlaying.store (false);
+            sessionPlayRequest.store (false);
+        }
+
+        auto s = std::atomic_load (&sessionBuffers);
+        if (sessionPlaying.load() && s != nullptr && ! s->dry.empty())
+        {
+            const bool before = rawValue (pid::compareDry) > 0.5f;
+            const bool matchOn = rawValue (pid::compareMatch) > 0.5f;
+
+            sessionMixSmoothed.setTargetValue (before ? 1.0f : 0.0f);
+            sessionMatchSmoothed.setTargetValue (matchOn ? s->matchGain : 1.0f);
+            sessionTrimSmoothed.setTargetValue (matchOn ? s->matchTrim : 1.0f);
+
+            const double bufferSr = s->sampleRate > 0.0 ? s->sampleRate : sr;
+            const double step = bufferSr / sr;
+            const int len = (int) s->dry.size();
+            const bool loop = sessionLoop.load();
+            const bool hasWet = ! s->wet.empty() && (int) s->wet.size() == len;
+
+            for (int n = 0; n < numSamples; ++n)
+            {
+                if (sessionPlayPosDouble >= (double) len)
+                {
+                    if (loop)
+                    {
+                        sessionPlayPosDouble = 0.0;
+                    }
+                    else
+                    {
+                        sessionPlaying.store (false);
+                        for (int c = 0; c < numCh; ++c)
+                            buffer.setSample (c, n, 0.0f);
+                        continue;
+                    }
+                }
+                const int i0 = (int) sessionPlayPosDouble;
+                const int i1 = std::min (i0 + 1, len - 1);
+                const float frac = (float) (sessionPlayPosDouble - (double) i0);
+                const float d0 = s->dry[(size_t) i0], d1 = s->dry[(size_t) i1];
+                const float dry = d0 + (d1 - d0) * frac;
+                float wet = dry;
+                if (hasWet)
+                {
+                    const float w0 = s->wet[(size_t) i0], w1 = s->wet[(size_t) i1];
+                    wet = w0 + (w1 - w0) * frac;
+                }
+                const float m = sessionMixSmoothed.getNextValue();
+                const float beforeGain = sessionMatchSmoothed.getNextValue();
+                const float afterGain = sessionTrimSmoothed.getNextValue();
+                const float wetOut = wet * afterGain;
+                const float out = wetOut + (dry * beforeGain - wetOut) * m;
+                for (int c = 0; c < numCh; ++c)
+                    buffer.setSample (c, n, out);
+                sessionPlayPosDouble += step;
+            }
+            const int posNow = (int) std::min ((double) len, sessionPlayPosDouble);
+            sessionPlayPosition.store (posNow);
+            if (sessionPlayPosDouble >= (double) len && ! loop)
+                sessionPlaying.store (false);
+        }
+    }
+
+    // ---- meters ----
+    float outPeak = 0.0f;
+    for (int c = 0; c < numCh; ++c)
+        outPeak = std::max (outPeak, buffer.getMagnitude (c, 0, numSamples));
+    outputLevelDb.store (gainToDb (outPeak));
+    gateOpen.store (gate.isOpen());
+    compGrDb.store (compressor.getGainReductionDb());
+    deessGrDb.store (deEsser.getGainReductionDb());
+    limiterGrDb.store (limiter.getGainReductionDb());
+}
+
+void MicForgeAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = apvts.copyState();
+
+    juce::MemoryBlock psdBlock (savedNoisePsd.data(), sizeof (float) * savedNoisePsd.size());
+    if (hasCalibrationProfile)
+        state.setProperty ("noiseProfile", psdBlock.toBase64Encoding(), nullptr);
+    else
+        state.setProperty ("noiseProfile", "", nullptr);
+    state.setProperty ("calSummary", savedSummary, nullptr);
+    state.setProperty ("referenceProfile", exportReferenceProfile(), nullptr);
+
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
+    if (xml == nullptr)
+        return;
+    auto state = juce::ValueTree::fromXml (*xml);
+    if (! state.isValid())
+        return;
+
+    const juce::String profileB64 = state.getProperty ("noiseProfile", "").toString();
+    const juce::String summary = state.getProperty ("calSummary", "").toString();
+
+    referenceEpoch->fetch_add (1);
+    referenceSnapshot.publish (nullptr);
+    setReferencePlot ({});
+    juce::String profileWarning;
+    const auto referenceJson = state.getProperty ("referenceProfile").toString();
+    if (referenceJson.isNotEmpty()) importReferenceProfile (referenceJson, profileWarning);
+    apvts.replaceState (state);
+
+    // A missing or malformed profile must also clear the live denoiser.
+    savedNoisePsd.fill (0.0f);
+    hasCalibrationProfile = false;
+    savedSummary = {};
+    denoiser.setNoiseProfile (savedNoisePsd);
+    {
+        const juce::SpinLock::ScopedLockType lock (resultLock);
+        latestResult.reset();
+    }
+
+    if (profileB64.isNotEmpty())
+    {
+        juce::MemoryBlock block;
+        if (block.fromBase64Encoding (profileB64) && block.getSize() == sizeof (float) * 513)
+        {
+            std::array<float, 513> restored {};
+            std::memcpy (restored.data(), block.getData(), sizeof (float) * 513);
+            if (! std::all_of (restored.begin(), restored.end(), [] (float v) { return std::isfinite (v) && v >= 0.0f; }))
+                return;
+            savedNoisePsd = restored;
+            hasCalibrationProfile = true;
+            savedSummary = summary;
+            denoiser.setNoiseProfile (savedNoisePsd);
+
+            auto rr = std::make_shared<CalibrationResult>();
+            rr->valid = true;
+            rr->noisePsd = savedNoisePsd;
+            rr->notes.emplace_back ("Calibration profile restored from session state.");
+            juce::StringArray lines;
+            lines.addLines (summary);
+            for (const auto& line : lines)
+                if (line.trim().isNotEmpty()) rr->notes.push_back (line.trim().toStdString());
+            const juce::SpinLock::ScopedLockType lock (resultLock);
+            latestResult = rr;
+        }
+    }
+}
+
+juce::AudioProcessorEditor* MicForgeAudioProcessor::createEditor()
+{
+    return new MicForgeAudioProcessorEditor (*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new MicForgeAudioProcessor();
+}

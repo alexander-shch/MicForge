@@ -1,0 +1,79 @@
+cmake_minimum_required(VERSION 3.22)
+project(MicForge VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+add_subdirectory(third_party/JUCE)
+
+juce_add_plugin(MicForge
+    COMPANY_NAME "AfterHoursAudio"
+    PRODUCT_NAME "MicForge"
+    BUNDLE_ID "com.afterhoursaudio.micforge"
+    PLUGIN_MANUFACTURER_CODE Ahau
+    PLUGIN_CODE Mfg1
+    FORMATS VST3 AU Standalone
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Fx Dynamics Eq)
+    # Standalone app is installed in build/MicForge_artefacts for quick offline testing on Windows,
+    # but AU only builds on macOS.
+
+target_sources(MicForge PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/Calibration.cpp)
+
+target_compile_definitions(MicForge PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(MicForge PRIVATE
+    juce::juce_audio_utils
+    juce::juce_dsp
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags)
+
+# Processor/UI smoke test (no audio device needed).
+add_executable(MicForgeProcessorTest
+    Tests/ProcessorTest.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/Calibration.cpp)
+target_compile_definitions(MicForgeProcessorTest PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+target_include_directories(MicForgeProcessorTest PRIVATE Source)
+target_link_libraries(MicForgeProcessorTest PRIVATE
+    juce::juce_audio_utils juce::juce_dsp
+    juce::juce_recommended_config_flags)
+
+# Real-voice integration test (uses clipper/voices/Recording (76).wav when present; optional argv[1] override).
+add_executable(MicForgeIntegrationTest
+    Tests/IntegrationTest.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/Calibration.cpp)
+target_compile_definitions(MicForgeIntegrationTest PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+target_include_directories(MicForgeIntegrationTest PRIVATE Source)
+target_link_libraries(MicForgeIntegrationTest PRIVATE
+    juce::juce_audio_utils juce::juce_dsp
+    juce::juce_recommended_config_flags)
+
+# Headless DSP smoke test (no audio device needed).
+add_executable(MicForgeTests Tests/HeadlessTest.cpp Source/Calibration.cpp)
+target_compile_definitions(MicForgeTests PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+target_include_directories(MicForgeTests PRIVATE Source)
+target_link_libraries(MicForgeTests PRIVATE
+    juce::juce_audio_basics juce::juce_dsp juce::juce_core
+    juce::juce_recommended_config_flags)

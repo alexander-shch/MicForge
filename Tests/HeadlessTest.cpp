@@ -1,0 +1,289 @@
+#include "Dsp.h"
+#include "Calibration.h"
+#include "ReferenceMatch.h"
+#include <fstream>
+#include <cstdint>
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+using namespace micforge;
+
+static float sine (double sr, int n, float hz, float amp)
+{
+    return amp * std::sin (2.0f * juce::MathConstants<float>::pi * hz * (float) n / (float) sr);
+}
+
+static int testGate()
+{
+    const double sr = 48000.0;
+    const int total = 48000; // 1 s
+    juce::AudioBuffer<float> buf (1, total);
+    for (int n = 0; n < total; ++n)
+    {
+        float v = sine (sr, n, 220.0f, 0.0003f);           // -70 dB room noise
+        if (n >= 14400 && n < 28800) v += 0.2f * std::sin (2.0f * juce::MathConstants<float>::pi * 180.0f * (float) n / (float) sr)
+                                             + 0.08f * std::sin (2.0f * juce::MathConstants<float>::pi * 540.0f * (float) n / (float) sr);
+        buf.setSample (0, n, v);
+    }
+
+    SpeechGate gate;
+    gate.prepare (sr, 1);
+    gate.setParams (-38.0f, 4.0f, 60.0f, 15.0f, 80.0f, 120.0f, 20.0f, 100.0f, true);
+    gate.process (buf, total);
+
+    const int lat = gate.getLatencySamples();
+    const int onset = 14400 + lat;
+    // measure RMS in first 20 ms of arrived speech vs steady-state speech (100 ms after onset)
+    auto rms = [&] (int s, int len)
+    {
+        double sum = 0.0;
+        for (int i = s; i < s + len; ++i) sum += (double) buf.getSample (0, i) * buf.getSample (0, i);
+        return (float) std::sqrt (sum / len);
+    };
+    const float first = rms (onset, 480);
+    const float steady = rms (onset + 4800, 480);
+    const float ratio = first / std::max (steady, 1.0e-9f);
+    // check no gain step in the pre-open region: max sample-to-sample delta should stay tiny (noise only)
+    float maxPreDelta = 0.0f;
+    for (int n = 1; n < onset; ++n)
+        maxPreDelta = std::max (maxPreDelta, std::abs (buf.getSample (0, n) - buf.getSample (0, n - 1)));
+
+    std::printf ("GATE: latency=%d first20ms/steady=%.3f (%.2f dB) maxPreDelta=%.6f\n",
+                 lat, ratio, 20.0f * std::log10 (std::max (ratio, 1.0e-6f)), maxPreDelta);
+    return (lat == 960 && ratio > 0.85f && maxPreDelta < 0.01f) ? 0 : 1;
+}
+
+static int testDenoiseReconstruction()
+{
+    const double sr = 48000.0;
+    const int total = 48000;
+    juce::AudioBuffer<float> in (1, total), out (1, total);
+    for (int n = 0; n < total; ++n) in.setSample (0, n, sine (sr, n, 440.0f, 0.5f));
+    out.makeCopyOf (in);
+
+    SpectralDenoiser den;
+    den.prepare (sr);
+    den.setParams (false, 0.5f);
+    den.process (out, total);
+
+    const int lat = den.getLatencySamples();
+    double err = 0.0, sig = 0.0, cross = 0.0;
+    for (int n = 10000; n < total - 100; ++n)
+    {
+        const double ref = in.getSample (0, n - lat);
+        const double y = out.getSample (0, n);
+        err += (ref - y) * (ref - y);
+        sig += ref * ref;
+        cross += ref * y;
+    }
+    const float errDb = 10.0f * (float) std::log10 (err / std::max (sig, 1.0e-12));
+    const double gain = cross / std::max (sig, 1.0e-12);
+    double resid = 0.0;
+    for (int n = 10000; n < total - 100; ++n)
+    {
+        const double ref = in.getSample (0, n - lat);
+        const double d = out.getSample (0, n) - gain * ref;
+        resid += d * d;
+    }
+    std::printf ("DENOISE reconstruct: latency=%d error=%.1f dB\n", lat, errDb);
+    return errDb < -40.0f ? 0 : 1;
+}
+
+static int testStereoDenoise()
+{
+    constexpr int total = 16000;
+    juce::AudioBuffer<float> buffer (2, total);
+    for (int n = 0; n < total; ++n)
+    {
+        const float x = sine (48000.0, n, 440.0f, 0.4f);
+        buffer.setSample (0, n, x);
+        buffer.setSample (1, n, -x);
+    }
+    SpectralDenoiser den;
+    den.prepare (48000.0);
+    den.setParams (false, 0.5f);
+    den.process (buffer, total);
+    double error = 0.0, energy = 0.0;
+    for (int n = 5000; n < total; ++n)
+    {
+        const float l = buffer.getSample (0, n);
+        const float r = buffer.getSample (1, n);
+        error += (double) (l + r) * (l + r);
+        energy += (double) l * l;
+    }
+    std::printf ("DENOISE stereo: energy=%.2f phase error=%.8f\n", energy, error);
+    return energy > 100.0 && error < 1.0e-6 ? 0 : 1;
+}
+
+static int testReferenceMatch()
+{
+    constexpr int n = 48000 * 2;
+    std::vector<float> source (n), target (n);
+    for (int i = 0; i < n; ++i)
+    {
+        source[i] = sine (48000, i, 220, .12f) + sine (48000, i, 1500, .06f)
+                    + sine (48000, i, 6000, .025f);
+        target[i] = sine (48000, i, 220, .06f) + sine (48000, i, 1500, .09f)
+                    + sine (48000, i, 6000, .025f);
+    }
+    const auto r = reference::match (source, target, 48000);
+    std::printf ("REFERENCE fit: %.2f -> %.2f dB\n", r.beforeError, r.afterError);
+    return std::isfinite (r.afterError) && r.afterError < r.beforeError
+           && r.deessReduction >= 1 && r.deessReduction <= 5 ? 0 : 1;
+}
+
+static std::vector<float> readFixture (const char* name)
+{
+    std::ifstream f (std::string ("Tests/fixtures/reference/") + name + ".wav", std::ios::binary);
+    char header[44];
+    if (! f.read (header, 44)) return {};
+    std::vector<float> out;
+    std::int16_t sample;
+    while (f.read (reinterpret_cast<char*> (&sample), sizeof (sample))) out.push_back (sample / 32768.0f);
+    return out;
+}
+
+static int testReferenceFixtures()
+{
+    int failures = 0;
+    for (auto name : { "clean", "game_bed", "compressed", "sibilant" })
+    {
+        auto source = readFixture ((std::string (name) + "_source").c_str());
+        auto target = readFixture ((std::string (name) + "_reference").c_str());
+        if (source.empty() || target.empty()) { ++failures; continue; }
+        auto quality = reference::checkAudio (target, 24000);
+        auto a = reference::match (source, target, 24000);
+        auto b = reference::match (source, target, 24000);
+        bool ok = quality.valid && a.freq == b.freq && a.q == b.q && a.gain == b.gain
+            && a.threshold == b.threshold && a.ratio == b.ratio && a.makeup == b.makeup
+            && a.afterError <= a.beforeError + .001f && a.makeup <= 6 && a.ratio <= 4
+            && a.peakCompReduction <= 8.01f && a.peakDeessReduction <= 5.01f
+            && std::isfinite (a.outputLufs) && std::isfinite (a.outputCrest)
+            && std::abs (a.outputLufs - a.targetLufs) < 18
+            && std::abs (a.outputCrest - a.targetCrest) < 20;
+        if (std::string (name) == "game_bed" || std::string (name) == "compressed") ok = ok && quality.lowConfidence;
+        for (float gain : a.gain) ok = ok && std::abs (gain) <= 4.5001f;
+        juce::String warning;
+        ReferenceSettings restored;
+        ok = ok && referenceProfile::fromJson (referenceProfile::toJson (a), restored, warning)
+             && warning.isEmpty() && restored.gain == a.gain;
+        std::printf ("FIXTURE %s: %s LUFS %.1f/%.1f crest %.1f/%.1f confidence=%d\n",
+                     name, ok ? "ok" : "FAIL", a.outputLufs, a.targetLufs,
+                     a.outputCrest, a.targetCrest, quality.lowConfidence ? 0 : 1);
+        if (! ok) ++failures;
+    }
+    ReferenceSettings r; juce::String warning;
+    if (referenceProfile::fromJson ("{bad", r, warning)) ++failures;
+    if (! referenceProfile::fromJson ("{\"version\":1,\"gain\":[999,null]}", r, warning)
+        || warning.isEmpty() || r.gain[0] > 4.5f) ++failures;
+    std::vector<float> bad (24000, 0);
+    if (reference::checkAudio (bad, 24000).valid) ++failures;
+    std::fill (bad.begin(), bad.end(), 1.0f);
+    if (reference::checkAudio (bad, 24000).valid) ++failures;
+    std::fill (bad.begin(), bad.end(), .1f);
+    if (reference::checkAudio (bad, 24000).valid) ++failures;
+    if (referenceProfile::fromJson ("{\"version\":99}", r, warning)) ++failures;
+    std::fill (bad.begin(), bad.end(), std::numeric_limits<float>::quiet_NaN());
+    if (reference::checkAudio (bad, 24000).valid) ++failures;
+    return failures;
+}
+
+static int testLimiter()
+{
+    const double sr = 48000.0;
+    const int total = 24000;
+    juce::AudioBuffer<float> buf (1, total);
+    for (int n = 0; n < total; ++n) buf.setSample (0, n, sine (sr, n, 200.0f, 1.0f));
+
+    Limiter lim;
+    lim.prepare (sr, 1);
+    lim.setParams (true, -6.0f);
+    lim.process (buf, total);
+    float peak = 0.0f;
+    for (int n = 0; n < total; ++n) peak = std::max (peak, std::abs (buf.getSample (0, n)));
+    const float ceilLin = dbToGain (-6.0f);
+    std::printf ("LIMITER: peak=%.4f (%.2f dB) ceiling=%.4f (%.2f dB)\n", peak, gainToDb (peak), ceilLin, -6.0f);
+    return peak <= ceilLin * 1.001f ? 0 : 1;
+}
+
+static std::vector<float> makeSyntheticSpeech (double sr)
+{
+    const int total = (int) (8.0 * sr);
+    std::vector<float> x ((size_t) total, 0.0f);
+    // noise floor around -58 dBFS RMS
+    uint32_t seed = 12345;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return ((float) (seed >> 8) / 16777216.0f) * 2.0f - 1.0f; };
+    for (int n = 0; n < total; ++n)
+    {
+        const float noise = rnd() * 0.0012f;
+        // bursts: (start, end) in seconds
+        static const float bursts[][2] = {
+            {1.0f, 1.9f}, {2.2f, 2.9f}, {3.5f, 4.6f}, {5.0f, 5.6f}, {6.0f, 7.0f}
+        };
+        float v = 0.0f;
+        const double t = (double) n / sr;
+        int bi = 0;
+        for (auto& b : bursts)
+        {
+            if (t >= b[0] && t < b[1])
+            {
+                const float tt = (float) (t - b[0]);
+                const float env = std::min (1.0f, tt * 60.0f) * std::min (1.0f, (b[1] - b[0] - tt) * 40.0f);
+                // glottal-ish harmonic stack around 140 Hz + formants
+                float s = 0.0f;
+                for (int h = 1; h <= 24; ++h)
+                {
+                    const float f = 140.0f * (float) h;
+                    float amp = 1.0f / (float) h;
+                    if (f > 250.0f && f < 800.0f) amp *= 1.6f;
+                    if (f > 1800.0f && f < 3200.0f) amp *= 1.4f;
+                    if (f > 5000.0f) amp *= 0.35f;
+                    s += amp * std::sin (2.0f * juce::MathConstants<float>::pi * f * (float) t + (float) h * 0.7f);
+                }
+                // sibilant burst at the end of some phrases
+                if ((bi == 0 || bi == 2) && tt > (b[1] - b[0] - 0.12f))
+                    s += 1.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 6800.0f * (float) t);
+                const float level = (bi == 3) ? 0.35f : (0.16f + 0.05f * std::sin (2.0f * juce::MathConstants<float>::pi * 2.0f * (float) t));
+                v = s * level * env;
+                ++bi;
+            }
+        }
+        // slow level variation
+        x[(size_t) n] = noise + v;
+    }
+    return x;
+}
+
+static int testCalibration()
+{
+    const double sr = 48000.0;
+    auto x = makeSyntheticSpeech (sr);
+    auto r = analyzeCalibration (x.data(), (int) x.size(), sr);
+    std::printf ("CALIBRATION valid=%d err=%s\n", r.valid ? 1 : 0, r.error.c_str());
+    if (! r.valid) return 1;
+    std::printf ("  noise=%.1f speech=%.1f snr=%.1f peak=%.1f spread=%.1f sib=%.1f\n",
+                 r.noiseFloorDb, r.speechLevelDb, r.snrDb, r.peakDb, r.dynamicSpreadDb, r.sibilanceRatioDb);
+    for (auto& n : r.notes) std::printf ("  - %s\n", n.c_str());
+    const auto& v = r.values;
+    const bool sane = v.gateThresholdDb > -75.0f && v.gateThresholdDb < -5.0f
+                   && v.gateLookaheadMs >= v.gateAttackMs
+                   && v.compRatio >= 1.0f && v.compMakeupDb >= 0.0f
+                   && v.hpfHz >= 60.0f && v.hpfHz <= 140.0f;
+    return sane ? 0 : 1;
+}
+
+int main()
+{
+    int fails = 0;
+    fails += testGate();
+    fails += testDenoiseReconstruction();
+    fails += testStereoDenoise();
+    fails += testReferenceMatch();
+    fails += testReferenceFixtures();
+    fails += testLimiter();
+    fails += testCalibration();
+    std::printf ("\n%s (%d failures)\n", fails == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", fails);
+    return fails;
+}

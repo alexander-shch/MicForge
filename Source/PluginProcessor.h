@@ -1,0 +1,331 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+#include "Parameters.h"
+#include "Dsp.h"
+#include "Calibration.h"
+#include "Pipeline.h"
+#include "ReferenceOverlay.h"
+
+class MicForgeAudioProcessor : public juce::AudioProcessor,
+                               private juce::AudioProcessorValueTreeState::Listener,
+                               private juce::AsyncUpdater
+{
+public:
+    MicForgeAudioProcessor();
+    ~MicForgeAudioProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "MicForge"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return "Default"; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
+
+    // ---- calibration API (message thread) ----
+    void requestCalibrationStart();
+    void requestCalibrationStop();
+    bool isCalRecording() const noexcept { return calRecording.load(); }
+    bool isAnalysisReady() const noexcept { return calAnalysisReady.load(); }
+    float getCalibrationProgress() const noexcept;
+    std::vector<float> getLiveCalibrationSamples (int maxSamples) const;
+    /** Returns 2*buckets interleaved min/max values, normalised to the current peak. */
+    std::vector<float> getLiveWaveformMinMax (int buckets) const;
+    micforge::CalibrationResult runCalibrationAnalysis();      // blocking, message thread
+    /** Background calibration analysis used by the editor: the heavy STFT analysis and the
+        first wet render happen off the message thread. Call collectCalibrationAnalysis()
+        from the message thread once isCalibrationAnalysisRunning() is false. */
+    bool startCalibrationAnalysis();                           // false if busy / nothing captured
+    bool isCalibrationAnalysisRunning() const noexcept;
+    /** True when a finished background analysis is waiting to be collected on the message thread. */
+    bool hasPendingCalibrationResult() const noexcept;
+    std::shared_ptr<const micforge::CalibrationResult> collectCalibrationAnalysis();
+    std::shared_ptr<const micforge::CalibrationResult> getLatestResult() const;
+    void applyAutoValues (const micforge::AutoValues& av);
+    void setNoiseProfile (const std::array<float, 513>& psd);
+
+    bool startReferenceMatch (const juce::File& referenceFile);
+    bool isReferenceMatchRunning() const noexcept;
+    bool collectReferenceMatch (juce::String& status);
+    micforge::ReferenceSettings getReferencePlot() const
+    {
+        const std::lock_guard<std::mutex> lock (plotMutex);
+        return referencePlot;
+    }
+    juce::String exportReferenceProfile() const;
+    bool importReferenceProfile (const juce::String&, juce::String& warning);
+
+    // ---- session recorder / audition (record raw input, compare raw vs processed) ----
+    static constexpr double maxSessionSeconds = 60.0;
+
+    void requestSessionStart();
+    void requestSessionStop();
+    bool isSessionRecording() const noexcept { return sessionRecording.load(); }
+    int getSessionRecordedSamples() const noexcept { return sessionRecordedSamples.load(); }
+    double getSessionSampleRate() const noexcept { return sessionSampleRate.load(); }
+    float getSessionRecordProgress() const noexcept;
+    float getSessionDurationSeconds() const;
+    float getSessionPositionSeconds() const;
+    bool hasSession() const;
+    bool isSessionPlaying() const noexcept { return sessionPlaying.load(); }
+    void requestSessionPlay();
+    void requestSessionStopPlayback();
+    void setSessionLoop (bool shouldLoop) noexcept { sessionLoop.store (shouldLoop); }
+    bool isSessionLoop() const noexcept { return sessionLoop.load(); }
+    bool isSessionStartPending() const noexcept { return sessionRequestStart.load(); }
+
+    /** Renders the captured raw session through the current chain, saves raw + processed WAVs. */
+    bool finalizeSession (juce::String* statusMessage = nullptr);
+    /** Re-renders the processed side after parameter changes (keeps raw side). */
+    bool refreshSessionProcessing();
+    /** Background variants used by the editor so offline renders and WAV writes never block the
+        message thread. Call the matching collect*() from the message thread once running is false. */
+    bool startSessionRefresh();
+    bool isSessionRefreshRunning() const noexcept;
+    bool hasPendingSessionRefresh() const noexcept;
+    bool collectSessionRefresh();
+    /** Writes (or rewrites) the raw and processed WAV pair for the current session. */
+    bool saveSessionWavs (juce::String* statusMessage = nullptr);
+    bool startSessionSave();
+    bool isSessionSaveRunning() const noexcept;
+    bool hasPendingSessionSave() const noexcept;
+    bool collectSessionSaveResult (juce::String& statusMessage, bool& wasOk);
+    /** 2*buckets interleaved min/max of the session (raw or processed). */
+    std::vector<float> getSessionWaveformMinMax (int buckets, bool processed) const;
+    std::vector<float> getLiveSessionWaveformMinMax (int buckets) const;
+    /** Bumped whenever the session buffers are replaced or re-rendered (UI cache key). */
+    int getSessionGeneration() const noexcept { return sessionGeneration.load(); }
+    /** Gain applied to the raw (Before) side when A/B level matching is on (RMS-matched to wet). */
+    float getSessionMatchGain() const;
+    /** Gain applied to the processed (After) side when A/B level matching is on (trim shared with Before). */
+    float getSessionMatchTrim() const;
+
+    // ---- live input diagnostics (pre-processing, raw microphone) ----
+    /** True when the raw input has been digital silence for ~2 s (muted device / standalone mute). */
+    bool isInputSilent() const noexcept { return inputSilent.load(); }
+    /** 2*buckets interleaved min/max of the most recent ~2 s of raw input, normalised. */
+    std::vector<float> getLiveInputWaveformMinMax (int buckets) const;
+
+    // ---- meters ----
+    float getInputLevelDb() const noexcept { return inputLevelDb.load(); }
+    float getOutputLevelDb() const noexcept { return outputLevelDb.load(); }
+    bool isGateOpen() const noexcept { return gateOpen.load(); }
+    float getCompGrDb() const noexcept { return compGrDb.load(); }
+    float getDeEssGrDb() const noexcept { return deessGrDb.load(); }
+    float getLimiterGrDb() const noexcept { return limiterGrDb.load(); }
+    double getCurrentSampleRate() const noexcept { return currentSampleRate.load(); }
+
+private:
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void handleAsyncUpdate() override;
+    void updateReportedLatency();
+    void setParam (const char* id, float value);
+
+    struct ReferenceJob
+    {
+        std::atomic<bool> running { false }, ready { false };
+        bool ok = false;
+        juce::String status;
+        micforge::ReferenceSettings settings;
+        unsigned long long epoch = 0;
+        int sessionGeneration = 0;
+    };
+    std::shared_ptr<ReferenceJob> referenceJob = std::make_shared<ReferenceJob>();
+    std::shared_ptr<std::atomic<unsigned long long>> referenceEpoch = std::make_shared<std::atomic<unsigned long long>> (0);
+    micforge::ReferenceSnapshot referenceSnapshot;
+    micforge::ChainParams readEffectiveParams (bool* active = nullptr, micforge::ChainParams* base = nullptr) const;
+    struct RawParameter
+    {
+        const char* id = nullptr;
+        std::atomic<float>* value = nullptr;
+        float fallback = 0, minimum = 0, maximum = 1;
+    };
+    std::array<RawParameter, 64> rawParameters {};
+    int rawParameterCount = 0;
+    float rawValue (const char* id) const noexcept
+    {
+        for (int i = 0; i < rawParameterCount; ++i)
+            if (rawParameters[i].id == id)
+            {
+                const float v = rawParameters[i].value->load (std::memory_order_relaxed);
+                return std::isfinite (v) ? std::min (rawParameters[i].maximum, std::max (rawParameters[i].minimum, v))
+                                        : rawParameters[i].fallback;
+            }
+        return 0;
+    }
+
+    // Accessed on the message thread after collecting a match.
+    mutable std::mutex plotMutex;
+    micforge::ReferenceSettings referencePlot;
+    void setReferencePlot (const micforge::ReferenceSettings& r)
+    {
+        const std::lock_guard<std::mutex> lock (plotMutex);
+        referencePlot = r;
+    }
+
+    struct SessionBuffers
+    {
+        std::vector<float> dry;
+        std::vector<float> wet;
+        double sampleRate = 48000.0;
+        float matchGain = 1.0f;   // raw (Before) gain: RMS(wet)/RMS(dry), trimmed so it cannot clip
+        float matchTrim = 1.0f;   // common trim: >1 gain on Before also turns the After side down to stay equal
+    };
+    std::vector<float> renderSessionWet (const std::vector<float>& dry, double sampleRate) const;
+    bool writeSessionFiles (const SessionBuffers& buffers, juce::String* statusMessage) const;
+    bool installSession (std::vector<float> dry, double sampleRate,
+                         juce::String* statusMessage, bool writeFiles);
+    void installSessionBuffers (std::vector<float> dry, std::vector<float> wet, double sampleRate);
+
+    // Shared with the detached analysis thread; outlives the processor if a job is still finishing.
+    struct AnalysisJob
+    {
+        std::mutex mutex;
+        std::atomic<bool> running { false };
+        std::atomic<bool> hasResult { false };
+        micforge::CalibrationResult result;
+        std::vector<float> dry;
+        std::vector<float> wet;
+        double sampleRate = 48000.0;
+    };
+    void commitCalibrationResult (const micforge::CalibrationResult& result, std::vector<float> dry,
+                                  std::vector<float> wet, double sampleRate, bool sessionReady);
+    std::shared_ptr<AnalysisJob> analysisJob;
+
+    // Background session re-render (parameter edits) and WAV save; shared with detached threads.
+    struct SessionRefreshJob
+    {
+        mutable std::mutex mutex;
+        std::atomic<bool> running { false };
+        std::atomic<bool> hasResult { false };
+        std::vector<float> wet;
+        double sampleRate = 48000.0;
+        float matchGain = 1.0f;
+        float matchTrim = 1.0f;
+        int baseGeneration = 0;
+    };
+    struct SessionSaveJob
+    {
+        mutable std::mutex mutex;
+        std::atomic<bool> running { false };
+        std::atomic<bool> hasStatus { false };
+        bool ok = false;
+        juce::String message;
+    };
+    std::shared_ptr<SessionRefreshJob> sessionRefreshJob;
+    std::shared_ptr<SessionSaveJob> sessionSaveJob;
+
+    juce::AudioProcessorValueTreeState apvts;
+    micforge::SpeechGate gate;
+    micforge::SpectralDenoiser denoiser;
+    micforge::AutoEq eq;
+    micforge::Compressor compressor;
+    micforge::DeEsser deEsser;
+    micforge::Limiter limiter;
+    micforge::AutoEq matchedEq;
+    micforge::Compressor matchedCompressor;
+    micforge::DeEsser matchedDeEsser;
+    micforge::Limiter matchedLimiter;
+    juce::AudioBuffer<float> matchedBuffer;
+    bool matchedWasActive = false;
+
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> inputGainSmoothed, outputGainSmoothed;
+
+    // calibration capture
+    std::vector<float> calRecordBuffer;
+    int calWritePos = 0;
+    int calTargetSamples = 0;
+    std::atomic<bool> calRequestStart { false };
+    std::atomic<bool> calRequestStop { false };
+    std::atomic<bool> calRecording { false };
+    std::atomic<bool> calAnalysisReady { false };
+    std::atomic<int> calNumSamples { 0 };
+    std::atomic<int> calTargetAtomic { 0 };
+    std::atomic<double> currentSampleRate { 48000.0 };
+
+    mutable juce::SpinLock resultLock;
+    std::shared_ptr<const micforge::CalibrationResult> latestResult;
+    juce::String savedSummary;
+    std::array<float, 513> savedNoisePsd {};
+    bool hasCalibrationProfile = false;
+
+    // A/B compare: latency-aligned dry input ring + live loudness matching
+    std::vector<std::vector<float>> compareRing;
+    int compareDryWritePos = 0;
+    int maxProcessBlock = 1;
+    struct CompareState
+    {
+        juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mix, match, trim;
+        double dryMs = 0, wetMs = 0;
+        bool initialized = false;
+        float dryPeak = 0;
+    };
+    CompareState baseCompare, matchedCompare;
+
+    // session recorder (raw input, mono)
+    std::vector<float> sessionRecordBuffer;
+    int sessionRecordWritePos = 0;
+    std::atomic<bool> sessionRequestStart { false };
+    std::atomic<bool> sessionRequestStop { false };
+    std::atomic<bool> sessionRecording { false };
+    std::atomic<int> sessionRecordedSamples { 0 };
+    std::atomic<int> sessionTargetAtomic { 0 };
+    std::atomic<double> sessionSampleRate { 48000.0 };
+
+    // session audition/playback
+    std::shared_ptr<const SessionBuffers> sessionBuffers;
+    std::atomic<bool> sessionPlayRequest { false };
+    std::atomic<bool> sessionStopRequest { false };
+    std::atomic<bool> sessionPlaying { false };
+    std::atomic<bool> sessionLoop { false };
+    std::atomic<int> sessionPlayPosition { 0 };
+    double sessionPlayPosDouble = 0.0;
+    std::atomic<int> sessionGeneration { 0 };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sessionMixSmoothed;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sessionMatchSmoothed;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sessionTrimSmoothed;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> monitorMixSmoothed;
+
+    // live input waveform + silence detector (raw input, pre-processing)
+    // Atomically accessed: the audio thread writes, the message thread reads for the idle waveform.
+    std::unique_ptr<std::atomic<float>[]> liveInputRing;
+    int liveInputRingSize = 0;
+    std::atomic<int> liveInputWritePos { 0 };
+    std::atomic<int> liveInputFilled { 0 };
+    int silentSamples = 0;
+    std::atomic<bool> inputSilent { false };
+
+    // meters
+    std::atomic<float> inputLevelDb { -120.0f }, outputLevelDb { -120.0f };
+    std::atomic<float> compGrDb { 0.0f }, deessGrDb { 0.0f }, limiterGrDb { 0.0f };
+    std::atomic<bool> gateOpen { false };
+
+    int lastReportedLatency = -1;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MicForgeAudioProcessor)
+};

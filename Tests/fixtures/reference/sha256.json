@@ -1,0 +1,10 @@
+{
+  "clean_source.wav": "cfdd0108fd24ddc7f7cf04e38577811f5e22016c1ea190ffb4cb09d1ea570e87",
+  "clean_reference.wav": "e97a03a8e76ec76d72522552569418e77a8635bed2a9d5c2738fc54d56fc3865",
+  "game_bed_source.wav": "33ad9ba586323820013a224f8fe0e01331b684be8c6ee4eb660ccc48ef39e9d9",
+  "game_bed_reference.wav": "ff6e5b67de72a29a35adb3df863378dbceaf50c78d077fc01a145c341b40c24c",
+  "compressed_source.wav": "c08ef18fd685b46104e450891da7a2f30dcfe15ff60d10ba2bb6052141bcd007",
+  "compressed_reference.wav": "a24510b4c652e9a23c91c6b079151e95ff560c7444f5755bc7885124937424ca",
+  "sibilant_source.wav": "d60512cb5069ef7f2d6b09e27d685a51947340b1ac767e7640275376c564ee14",
+  "sibilant_reference.wav": "cabef946c7fb8637c123def898873c3959014d45b27f8f92824b90e070fbb140"
+}

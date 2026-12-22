@@ -1,0 +1,9 @@
+build/
+.vs/
+*.user
+
+
+# Local reference audio and Python cache
+RESPECT - Markiplier.mp3
+__pycache__/
+*.pyc
