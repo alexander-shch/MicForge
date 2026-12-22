@@ -6,6 +6,7 @@ MicForge is an all-in-one microphone processor for VST3 and AU hosts, with a sta
 
 - [Download the latest release](https://github.com/alexander-shch/MicForge/releases/latest)
 - [Install MicForge](docs/INSTALLATION.md)
+- [Set up the standalone virtual microphone](docs/STANDALONE.md)
 - [Read the user guide](docs/USER_GUIDE.md)
 
 ## Documentation

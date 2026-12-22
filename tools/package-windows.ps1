@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$BuildDirectory = 'build'
+    [string]$BuildDirectory = 'build',
+    [string]$InstallerPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,8 +25,15 @@ $standaloneName = "MicForge-$Version-Windows-x64.exe"
 $vstName = "MicForge-$Version-Windows-x64-VST3.zip"
 Copy-Item -LiteralPath $exe -Destination (Join-Path $destination $standaloneName) -Force
 Compress-Archive -LiteralPath $vst -DestinationPath (Join-Path $destination $vstName) -Force
+$names = @($standaloneName, $vstName)
+if ($InstallerPath) {
+    if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) { throw "Missing installer: $InstallerPath" }
+    $setupName = "MicForge-$Version-Windows-x64-Setup.exe"
+    Copy-Item -LiteralPath $InstallerPath -Destination (Join-Path $destination $setupName) -Force
+    $names += $setupName
+}
 
-$checksums = foreach ($name in @($standaloneName, $vstName)) {
+$checksums = foreach ($name in $names) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $destination $name) -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name"
 }

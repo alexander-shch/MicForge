@@ -1,0 +1,261 @@
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#include <BinaryData.h>
+#include <functional>
+#include "WindowsTray.h"
+
+namespace
+{
+bool isVbCablePlaybackDevice (const juce::String& name)
+{
+    return name.containsIgnoreCase ("CABLE Input")
+        && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable"));
+}
+
+class MicForgeWindow final : public juce::StandaloneFilterWindow
+{
+public:
+    MicForgeWindow (juce::PropertySet* settings, std::function<void()> hide)
+        : StandaloneFilterWindow ("MicForge", juce::Colour (0xff101820), settings, false),
+          hideWindow (std::move (hide))
+    {
+        setIcon (juce::ImageFileFormat::loadFrom (BinaryData::MicForgeTray_png,
+                                                  BinaryData::MicForgeTray_pngSize));
+    }
+
+    void closeButtonPressed() override { hideWindow(); }
+
+    void minimisationStateChanged (bool minimised) override
+    {
+        if (minimised) hideWindow();
+    }
+
+private:
+    std::function<void()> hideWindow;
+};
+
+class MicForgeTray final : public WindowsTrayIcon
+{
+public:
+    std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit;
+
+    MicForgeTray ()
+    {
+        onLeftClick = [this] { if (showWindow) showWindow(); };
+        onRightClick = [this] { showMenu(); };
+    }
+
+private:
+    void showMenu ()
+    {
+        focusForMenu ();
+        juce::PopupMenu menu;
+        menu.addItem (1, "Show MicForge");
+        menu.addItem (2, "Virtual microphone setup...");
+        menu.addItem (3, "Audio settings...");
+        menu.addItem (5, "Rename virtual microphone...");
+        menu.addSeparator();
+        menu.addItem (4, "Exit MicForge");
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int choice)
+        {
+            finishMenu ();
+            if (choice == 1 && showWindow) showWindow();
+            if (choice == 2 && setup) setup();
+            if (choice == 3 && audioSettings) audioSettings();
+            if (choice == 5 && renameMicrophone) renameMicrophone();
+            if (choice == 4 && quit) quit();
+        });
+    }
+};
+
+class MicForgeDesktopApp final : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override { return "MicForge"; }
+    const juce::String getApplicationVersion() override { return JucePlugin_VersionString; }
+    bool moreThanOneInstanceAllowed() override { return false; }
+
+    void initialise (const juce::String& arguments) override
+    {
+        if (arguments.contains ("--quit")) { quit(); return; }
+        smokeTest = arguments.contains ("--smoke-test");
+        juce::PropertiesFile::Options options;
+        options.applicationName = "MicForge";
+        options.filenameSuffix = ".settings";
+        appProperties.setStorageParameters (options);
+        auto* settings = smokeTest ? nullptr : appProperties.getUserSettings();
+        window = std::make_unique<MicForgeWindow> (settings, [this] { hideWindow(); });
+        tray = std::make_unique<MicForgeTray>();
+        tray->showWindow = [this] { showWindow(); };
+        tray->setup = [this] { showVirtualSetup(); };
+        tray->audioSettings = [this] { showAudioSettings(); };
+        tray->renameMicrophone = [this] { renameVirtualMicrophone(); };
+        tray->quit = [this] { systemRequestedQuit(); };
+
+        // Only select a virtual cable automatically on the first run. Existing
+        // device selections belong to the user and are preserved.
+        if (settings != nullptr && ! settings->containsKey ("audioSetup"))
+            routeToCable (false);
+        if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
+        if (settings != nullptr && ! settings->getBoolValue ("virtualSetupShown", false))
+        {
+            settings->setValue ("virtualSetupShown", true);
+            if (arguments.contains ("--background"))
+                tray->showInfoBubble ("MicForge", "Use the tray menu to set up a virtual microphone.");
+            else
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon,
+                    "Set up your virtual microphone",
+                    "To use MicForge in Discord, route its output to an installed virtual audio cable. "
+                    "You can also configure this later from the tray icon.",
+                    "Set up", "Later", window.get(),
+                    juce::ModalCallbackFunction::create ([this] (int result)
+                    {
+                        if (result == 1) showVirtualSetup();
+                    }));
+        }
+        if (smokeTest)
+            juce::Timer::callAfterDelay (1500, []
+            {
+                if (auto* app = juce::JUCEApplicationBase::getInstance()) app->systemRequestedQuit();
+            });
+    }
+
+    void anotherInstanceStarted (const juce::String& arguments) override
+    {
+        if (arguments.contains ("--quit")) systemRequestedQuit();
+        else showWindow();
+    }
+
+    void systemRequestedQuit() override
+    {
+        if (window != nullptr && ! smokeTest)
+        {
+            window->pluginHolder->savePluginState();
+            window->pluginHolder->saveAudioDeviceState();
+        }
+        appProperties.saveIfNeeded();
+        quit();
+    }
+
+    void shutdown() override
+    {
+        if (window != nullptr && ! smokeTest)
+        {
+            window->pluginHolder->savePluginState();
+            window->pluginHolder->saveAudioDeviceState();
+        }
+        tray.reset();
+        window.reset();
+        appProperties.saveIfNeeded();
+    }
+
+private:
+    void renameVirtualMicrophone ()
+    {
+        showWindow ();
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon,
+            "Rename virtual microphone",
+            "Open the Recording tab, select CABLE Output, then Properties. "
+            "Change the name at the top to MicForge Microphone and select OK. "
+            "Leave CABLE Input on the Playback tab unchanged for automatic routing.",
+            "Open Sound settings", "Cancel", window.get(),
+            juce::ModalCallbackFunction::create ([] (int result)
+            {
+                if (result == 1)
+                    ShellExecuteW (nullptr, L"open", L"control.exe", L"mmsys.cpl,,1", nullptr, SW_SHOWNORMAL);
+            }));
+    }
+
+    void showWindow()
+    {
+        if (window == nullptr) return;
+        window->setMinimised (false);
+        window->setVisible (true);
+        window->toFront (true);
+    }
+
+    void hideWindow()
+    {
+        if (window == nullptr) return;
+        if (tray == nullptr || ! tray->isAvailable())
+        {
+            window->setMinimised (false);
+            window->setVisible (true);
+            return;
+        }
+        window->pluginHolder->savePluginState();
+        window->pluginHolder->saveAudioDeviceState();
+        appProperties.saveIfNeeded();
+        window->setVisible (false);
+        if (tray != nullptr)
+            tray->showInfoBubble ("MicForge is running", "Open MicForge from the notification area.");
+    }
+
+    void showAudioSettings()
+    {
+        if (window != nullptr)
+        {
+            showWindow();
+            window->pluginHolder->showAudioSettingsDialog();
+        }
+    }
+
+    bool routeToCable (bool notify)
+    {
+        if (window == nullptr) return false;
+        auto& manager = window->getDeviceManager();
+        for (auto* type : manager.getAvailableDeviceTypes())
+        {
+            type->scanForDevices();
+            for (const auto& output : type->getDeviceNames (false))
+            {
+                if (! isVbCablePlaybackDevice (output)) continue;
+                if (manager.getCurrentAudioDeviceType() != type->getTypeName())
+                    manager.setCurrentAudioDeviceType (type->getTypeName(), true);
+                auto setup = manager.getAudioDeviceSetup();
+                setup.outputDeviceName = output;
+                setup.useDefaultOutputChannels = true;
+                const auto error = manager.setAudioDeviceSetup (setup, true);
+                if (error.isNotEmpty())
+                {
+                    if (notify) juce::AlertWindow::showMessageBoxAsync (
+                        juce::MessageBoxIconType::WarningIcon, "Virtual microphone", error);
+                    return false;
+                }
+                window->pluginHolder->getMuteInputValue().setValue (false);
+                window->pluginHolder->saveAudioDeviceState();
+                if (notify) juce::AlertWindow::showMessageBoxAsync (
+                    juce::MessageBoxIconType::InfoIcon, "Virtual microphone",
+                    "MicForge is routed to CABLE Input. Select CABLE Output as your microphone in Discord or Windows.");
+                return true;
+            }
+        }
+        if (notify) juce::AlertWindow::showMessageBoxAsync (
+            juce::MessageBoxIconType::WarningIcon, "Virtual microphone",
+            "VB-CABLE was not found. Install it from Virtual microphone setup, or choose another virtual cable in Audio settings.");
+        return false;
+    }
+
+    void showVirtualSetup()
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, "Route to installed VB-CABLE");
+        menu.addItem (2, "Open VB-CABLE website");
+        menu.addItem (3, "Choose audio devices manually...");
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int choice)
+        {
+            if (choice == 1) routeToCable (true);
+            if (choice == 2) juce::URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser();
+            if (choice == 3) showAudioSettings();
+        });
+    }
+
+    juce::ApplicationProperties appProperties;
+    bool smokeTest = false;
+    std::unique_ptr<MicForgeWindow> window;
+    std::unique_ptr<MicForgeTray> tray;
+};
+}
+
+START_JUCE_APPLICATION (MicForgeDesktopApp)

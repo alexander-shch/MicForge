@@ -2,6 +2,11 @@
 
 Download the Windows standalone executable or VST3 ZIP from the [latest GitHub release](https://github.com/alexander-shch/MicForge/releases/latest). The standalone executable can run directly.
 
+The Windows setup executable installs the standalone app for your account. Sign-in
+startup and the optional VB-CABLE driver are selected by default. The driver needs
+administrator approval and a Windows restart. See [standalone microphone routing](STANDALONE.md)
+for setup and licensing details.
+
 ## Install VST3 on Windows
 
 1. Extract the ZIP and copy the entire `MicForge.vst3` bundle to

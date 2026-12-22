@@ -48,3 +48,6 @@ playback match. Session exports from tests go to `build/session_test` and
 - [Calibration and reference tuning](CALIBRATION.md)
 - [Sessions and A/B comparison](SESSIONS.md)
 - [Release process](RELEASING.md)
+
+To build the Windows setup locally, install Inno Setup 6 and run
+`./tools/build-installer.ps1 -Version X.Y.Z` after building the Release standalone.

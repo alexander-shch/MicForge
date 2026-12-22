@@ -2,6 +2,9 @@
 
 MicForge processes a microphone signal in a VST3 or AU host, or in the standalone app. Calibrate it with your own microphone, audition the result, then adjust the processing to taste.
 
+For Discord and other Windows apps that select a microphone device, see
+[standalone microphone routing](STANDALONE.md).
+
 ## Get started
 
 1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.

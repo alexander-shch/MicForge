@@ -27,6 +27,8 @@ add_subdirectory(third_party/JUCE)
 juce_add_plugin(MicForge
     COMPANY_NAME "AfterHoursAudio"
     PRODUCT_NAME "MicForge"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/MicForgeIcon.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/MicForgeTray.png"
     BUNDLE_ID "com.afterhoursaudio.micforge"
     PLUGIN_MANUFACTURER_CODE Ahau
     PLUGIN_CODE Mfg1
@@ -59,6 +61,25 @@ target_link_libraries(MicForge PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
+
+if(WIN32)
+    juce_add_binary_data(MicForgeIcons SOURCES assets/MicForgeTray.png)
+    # JUCE's generated .rc rule does not depend on its version info file.
+    # Regenerate it when reconfiguring an existing build for a new version.
+    get_target_property(micforge_juce_dir MicForge JUCE_GENERATED_SOURCES_DIRECTORY)
+    set(micforge_rc "${micforge_juce_dir}/MicForge_resources.rc")
+    if(EXISTS "${micforge_rc}")
+        file(READ "${micforge_rc}" micforge_rc_contents)
+        string(FIND "${micforge_rc_contents}" "${PROJECT_VERSION}" micforge_version_position)
+        if(micforge_version_position EQUAL -1)
+            file(REMOVE "${micforge_rc}")
+        endif()
+    endif()
+    # Keep the VST3 wrapper unchanged. The standalone wrapper uses a tray application.
+    target_sources(MicForge_Standalone PRIVATE Source/StandaloneApp.cpp)
+    target_link_libraries(MicForge_Standalone PRIVATE MicForgeIcons shell32)
+    target_compile_definitions(MicForge_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+endif()
 
 # Processor/UI smoke test (no audio device needed).
 add_executable(MicForgeProcessorTest

@@ -1,0 +1,13 @@
+MicForge can install the optional VB-CABLE virtual audio driver so that
+processed microphone audio can be selected in Discord and Windows apps.
+
+VB-CABLE is made by VB-Audio. Its original package is included unchanged.
+VB-CABLE is donationware, and all participations are welcome.
+Visit https://www.vb-cable.com/ for information and donations.
+
+The driver is subject to VB-Audio's terms:
+https://vb-audio.com/Services/licensing.htm
+
+Installing the driver requires Windows administrator approval and a restart.
+Windows may change the default audio device after installation. Check your
+sound settings after restarting. You can deselect VB-CABLE in the next step.

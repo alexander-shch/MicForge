@@ -55,9 +55,31 @@ jobs:
           & ./build/Release/MicForgeProcessorTest.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Smoke test standalone startup
+        shell: pwsh
+        run: ./tools/test-standalone.ps1
+
+      - name: Verify native tray icon
+        shell: pwsh
+        run: ./tools/test-icon.ps1
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) {
+            choco install innosetup --version=6.5.3 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: ./tools/build-installer.ps1 -Version '${{ steps.version.outputs.version }}'
+
       - name: Package downloads
         shell: pwsh
-        run: ./tools/package-windows.ps1 -Version '${{ steps.version.outputs.version }}'
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          ./tools/package-windows.ps1 -Version $version -InstallerPath "build/installer/MicForge-$version-Windows-x64-Setup.exe"
 
       - uses: actions/upload-artifact@v4
         with:

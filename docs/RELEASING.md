@@ -20,8 +20,8 @@ The highest change level since the previous version tag wins. Before the first
 version tag, the workflow uses the base version in `CMakeLists.txt`.
 
 The calculated version is embedded in the build and used for the tag, download
-names and grouped release notes. Each release contains a standalone `.exe`, a VST3
-`.zip`, and `SHA256SUMS.txt`. A manually pushed `vX.Y.Z` tag also publishes that
+names and grouped release notes. Each release contains a standalone `.exe`, a Windows
+setup `.exe`, a VST3 `.zip`, and `SHA256SUMS.txt`. A manually pushed `vX.Y.Z` tag also publishes that
 exact version after the tests pass.
 Extract the ZIP and follow the [installation guide](INSTALLATION.md).
 The executable can be run directly. Windows may show a warning for unsigned builds.
@@ -29,3 +29,8 @@ The executable can be run directly. Windows may show a warning for unsigned buil
 For a build without publishing, run **Windows release** from the Actions tab.
 Its downloadable artifact contains the same files. To package an existing local
 Release build, run `./tools/package-windows.ps1 -Version 0.1.0`.
+
+The Windows installer bundles the unmodified VB-Audio VB-CABLE package. The build
+script verifies its pinned SHA-256 and the setup executable's Authenticode signature.
+When updating the package, review [VB-Audio's licensing terms](https://vb-audio.com/Services/licensing.htm),
+update the archive and hash in `tools/build-installer.ps1`, and retest driver installation.

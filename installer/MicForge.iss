@@ -1,0 +1,135 @@
+#ifndef AppVersion
+  #error AppVersion is required
+#endif
+#ifndef SourceExe
+  #error SourceExe is required
+#endif
+#ifndef OutputDir
+  #error OutputDir is required
+#endif
+#ifndef CableDir
+  #error CableDir is required
+#endif
+
+[Setup]
+AppId={{9747C7EC-706D-4D2F-8384-49572CF19728}
+AppName=MicForge
+AppVersion={#AppVersion}
+AppPublisher=AfterHoursAudio
+DefaultDirName={localappdata}\Programs\MicForge
+DefaultGroupName=MicForge
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutputDir}
+OutputBaseFilename=MicForge-{#AppVersion}-Windows-x64-Setup
+Compression=lzma2
+SolidCompression=yes
+UninstallDisplayIcon={app}\MicForge.exe
+SetupIconFile=..\assets\MicForge.ico
+CloseApplications=yes
+RestartApplications=no
+InfoBeforeFile=VBCableNotice.txt
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "startup"; Description: "Start MicForge in the notification area when I sign in"
+Name: "vbcable"; Description: "Install VB-CABLE by VB-Audio (requires administrator approval)"; Check: NeedsCable
+
+[Files]
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "MicForge.exe"; Flags: ignoreversion
+Source: "{#CableDir}\*"; DestDir: "{tmp}\MicForgeVBCable"; Tasks: vbcable; Flags: recursesubdirs createallsubdirs deleteafterinstall
+
+[Icons]
+Name: "{group}\MicForge"; Filename: "{app}\MicForge.exe"
+Name: "{autodesktop}\MicForge"; Filename: "{app}\MicForge.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MicForge"; ValueData: """{app}\MicForge.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MicForge"; Flags: deletevalue; Check: not WizardIsTaskSelected('startup')
+
+[Run]
+Filename: "{app}\MicForge.exe"; Description: "Launch MicForge"; Flags: nowait postinstall skipifsilent; Check: not CableRestartRequired
+
+[Code]
+var
+  CablePresent: Boolean;
+  CableDetectionFailed: Boolean;
+  RestartForCable: Boolean;
+
+function InitializeSetup(): Boolean;
+var
+  Devices, Instances: TArrayOfString;
+  I, J: Integer;
+  Root, DeviceKey, HardwareIds: String;
+begin
+  Result := True;
+  { The vendor setup can remove an existing driver. Check the hardware ID from
+    VB-CABLE's INF before invoking it, including devices with custom instance IDs. }
+  Root := 'SYSTEM\CurrentControlSet\Enum\ROOT';
+  if not RegGetSubkeyNames(HKLM64, Root, Devices) then
+  begin
+    CableDetectionFailed := True;
+    Exit;
+  end;
+  if RegKeyExists(HKLM64, Root + '\VBAudioVACWDM') then
+  begin
+    CablePresent := True;
+    Exit;
+  end;
+  for I := 0 to GetArrayLength(Devices) - 1 do
+  begin
+    DeviceKey := Root + '\' + Devices[I];
+    if RegGetSubkeyNames(HKLM64, DeviceKey, Instances) then
+      for J := 0 to GetArrayLength(Instances) - 1 do
+        if RegQueryMultiStringValue(HKLM64, DeviceKey + '\' + Instances[J], 'HardwareID', HardwareIds) then
+          if Pos('VBAUDIOVACWDM', Uppercase(HardwareIds)) > 0 then
+          begin
+            CablePresent := True;
+            Exit;
+          end;
+  end;
+end;
+
+procedure InitializeWizard();
+begin
+  if CableDetectionFailed then
+    SuppressibleMsgBox('Could not check for an existing VB-CABLE driver. ' +
+      'Install it manually from https://www.vb-cable.com/ if needed.',
+      mbInformation, MB_OK, IDOK);
+end;
+
+function NeedsCable(): Boolean;
+begin
+  Result := not CablePresent and not CableDetectionFailed;
+end;
+
+function CableRestartRequired(): Boolean;
+begin
+  Result := RestartForCable;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('vbcable') and NeedsCable then
+  begin
+    if ShellExec('runas', ExpandConstant('{tmp}\MicForgeVBCable\VBCABLE_Setup_x64.exe'),
+                 '-i -h', ExpandConstant('{tmp}\MicForgeVBCable'), SW_SHOWNORMAL,
+                 ewWaitUntilTerminated, ResultCode) then
+    begin
+      if ResultCode = 0 then
+        RestartForCable := True
+      else
+        MsgBox('VB-CABLE setup returned an error. You can install it from https://www.vb-cable.com/ later.', mbInformation, MB_OK);
+    end
+    else
+      MsgBox('VB-CABLE setup was cancelled or could not start. MicForge is still installed.', mbInformation, MB_OK);
+  end;
+end;
+
+function NeedRestart(): Boolean;
+begin
+  Result := RestartForCable;
+end;
