@@ -216,20 +216,22 @@ playback match. Session exports from tests go to `build/session_test` and
 
 ## GitHub releases (Windows x64)
 
-The **Windows release** workflow builds the standalone app and VST3, runs the DSP
-and processor tests, and packages the downloads with SHA-256 checksums. JUCE is
-checked out from the pinned submodule revision.
+Every push to `main` runs the **Windows release** workflow. It builds the standalone
+app and VST3, runs the DSP and processor tests, and publishes a GitHub Release only
+when the tests pass. Each build gets a `build-N` tag and a unique download name.
+The latest successful build is marked as the latest release. JUCE is checked out
+from the pinned submodule revision.
 
-To publish a release, update the version in `CMakeLists.txt`, commit and push the
-change, then create and push a matching tag. For example, for version `0.1.0`
+To publish a named version release, update the version in `CMakeLists.txt`, commit
+and push the change, then create and push a matching tag. For example, for version `0.1.0`
 
 ```powershell
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The tag must match the CMake version. Once the workflow succeeds, the GitHub
-Release contains a standalone `.exe`, a VST3 `.zip`, and `SHA256SUMS.txt`.
+The version tag must match the CMake version. Each release contains a standalone
+`.exe`, a VST3 `.zip`, and `SHA256SUMS.txt`.
 Extract the ZIP and copy the entire `MicForge.vst3` folder to
 `C:\Program Files\Common Files\VST3` on Windows, then rescan plugins in your host.
 The executable can be run directly. Windows may show a warning for unsigned builds.
