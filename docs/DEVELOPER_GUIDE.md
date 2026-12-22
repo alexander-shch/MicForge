@@ -1,0 +1,50 @@
+# Developer guide
+
+MicForge uses C++17, JUCE and CMake. The JUCE source is pinned in `third_party/JUCE`.
+
+## Source map
+
+- `Source/PluginProcessor.*` hosts the live processing, state, calibration and session jobs.
+- `Source/PluginEditor.*` implements the editor and its visual controls.
+- `Source/Dsp.h` and `Source/Pipeline.h` contain the DSP stages and offline processing chain.
+- `Source/Calibration.*` analyzes captures and proposes settings.
+- `Source/ReferenceMatch.h` and `Source/ReferenceOverlay.h` implement reference fitting and the parameter overlay.
+- `Source/Parameters.h` defines the host parameters.
+- `Tests/` contains DSP, processor and integration tests.
+
+## Build and test
+
+Requirements include CMake 3.22 or newer and Visual Studio 2019 or 2022 C++ build tools.
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel
+```
+
+For Visual Studio 2019, use `Visual Studio 16 2019` as the generator.
+
+Outputs:
+- `build/MicForge_artefacts/Release/VST3/MicForge.vst3`
+- `build/MicForge_artefacts/Release/Standalone/MicForge.exe`
+
+Tests:
+```powershell
+.\build\Release\MicForgeTests.exe            # DSP: gate pre-open, STFT reconstruction, limiter, calibration analysis
+.\build\Release\MicForgeProcessorTest.exe    # processor flow, async calibration/refresh/save, state, A/B align + level match, mono<->stereo layout, live input diagnostics, session playback (loop, SR mismatch, mid-block end, monitor off), Live Monitor, calibration cancel/failure, UI snapshots
+.\build\Release\MicForgeIntegrationTest.exe  # real voice: clipper/voices/Recording (76).wav via calibration (= session) -> WAV export -> Before/After audition + level match
+```
+
+`MicForgeIntegrationTest` looks for `../clipper/voices/Recording (76).wav` relative to the
+project (or takes a WAV path as `argv[1]`); it prints `INTEGRATION SKIPPED` and exits 0 if
+the fixture is absent. It exercises the 21.5-29.5 s calibration window and the 40.0-50.0 s
+session window of that recording, and checks the exported raw/processed WAVs (level, limiter
+ceiling, pause noise reduction, gate not chopping speech, A/B difference) and the Before/After
+playback match. Session exports from tests go to `build/session_test` and
+`build/integration_sessions` (override folder via `MICFORGE_SESSION_DIR`).
+
+## Further reading
+
+- [Processing architecture](ARCHITECTURE.md)
+- [Calibration and reference tuning](CALIBRATION.md)
+- [Sessions and A/B comparison](SESSIONS.md)
+- [Release process](RELEASING.md)
