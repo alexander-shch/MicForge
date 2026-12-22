@@ -4,6 +4,16 @@ All-in-one voice processor VST3/AU for microphone channels (Elgato Wave Link, DA
 One plugin replaces gate + noise reduction + EQ + compressor + de-esser + limiter and
 auto-tunes itself from an 8 second voice calibration.
 
+## Reference-guided tuning
+
+Reference Match uses a clean mono recording to suggest EQ and dynamics settings for
+your own calibrated microphone. It compares tonal balance, loudness dynamics and
+sibilance. The original microphone signal and voice identity are preserved.
+
+Capture a calibration, select **Reference Match**, and choose a reference at the same
+sample rate. Use **Match Amount** or **Bypass** to compare against the calibrated
+chain. Profiles can be saved and loaded as versioned JSON.
+
 ## Signal chain
 
 ```
