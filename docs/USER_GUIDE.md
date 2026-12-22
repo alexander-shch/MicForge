@@ -12,6 +12,7 @@ MicForge processes a microphone signal in a VST3 or AU host, or in the standalon
 ## Header and meters
 
 - **Help** opens this guide on GitHub in your default browser.
+- **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** restores parameter defaults while retaining the learned noise profile.
 - **Calibrate** captures the raw microphone and analyzes speech and pauses. The resulting settings and noise profile are saved with the host's plugin state. A failed calibration leaves the previous result in place.
 - The input and output meters show signal level. Gain reduction shows attenuation from the dynamics processors. The footer shows the sample rate and processing state.
@@ -39,7 +40,7 @@ Reference Match suggests tonal and dynamics settings using a clean reference rec
 2. Open **Curve** to compare the reference and predicted EQ response. Select the EQ module to adjust the bands manually.
 3. Use **Match Amount** to blend the suggested settings with your calibrated settings. At 0% the reference adjustment is removed. At 100% the full suggested adjustment is applied.
 4. **Bypass** temporarily removes the reference adjustment so you can hear the calibrated chain. The Input Analyzer's Before/After comparison controls the whole chain independently.
-5. **Profile** loads or saves a versioned JSON reference profile. A saved profile stores the match settings for reuse. Check any warnings about invalid or corrected values.
+5. **Profile** loads or saves a versioned JSON reference profile. This stores only the Reference Match settings for reuse. Use **Presets** in the top bar to save or load the complete plugin settings. Check any warnings about invalid or corrected values.
 
 If the reference is noisy, heavily compressed or clipped, the match may be unreliable or rejected. Try a cleaner recording. The match does not replace the noise profile captured from your microphone.
 

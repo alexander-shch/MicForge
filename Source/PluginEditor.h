@@ -342,13 +342,16 @@ private:
     void timerCallback() override;
     void startStopCalibration();
     void resetAllParameters();
+    void choosePreset (bool save);
     void setCalibrateIdle();
     void setCalibrateRecording();
     void setCalibrateAnalyzing();
 
     MicForgeAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
-    ConsoleButton helpButton, resetButton, calibrateButton, referenceButton;
+    ConsoleButton helpButton, presetButton, resetButton, calibrateButton, referenceButton;
+    std::unique_ptr<juce::FileChooser> presetChooser;
+    double presetFlashUntil = 0.0;
     std::unique_ptr<juce::FileChooser> referenceChooser;
     juce::String referenceStatus;
     double referenceStatusUntil = 0;

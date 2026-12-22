@@ -1935,6 +1935,24 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     };
     addAndMakeVisible (helpButton);
 
+    presetButton.setButtonText ("Presets");
+    presetButton.border = kCardBorder;
+    presetButton.fontSize = 13.0f;
+    presetButton.setTooltip ("Save or load the complete MicForge settings");
+    presetButton.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, "Save current preset...");
+        menu.addItem (2, "Load preset...");
+        auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton),
+            [safe] (int choice)
+            {
+                if (safe != nullptr && choice != 0) safe->choosePreset (choice == 1);
+            });
+    };
+    addAndMakeVisible (presetButton);
+
     resetButton.setButtonText ("Reset");
     resetButton.fill = juce::Colour (0xFF18222B);
     resetButton.border = kCardBorder;
@@ -2033,6 +2051,58 @@ MicForgeAudioProcessorEditor::~MicForgeAudioProcessorEditor()
     setLookAndFeel (nullptr);
 }
 
+void MicForgeAudioProcessorEditor::choosePreset (bool save)
+{
+    auto directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                         .getChildFile ("MicForge").getChildFile ("Presets");
+    if (save) directory.createDirectory();
+    if (! directory.isDirectory())
+        directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    auto initial = save ? directory.getChildFile ("My MicForge.micforge") : directory;
+    presetChooser = std::make_unique<juce::FileChooser> (
+        save ? "Save MicForge preset" : "Load MicForge preset", initial, "*.micforge");
+    auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+    const int chooserFlags = save ? (juce::FileBrowserComponent::saveMode
+                               | juce::FileBrowserComponent::warnAboutOverwriting)
+                           : (juce::FileBrowserComponent::openMode
+                               | juce::FileBrowserComponent::canSelectFiles);
+    presetChooser->launchAsync (chooserFlags, [safe, save] (const juce::FileChooser& chooser)
+    {
+        if (safe == nullptr) return;
+        auto file = chooser.getResult();
+        if (file == juce::File()) return;
+        juce::String error;
+        if (save)
+        {
+            if (! file.hasFileExtension ("micforge")) file = file.withFileExtension ("micforge");
+            auto xml = safe->processor.createPresetXml();
+            if (xml == nullptr || ! xml->writeTo (file))
+                error = "Could not save the preset.";
+        }
+        else
+        {
+            auto xml = file.getSize() <= 1024 * 1024 ? juce::parseXML (file) : nullptr;
+            if (xml == nullptr) error = "The preset could not be read.";
+            else if (! safe->processor.restorePresetXml (*xml, error) && error.isEmpty())
+                error = "Could not load the preset.";
+            else if (error.isEmpty())
+            {
+                safe->analyzer.setResult (safe->processor.getLatestResult());
+                safe->analyzer.syncFromParameters();
+                safe->analyzer.refreshReference();
+            }
+        }
+        if (error.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                "MicForge Presets", error);
+        else
+        {
+            safe->presetButton.setButtonText (save ? "Saved" : "Loaded");
+            safe->presetFlashUntil = juce::Time::getMillisecondCounterHiRes() + 2200;
+        }
+    });
+}
+
 void MicForgeAudioProcessorEditor::selectModule (int index)
 {
     selectedModule = juce::jlimit (0, (int) modules.size() - 1, index);
@@ -2115,6 +2185,11 @@ void MicForgeAudioProcessorEditor::timerCallback()
 {
     auto& apvts = processor.getAPVTS();
     const double now = juce::Time::getMillisecondCounterHiRes();
+    if (presetFlashUntil > 0 && now >= presetFlashUntil)
+    {
+        presetFlashUntil = 0;
+        presetButton.setButtonText ("Presets");
+    }
 
     juce::String matchStatus;
     if (processor.collectReferenceMatch (matchStatus))
@@ -2352,7 +2427,9 @@ void MicForgeAudioProcessorEditor::resized()
     right -= 72 + 8;
     referenceButton.setBounds (right - 116, topY, 116, btnH);
     right -= 116 + 8;
-    helpButton.setBounds (right - 92, topY, 92, btnH);
+    helpButton.setBounds (right - 58, topY, 58, btnH);
+    right -= 58 + 8;
+    presetButton.setBounds (right - 82, topY, 82, btnH);
 
     area.removeFromTop (92);
     footer.setBounds (area.removeFromBottom (34));

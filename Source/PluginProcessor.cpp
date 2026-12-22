@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 using namespace micforge;
@@ -1801,6 +1802,87 @@ void MicForgeAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
+}
+
+std::unique_ptr<juce::XmlElement> MicForgeAudioProcessor::createPresetXml()
+{
+    juce::MemoryBlock data;
+    getStateInformation (data);
+    auto state = getXmlFromBinary (data.getData(), (int) data.getSize());
+    if (state == nullptr) return {};
+    auto preset = std::make_unique<juce::XmlElement> ("MicForgePreset");
+    preset->setAttribute ("version", 1);
+    preset->addChildElement (state.release());
+    return preset;
+}
+
+bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, juce::String& error)
+{
+    error.clear();
+    if (calRequestStart.load() || isCalRecording() || isAnalysisReady()
+        || isCalibrationAnalysisRunning() || hasPendingCalibrationResult() || isSessionRecording())
+    {
+        error = "Finish calibration or recording before loading a preset.";
+        return false;
+    }
+    const auto* child = preset.getFirstChildElement();
+    if (! preset.hasTagName ("MicForgePreset") || preset.getIntAttribute ("version") != 1
+        || child == nullptr || ! child->hasTagName (apvts.state.getType().toString()))
+    {
+        error = "This is not a supported MicForge preset.";
+        return false;
+    }
+    juce::XmlElement state (*child);
+    // Validate before changing any live settings.
+    const auto noise = state.getStringAttribute ("noiseProfile");
+    if (noise.isNotEmpty())
+    {
+        juce::MemoryBlock block;
+        std::array<float, 513> psd {};
+        if (! block.fromBase64Encoding (noise) || block.getSize() != sizeof (psd))
+        {
+            error = "The preset's noise profile is invalid.";
+            return false;
+        }
+        std::memcpy (psd.data(), block.getData(), sizeof (psd));
+        if (! std::all_of (psd.begin(), psd.end(), [] (float v) { return std::isfinite (v) && v >= 0; }))
+        {
+            error = "The preset's noise profile is invalid.";
+            return false;
+        }
+    }
+    const auto referenceJson = state.getStringAttribute ("referenceProfile");
+    if (referenceJson.isNotEmpty())
+    {
+        ReferenceSettings settings;
+        juce::String warning;
+        if (! referenceProfile::fromJson (referenceJson, settings, warning))
+        {
+            error = "The preset's reference profile is invalid.";
+            return false;
+        }
+    }
+    for (auto* element : state.getChildIterator())
+    {
+        auto* parameter = apvts.getParameter (element->getStringAttribute ("id"));
+        if (parameter == nullptr) continue;
+        const auto text = element->getStringAttribute ("value").toStdString();
+        char* end = nullptr;
+        const double value = std::strtod (text.c_str(), &end);
+        if (end == text.c_str() || *end != '\0' || ! std::isfinite (value))
+        {
+            error = "The preset contains an invalid parameter value.";
+            return false;
+        }
+        const auto& range = parameter->getNormalisableRange();
+        element->setAttribute ("value", (double) range.snapToLegalValue (
+            (float) juce::jlimit ((double) range.start, (double) range.end, value)));
+    }
+    juce::MemoryBlock data;
+    copyXmlToBinary (state, data);
+    sessionGeneration.fetch_add (1);
+    setStateInformation (data.getData(), (int) data.getSize());
+    return true;
 }
 
 void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBytes)

@@ -1247,6 +1247,37 @@ int main()
         }
     }
 
+    {
+        MicForgeAudioProcessor source, restored;
+        std::array<float, 513> noise {};
+        noise.fill (0.002f);
+        source.setNoiseProfile (noise);
+        auto* gain = source.getAPVTS().getParameter (pid::inputGain);
+        gain->setValueNotifyingHost (gain->convertTo0to1 (7.5f));
+        ReferenceSettings reference;
+        reference.freq = { 180, 450, 2800, 8000 };
+        reference.q = { 1, 1.2f, 1, .8f };
+        reference.gain = { 2, -3, 1, 0 };
+        juce::String error;
+        bool ok = source.importReferenceProfile (referenceProfile::toJson (reference), error);
+        auto preset = source.createPresetXml();
+        ok = ok && preset != nullptr && restored.restorePresetXml (*preset, error);
+        if (ok)
+        {
+            const auto saved = source.createPresetXml();
+            const auto loaded = restored.createPresetXml();
+            ok = saved && loaded
+                && saved->getFirstChildElement()->getStringAttribute ("noiseProfile")
+                    == loaded->getFirstChildElement()->getStringAttribute ("noiseProfile")
+                && restored.exportReferenceProfile() == source.exportReferenceProfile()
+                && std::abs (restored.getAPVTS().getRawParameterValue (pid::inputGain)->load() - 7.5f) < .01f;
+        }
+        juce::XmlElement invalid ("MicForgePreset");
+        invalid.setAttribute ("version", 999);
+        ok = ! restored.restorePresetXml (invalid, error) && ok;
+        if (! ok) { std::printf ("FAIL: preset round trip or validation\n"); ++fails; }
+    }
+
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "PROCESSOR TESTS PASSED" : "PROCESSOR TESTS FAILED", fails);
     return fails;
 }

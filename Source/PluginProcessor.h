@@ -45,6 +45,10 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // User presets include the complete plugin state, including the learned noise profile.
+    std::unique_ptr<juce::XmlElement> createPresetXml();
+    bool restorePresetXml (const juce::XmlElement&, juce::String& error);
+
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
     // ---- calibration API (message thread) ----
