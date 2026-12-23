@@ -28,6 +28,13 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
 | MicForge **Local monitor** | Optional; off by default |
 | Discord / Sound Recorder input | **CABLE Output (VB-Audio Virtual Cable)** |
 
+Open **Signal check** beside the mute and keyboard-shortcut buttons for live input
+and processed-output meters, the selected audio devices, and the expected device in
+Discord or another recorder. **Set up VB-CABLE** applies MicForge's standard virtual
+microphone route. The check cannot see which microphone the receiving app selected,
+so confirm **CABLE Output** in that app if MicForge's output meter is moving but the
+recording stays silent.
+
 **Mute mic** stops the live mic feed to the selected output. The button changes
 to **Mic muted** while muted, and the input meter can still move. The
 separate **Mute audio input** checkbox in Audio/MIDI Settings must be off too.

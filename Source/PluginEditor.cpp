@@ -2924,6 +2924,14 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         shortcutsButton.onClick = [this] { processor.showShortcutMenu (shortcutsButton); };
         addAndMakeVisible (shortcutsButton);
 
+        signalCheckButton.setButtonText ("Signal check");
+        signalCheckButton.setTooltip ("Check your microphone signal and virtual microphone route.");
+        signalCheckButton.fill = kInset;
+        signalCheckButton.border = kCardBorder;
+        signalCheckButton.fontSize = 11.5f;
+        signalCheckButton.onClick = [this] { processor.showSignalCheck (signalCheckButton); };
+        addAndMakeVisible (signalCheckButton);
+
         superstarButton.setButtonText ("I'm a Superstar");
         superstarButton.setClickingTogglesState (true);
         superstarButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -3823,6 +3831,7 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     superstarMix.setVisible (showingSuperstar);
     muteMicButton.setVisible (! showingSuperstar && muteMicAttachment != nullptr);
     shortcutsButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
+    signalCheckButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
     referenceUnavailable.setVisible (! showingSuperstar && ! referenceButton.isEnabled());
     for (auto* button : { &helpButton, &presetButton, &resetButton, &calibrateButton,
                           &recalibrateButton, &referenceButton })
@@ -3940,6 +3949,7 @@ void MicForgeAudioProcessorEditor::resized()
     const int topY = 21, btnH = 39;
     muteMicButton.setBounds (24, 70, 128, 28);
     shortcutsButton.setBounds (muteMicButton.getRight() + 8, 70, 156, 28);
+    signalCheckButton.setBounds (shortcutsButton.getRight() + 8, 70, 112, 28);
     int right = getWidth() - 24;
     calibrateButton.setBounds (right - 112, topY, 112, btnH);
     right -= 112 + 8;

@@ -82,6 +82,14 @@ public:
     {
         if (shortcutMenuHandler) shortcutMenuHandler (anchor);
     }
+    void setSignalCheckHandler (std::function<void (juce::Component&)> handler) override
+    {
+        signalCheckHandler = std::move (handler);
+    }
+    void showSignalCheck (juce::Component& anchor)
+    {
+        if (signalCheckHandler) signalCheckHandler (anchor);
+    }
 
     bool supportsSuperstar() const noexcept;
     bool canEnableSuperstar() const noexcept;
@@ -374,6 +382,7 @@ private:
     std::atomic<float> superstarMix { 0.55f };
     std::function<bool (bool)> localMonitorHandler;
     std::function<void (juce::Component&)> shortcutMenuHandler;
+    std::function<void (juce::Component&)> signalCheckHandler;
     bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
     micforge::SpectralDenoiser denoiser;

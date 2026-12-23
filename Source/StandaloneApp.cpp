@@ -3,7 +3,9 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <BinaryData.h>
 #include <array>
+#include <cmath>
 #include <functional>
+#include "PluginProcessor.h"
 #include "WindowsTray.h"
 #include "StandaloneRouting.h"
 #include "StandaloneMonitorControl.h"
@@ -31,6 +33,179 @@ public:
 
 private:
     std::function<void()> hideWindow;
+};
+
+struct SignalCheckSnapshot
+{
+    juce::String inputDevice, outputDevice;
+    float inputDb = -120.0f, outputDb = -120.0f;
+    bool audioInputMuted = false, micMuted = false, cableRoute = false;
+};
+
+class SignalCheckPanel final : public juce::Component, private juce::Timer
+{
+public:
+    SignalCheckPanel (std::function<SignalCheckSnapshot()> readStatus, std::function<bool()> setUpCable)
+        : readStatus (std::move (readStatus)), setUpCable (std::move (setUpCable))
+    {
+        setSize (560, 500);
+        routeButton.setButtonText ("Set up VB-CABLE");
+        routeButton.setTooltip ("Route MicForge to CABLE Input and unmute the live mic.");
+        routeButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xfff47721));
+        routeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff8c38));
+        routeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff17191b));
+        routeButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff17191b));
+        routeButton.onClick = [this]
+        {
+            if (this->setUpCable) this->setUpCable();
+            refresh();
+        };
+        addAndMakeVisible (routeButton);
+        startTimerHz (8);
+        refresh();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto bg = juce::Colour (0xff11171b);
+        const auto card = juce::Colour (0xff192126);
+        const auto border = juce::Colour (0xff29363d);
+        const auto white = juce::Colour (0xfff4f5f6);
+        const auto secondary = juce::Colour (0xffb5c0c5);
+        const auto dim = juce::Colour (0xff7f9098);
+        const auto orange = juce::Colour (0xffff842e);
+        const auto green = juce::Colour (0xff35d5b6);
+        const auto amber = juce::Colour (0xffffb44c);
+        g.fillAll (bg);
+
+        g.setColour (white);
+        g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
+        g.drawText ("Signal check", 22, 18, getWidth() - 44, 30, juce::Justification::centredLeft);
+        g.setColour (secondary);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawText ("Follow your microphone from MicForge to the app that records it.",
+                    22, 50, getWidth() - 44, 22, juce::Justification::centredLeft);
+
+        const auto inputStatusColour = snapshot.audioInputMuted ? amber
+            : snapshot.inputDb > -70.0f ? green : dim;
+        const auto inputStatus = snapshot.audioInputMuted ? "Input muted in Audio/MIDI Settings"
+            : snapshot.inputDb > -70.0f ? "Microphone signal detected" : "Speak to check the input";
+        drawMeterCard (g, { 20, 82, getWidth() - 40, 100 }, card, border, white, secondary, dim,
+                       "1  MICFORGE INPUT", deviceLabel (snapshot.inputDevice, "No input selected"),
+                       snapshot.inputDb, inputStatus, inputStatusColour, green, orange);
+
+        const auto outputStatusColour = snapshot.micMuted ? amber
+            : snapshot.inputDb > -70.0f && snapshot.outputDb > -78.0f ? green
+            : snapshot.inputDb > -70.0f ? amber : dim;
+        const auto outputStatus = snapshot.micMuted ? "Mic output is muted"
+            : snapshot.inputDb > -70.0f && snapshot.outputDb > -78.0f ? "Processed signal is flowing"
+            : snapshot.inputDb > -70.0f ? "Input detected · output is quiet; check the gate"
+            : "Waiting for microphone signal";
+        const auto routeText = snapshot.cableRoute ? "VB-CABLE route active" : "VB-CABLE is not the selected output";
+        drawMeterCard (g, { 20, 192, getWidth() - 40, 100 }, card, border, white, secondary, dim,
+                       "2  PROCESSED MICFORGE OUTPUT",
+                       deviceLabel (snapshot.outputDevice, "No output selected") + "  ·  " + routeText,
+                       snapshot.outputDb, outputStatus, outputStatusColour, green, orange);
+
+        const juce::Rectangle<int> receiver (20, 302, getWidth() - 40, 96);
+        g.setColour (card);
+        g.fillRoundedRectangle (receiver.toFloat(), 12.0f);
+        g.setColour (border);
+        g.drawRoundedRectangle (receiver.toFloat().reduced (0.5f), 12.0f, 1.0f);
+        g.setColour (orange);
+        g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+        g.drawText ("3  IN DISCORD, RECORDER OR ANOTHER APP", receiver.getX() + 14,
+                    receiver.getY() + 10, receiver.getWidth() - 28, 17, juce::Justification::centredLeft);
+        g.setColour (white);
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        g.drawText ("Select CABLE Output (VB-Audio Virtual Cable) as the microphone.",
+                    receiver.getX() + 14, receiver.getY() + 33, receiver.getWidth() - 28, 22,
+                    juce::Justification::centredLeft, true);
+        g.setColour (secondary);
+        g.setFont (juce::Font (juce::FontOptions (11.5f)));
+        g.drawText ("MicForge sends audio to CABLE Input. This check can confirm MicForge's meters and route,"
+                    " but the receiving app's selected device must be checked there.",
+                    receiver.getX() + 14, receiver.getY() + 57, receiver.getWidth() - 28, 31,
+                    juce::Justification::centredLeft, true);
+
+        g.setColour (snapshot.cableRoute ? green : amber);
+        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        const juce::String footer = snapshot.cableRoute
+            ? "MicForge is routed to VB-CABLE. Start speaking and watch both meters."
+            : "Use Set up VB-CABLE, or choose CABLE Input in Options → Audio/MIDI Settings.";
+        g.drawFittedText (footer, 22, 406, getWidth() - 44, 28, juce::Justification::centredLeft, 2);
+    }
+
+    void resized() override
+    {
+        routeButton.setBounds (getWidth() - 190, getHeight() - 48, 168, 32);
+    }
+
+private:
+    static juce::String deviceLabel (const juce::String& name, const juce::String& fallback)
+    {
+        return name.isNotEmpty() ? name : fallback;
+    }
+
+    static juce::String levelText (float db)
+    {
+        return ! std::isfinite (db) || db <= -119.0f ? "-inf dBFS" : juce::String (db, 1) + " dBFS";
+    }
+
+    static void drawMeterCard (juce::Graphics& g, juce::Rectangle<int> bounds,
+                               juce::Colour card, juce::Colour border, juce::Colour text,
+                               juce::Colour secondary, juce::Colour dim,
+                               const juce::String& title, const juce::String& device,
+                               float db, const juce::String& status, juce::Colour statusColour,
+                               juce::Colour meterColour, juce::Colour hotColour)
+    {
+        g.setColour (card);
+        g.fillRoundedRectangle (bounds.toFloat(), 12.0f);
+        g.setColour (border);
+        g.drawRoundedRectangle (bounds.toFloat().reduced (0.5f), 12.0f, 1.0f);
+        g.setColour (text);
+        g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+        g.drawText (title, bounds.getX() + 14, bounds.getY() + 9, bounds.getWidth() - 170, 17,
+                    juce::Justification::centredLeft);
+        g.setColour (statusColour);
+        g.drawText (status, bounds.getRight() - 205, bounds.getY() + 9, 190, 17,
+                    juce::Justification::centredRight, true);
+        g.setColour (secondary);
+        g.setFont (juce::Font (juce::FontOptions (12.0f)));
+        g.drawFittedText (device, bounds.getX() + 14, bounds.getY() + 29,
+                          bounds.getWidth() - 28, 20, juce::Justification::centredLeft, 1);
+
+        const auto meter = juce::Rectangle<float> ((float) bounds.getX() + 14.0f,
+            (float) bounds.getY() + 63.0f, (float) bounds.getWidth() - 92.0f, 10.0f);
+        g.setColour (juce::Colour (0xff0e1418));
+        g.fillRoundedRectangle (meter, 5.0f);
+        const float amount = db <= -119.0f || ! std::isfinite (db)
+            ? 0.0f : juce::jlimit (0.0f, 1.0f, (db + 72.0f) / 72.0f);
+        g.setColour (db > -9.0f ? hotColour : meterColour);
+        if (amount > 0.0f) g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * amount), 5.0f);
+        g.setColour (secondary);
+        g.setFont (juce::Font (juce::FontOptions (10.5f)));
+        g.drawText (levelText (db), bounds.getRight() - 72, bounds.getY() + 59, 60, 18,
+                    juce::Justification::centredRight);
+        g.setColour (dim);
+        g.drawText ("-72", (int) meter.getX(), bounds.getBottom() - 15, 30, 12,
+                    juce::Justification::centredLeft);
+        g.drawText ("0 dBFS", (int) meter.getRight() - 42, bounds.getBottom() - 15, 42, 12,
+                    juce::Justification::centredRight);
+    }
+
+    void refresh()
+    {
+        if (readStatus) snapshot = readStatus();
+        repaint();
+    }
+
+    void timerCallback() override { refresh(); }
+
+    std::function<SignalCheckSnapshot()> readStatus;
+    std::function<bool()> setUpCable;
+    SignalCheckSnapshot snapshot;
+    juce::TextButton routeButton;
 };
 
 class MicForgeTray final : public WindowsTrayIcon
@@ -375,7 +550,10 @@ public:
         tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
         if (! smokeTest) tray->initialiseShortcuts (settings);
         if (processor != nullptr)
+        {
             processor->setShortcutMenuHandler ([this] (juce::Component& anchor) { tray->showShortcutMenu (anchor); });
+            processor->setSignalCheckHandler ([this] (juce::Component& anchor) { showSignalCheck (anchor); });
+        }
 
         // The installer requests setup after a newly installed driver is ready.
         // Otherwise only configure a fresh profile and preserve existing choices.
@@ -435,6 +613,7 @@ public:
         {
             processor->setLocalMonitorHandler ({});
             processor->setShortcutMenuHandler ({});
+            processor->setSignalCheckHandler ({});
         }
         if (localMonitor != nullptr)
             localMonitor->close();
@@ -449,6 +628,50 @@ public:
     }
 
 private:
+    SignalCheckSnapshot readSignalCheckStatus() const
+    {
+        SignalCheckSnapshot result;
+        if (window == nullptr) return result;
+
+        auto& manager = window->getDeviceManager();
+        const auto setup = manager.getAudioDeviceSetup();
+        result.inputDevice = setup.inputDeviceName;
+        result.outputDevice = setup.outputDeviceName;
+        if (auto* device = manager.getCurrentAudioDevice())
+        {
+            if (result.inputDevice.isEmpty() && device->getActiveInputChannels().countNumberOfSetBits() > 0)
+                result.inputDevice = device->getName();
+            if (result.outputDevice.isEmpty() && device->getActiveOutputChannels().countNumberOfSetBits() > 0)
+                result.outputDevice = device->getName();
+        }
+        result.cableRoute = micforge::routing::isVbCablePlayback (result.outputDevice);
+        result.audioInputMuted = window->pluginHolder->getMuteInputValue().getValue().toString().getIntValue() != 0;
+
+        if (auto* micForge = dynamic_cast<MicForgeAudioProcessor*> (window->getAudioProcessor()))
+        {
+            result.inputDb = micForge->getInputLevelDb();
+            result.outputDb = micForge->getOutputLevelDb();
+            if (auto* parameter = micForge->getAPVTS().getRawParameterValue (micforge::pid::monitorEnabled))
+                result.micMuted = parameter->load() < 0.5f;
+        }
+        return result;
+    }
+
+    void showSignalCheck (juce::Component& anchor)
+    {
+        if (window == nullptr) return;
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "MicForge Signal Check";
+        options.dialogBackgroundColour = juce::Colour (0xff11171b);
+        options.content.set (new SignalCheckPanel (
+            [this] { return readSignalCheckStatus(); },
+            [this] { return routeToCable (true); }), true);
+        options.componentToCentreAround = &anchor;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        options.launchAsync();
+    }
+
     static juce::File virtualSetupFlag ()
     {
         return juce::File::getSpecialLocation (juce::File::currentExecutableFile)

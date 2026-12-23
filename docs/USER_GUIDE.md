@@ -15,6 +15,7 @@ For Discord and other Windows apps that select a microphone device, see
 ## Header and meters
 
 - **Help** opens this guide on GitHub in your default browser.
+- **Signal check** is available in the standalone app beside the mute control. It shows live input and processed-output levels, the devices MicForge uses, and the receiving-app microphone to select. For VB-CABLE, MicForge sends to **CABLE Input** and Discord or a recorder listens to **CABLE Output**. The check cannot read the receiving app's device selection.
 - **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** runs guided calibration for room noise, normal speech and an optional loud take. During capture it reads **Done** for speech and **Stop & Use** for the timed takes. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.

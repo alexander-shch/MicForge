@@ -14,6 +14,7 @@ public:
     virtual bool setLocalMonitorEnabled (bool enabled) = 0;
     virtual bool isLocalMonitorEnabled() const noexcept = 0;
     virtual void setShortcutMenuHandler (std::function<void (juce::Component&)> handler) = 0;
+    virtual void setSignalCheckHandler (std::function<void (juce::Component&)> handler) = 0;
 };
 
 class StandaloneShortcutTarget

@@ -447,7 +447,7 @@ private:
     ConsoleLookAndFeel lnf;
     juce::TooltipWindow tooltips;
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
-    ConsoleButton muteMicButton, shortcutsButton;
+    ConsoleButton muteMicButton, shortcutsButton, signalCheckButton;
     std::unique_ptr<juce::ParameterAttachment> muteMicAttachment;
     SuperstarButton superstarButton;
     juce::Slider superstarMix;
