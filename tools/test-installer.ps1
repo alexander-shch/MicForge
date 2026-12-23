@@ -3,10 +3,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$installer = (Resolve-Path -LiteralPath $InstallerPath -PathType Leaf).Path
+$installerItem = Get-Item -LiteralPath $InstallerPath -ErrorAction Stop
+if ($installerItem.PSIsContainer) { throw 'InstallerPath must be a file.' }
+$installer = $installerItem.FullName
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $testRoot = [IO.Path]::GetFullPath((Join-Path $tempRoot ("micforge-installer-smoke-" + [guid]::NewGuid().ToString('N'))))
-if ([IO.Path]::GetDirectoryName($testRoot).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')) {
+if ([IO.Path]::GetDirectoryName($testRoot).TrimEnd([char[]]@('\', '/')) -ne $tempRoot.TrimEnd([char[]]@('\', '/'))) {
     throw 'Invalid temporary install path.'
 }
 $installDir = Join-Path $testRoot 'app'
@@ -27,8 +29,10 @@ $hadPreviousRun = $null -ne $previousRun
 try {
     # Keep both the driver and startup tasks out of CI while exercising the
     # ordinary per-user application install path.
-    & $installer '/VERYSILENT' '/SUPPRESSMSGBOXES' '/NORESTART' "/DIR=$installDir" '/TASKS=!startup,!vbcable'
-    if ($LASTEXITCODE -ne 0) { throw "Installer exited with code $LASTEXITCODE." }
+    $installerProcess = Start-Process -FilePath $installer `
+        -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"", '/TASKS=!startup,!vbcable' `
+        -Wait -PassThru
+    if ($installerProcess.ExitCode -ne 0) { throw "Installer exited with code $($installerProcess.ExitCode)." }
     $installed = $true
 
     $exe = Join-Path $installDir 'MicForge.exe'
@@ -43,15 +47,22 @@ try {
     }
     if ($process.ExitCode -ne 0) { throw "Installed app exited with code $($process.ExitCode)." }
 
-    & $uninstaller '/VERYSILENT' '/SUPPRESSMSGBOXES' '/NORESTART'
-    if ($LASTEXITCODE -ne 0) { throw "Uninstaller exited with code $LASTEXITCODE." }
+    $uninstallerProcess = Start-Process -FilePath $uninstaller `
+        -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' `
+        -Wait -PassThru
+    if ($uninstallerProcess.ExitCode -ne 0) { throw "Uninstaller exited with code $($uninstallerProcess.ExitCode)." }
     $installed = $false
     if (Test-Path -LiteralPath $exe) { throw 'The uninstaller did not remove MicForge.exe.' }
     Write-Host 'Installer install, launch and uninstall smoke test passed.'
 }
 finally {
     if ($installed -and (Test-Path -LiteralPath (Join-Path $installDir 'unins000.exe') -PathType Leaf)) {
-        & (Join-Path $installDir 'unins000.exe') '/VERYSILENT' '/SUPPRESSMSGBOXES' '/NORESTART'
+        $cleanupProcess = Start-Process -FilePath (Join-Path $installDir 'unins000.exe') `
+            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' `
+            -Wait -PassThru
+        if ($cleanupProcess.ExitCode -ne 0) {
+            Write-Warning "Installer cleanup exited with code $($cleanupProcess.ExitCode)."
+        }
     }
     $runKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($runKeyPath)
     if ($hadPreviousRun) {
@@ -63,7 +74,7 @@ finally {
     if (Test-Path -LiteralPath $testRoot) {
         $resolvedRoot = [IO.Path]::GetFullPath($testRoot)
         if (
-            ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')) -or
+            ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd([char[]]@('\', '/')) -ne $tempRoot.TrimEnd([char[]]@('\', '/'))) -or
             ([IO.Path]::GetFileName($resolvedRoot) -notmatch '^micforge-installer-smoke-[0-9a-f]{32}$')
         ) {
             throw 'Refusing to remove an unexpected installer smoke-test directory.'
