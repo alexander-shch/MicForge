@@ -95,6 +95,8 @@ struct Biquad
 class SpeechGate
 {
 public:
+    enum class State { bypassed, closed, open, holding, releasing };
+
     void prepare (double sampleRate, int numChannels)
     {
         sr = sampleRate;
@@ -111,7 +113,6 @@ public:
         writePos = 0;
         scZ1 = scZ2 = 0.0;
         msEnv = 0.0;
-        currentGain = minGain.load();
         const float mg = rangeDb > 0.0f ? dbToGain (-rangeDb) : 1.0f;
         currentGain = mg;
         rampActive = false;
@@ -119,6 +120,7 @@ public:
         openState = false;
         holdCounter = 0;
         envDb = -120.0f;
+        blockDetectorPeakDb = -120.0f;
         enabled = true;
     }
 
@@ -133,6 +135,7 @@ public:
         holdSamples = std::max (0, (int) std::round (holdMs * 0.001f * (float) sr));
         releaseSamples = std::max (1, (int) std::round (releaseMs * 0.001f * (float) sr));
         delaySamples = std::max (0, std::min (maxDelay - 1, (int) std::round (lookaheadMs * 0.001f * (float) sr)));
+        const bool wasEnabled = enabled;
         enabled = isEnabled;
         scHpf.setHPF (sr, std::max (20.0f, std::min (scFreqHz, 500.0f)));
         envCoeff = 1.0 - std::exp (-1.0 / (sr * 0.010));
@@ -140,6 +143,24 @@ public:
             minGain = rangeDb > 0.0f ? dbToGain (-rangeDb) : 1.0f;
         else
             minGain = 1.0f;
+
+        if (enabled && ! wasEnabled)
+        {
+            // The bypass path runs at unity. Start the enabled gate at its closed level.
+            openState = false;
+            holdCounter = 0;
+            msEnv = scZ1 = scZ2 = 0.0;
+            envDb = -120.0f;
+            rampActive = false;
+        }
+        if (enabled && ! openState)
+        {
+            const float floor = minGain.load();
+            if (! rampActive)
+                currentGain = floor;
+            else if (rampTarget != floor)
+                startRamp (floor, releaseSamples);
+        }
     }
 
     int getLatencySamples() const noexcept { return delaySamples; }
@@ -148,6 +169,7 @@ public:
     void process (juce::AudioBuffer<float>& buffer, int numSamples)
     {
         const int nCh = std::min (chans, buffer.getNumChannels());
+        blockDetectorPeakDb = -120.0f;
 
         if (! enabled)
         {
@@ -156,9 +178,6 @@ public:
             currentGain = mg; rampActive = false; rampTarget = mg; openState = false;
             for (int n = 0; n < numSamples; ++n)
             {
-                float sc = 0.0f;
-                for (int c = 0; c < nCh; ++c) sc = std::max (sc, std::abs (buffer.getSample (c, n)));
-                (void) sc;
                 for (int c = 0; c < nCh; ++c)
                 {
                     auto* r = ring[(size_t) c].data();
@@ -176,7 +195,7 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
-            // --- sidechain: mono max-abs -> HPF -> squared envelope (10 ms) ---
+            // --- sidechain: mono mix -> HPF -> squared envelope (10 ms) ---
             float sc = 0.0f;
             for (int c = 0; c < nCh; ++c) sc += buffer.getSample (c, n);
             sc /= (float) std::max (1, nCh);
@@ -190,6 +209,7 @@ public:
             }
             msEnv += envCoeff * ((double) (sc * sc) - msEnv);
             envDb = 10.0f * std::log10 ((float) msEnv + 1.0e-12f);
+            blockDetectorPeakDb = std::max (blockDetectorPeakDb, envDb);
 
             // --- state machine ---
             if (! openState)
@@ -248,6 +268,13 @@ public:
     bool isOpen() const noexcept { return openState; }
     float getCurrentGain() const noexcept { return currentGain; }
     float getEnvelopeDb() const noexcept { return envDb; }
+    float getBlockDetectorPeakDb() const noexcept { return blockDetectorPeakDb; }
+    State getState() const noexcept
+    {
+        if (! enabled) return State::bypassed;
+        if (openState) return holdCounter > 0 ? State::holding : State::open;
+        return rampActive ? State::releasing : State::closed;
+    }
 
 private:
     void startRamp (float target, int len) noexcept
@@ -271,6 +298,7 @@ private:
     double scZ1 = 0.0, scZ2 = 0.0;
     double msEnv = 0.0, envCoeff = 0.002;
     float envDb = -120.0f;
+    float blockDetectorPeakDb = -120.0f;
 
     float thresholdDb = -40.0f, closeOffsetDb = 4.0f, rangeDb = 40.0f;
     int attackSamples = 720, holdSamples = 5760, releaseSamples = 8640, delaySamples = 960;

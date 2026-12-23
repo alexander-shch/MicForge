@@ -14,9 +14,14 @@ constexpr const char* chainGroups[] = { "Gate", "Denoise", "EQ", "Compressor", "
 constexpr int numEffects = (int) std::size (chainGroups) - 1;
 constexpr auto levelMatchHelp = "Evens out the loudness of Before and After so you can compare how "
                                 "the processing sounds at similar volume. Applies to live A/B and session playback.";
-const juce::Colour superstarAccent (0xFFFF865C), superstarBackground (0xFF1E110F),
-                   superstarPanel (0xFF331B16), superstarBorder (0xFF814332),
-                   superstarText (0xFFFFE6D8);
+const juce::Colour superstarAccent (0xFFFF750B), superstarBackground (0xFF0B0A09),
+                   superstarPanel (0xFF171617), superstarBorder (0xFF52321E),
+                   superstarText (0xFFF8F9FA);
+
+juce::Rectangle<int> superstarCardBounds (juce::Rectangle<int> area)
+{
+    return area.withSizeKeepingCentre (std::min (536, area.getWidth() - 48), 400);
+}
 
 void drawCentredInk (juce::Graphics& g, const juce::Font& font, const juce::String& text,
                      juce::Rectangle<float> area, juce::Justification alignment = juce::Justification::centred)
@@ -54,7 +59,7 @@ void drawSuperstarStar (juce::Graphics& g, juce::Point<float> centre, float radi
 
 void drawSuperstarBackdrop (juce::Graphics& g, juce::Rectangle<float> area, float glow)
 {
-    g.fillAll (superstarBackground.darker (0.65f));
+    g.fillAll (superstarBackground);
 
     // Let each colour fall off before it reaches the centre of the controls.
     const auto wash = [&g, glow] (juce::Rectangle<float> strip, juce::Point<float> edge,
@@ -70,19 +75,19 @@ void drawSuperstarBackdrop (juce::Graphics& g, juce::Rectangle<float> area, floa
     const float horizontalDepth = area.getWidth() * (0.24f + 0.08f * glow);
     const float verticalDepth = area.getHeight() * (0.19f + 0.07f * glow);
     wash (area.withWidth (horizontalDepth), area.getTopLeft(),
-          area.getTopLeft().translated (horizontalDepth, 0.0f), juce::Colour (0xFFFF477F));
+          area.getTopLeft().translated (horizontalDepth, 0.0f), juce::Colour (0xFFE84219));
     wash (area.withLeft (area.getRight() - horizontalDepth), area.getTopRight(),
-          area.getTopRight().translated (-horizontalDepth, 0.0f), juce::Colour (0xFFFF974F));
+          area.getTopRight().translated (-horizontalDepth, 0.0f), kAccentLight);
     wash (area.withHeight (verticalDepth), area.getTopLeft(),
-          area.getTopLeft().translated (0.0f, verticalDepth), juce::Colour (0xFFFF644C));
+          area.getTopLeft().translated (0.0f, verticalDepth), superstarAccent);
     wash (area.withTop (area.getBottom() - verticalDepth), area.getBottomLeft(),
-          area.getBottomLeft().translated (0.0f, -verticalDepth), juce::Colour (0xFFE94873));
+          area.getBottomLeft().translated (0.0f, -verticalDepth), juce::Colour (0xFFDB391A));
 
     const auto rim = area.reduced (3.0f);
     g.setColour (superstarAccent.withAlpha (glow * 0.11f));
     g.drawRoundedRectangle (rim, 15.0f, 7.0f);
-    auto gradient = superstarRainbow (rim);
-    gradient.multiplyOpacity (0.20f + 0.60f * glow);
+    auto gradient = juce::ColourGradient::horizontal (kAccentLight, rim.getX(), superstarAccent, rim.getRight());
+    gradient.multiplyOpacity (0.22f + 0.56f * glow);
     g.setGradientFill (gradient);
     g.drawRoundedRectangle (rim, 15.0f, 2.0f);
 }
@@ -359,7 +364,33 @@ ConsoleButton::ConsoleButton (const juce::String& text)
 void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const auto frame = getLocalBounds().toFloat().reduced (1.0f);
-    const bool active = getToggleState();
+    if (getToggleState())
+    {
+        const float radius = frame.getHeight() * 0.5f;
+        g.setColour (down ? superstarPanel.darker (0.2f) : highlighted ? kControl : superstarPanel);
+        g.fillRoundedRectangle (frame, radius);
+        g.setColour (highlighted || hasKeyboardFocus (false) ? kAccentLight : superstarBorder);
+        g.drawRoundedRectangle (frame, radius, 1.0f);
+
+        const auto font = uiFont (12.0f, true);
+        const float textWidth = juce::GlyphArrangement::getStringWidth (font, getButtonText());
+        const float iconX = frame.getCentreX() - (textWidth + 26.0f) * 0.5f;
+        const float cy = frame.getCentreY();
+        juce::Path arrow;
+        arrow.startNewSubPath (iconX + 6, cy - 5);
+        arrow.lineTo (iconX + 1, cy);
+        arrow.lineTo (iconX + 6, cy + 5);
+        arrow.startNewSubPath (iconX + 1, cy);
+        arrow.lineTo (iconX + 14, cy);
+        g.setColour (kAccentLight);
+        g.strokePath (arrow, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved,
+                                                  juce::PathStrokeType::rounded));
+        g.setColour (superstarText);
+        drawCentredInk (g, font, getButtonText(), frame.withLeft (iconX + 26.0f),
+                        juce::Justification::centredLeft);
+        return;
+    }
+
     const auto border = superstarRainbow (frame);
     const auto fill = juce::ColourGradient::horizontal (
         juce::Colour (down ? 0xFF4E202E : highlighted ? 0xFF4F2436 : 0xFF351D31), frame.getX(),
@@ -380,7 +411,7 @@ void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool dow
     g.setColour (juce::Colours::black.withAlpha (0.3f));
     g.fillRoundedRectangle (action.toFloat(), 9.0f);
     g.setColour (isEnabled() ? superstarText : juce::Colour (0xFFE9C3DA));
-    drawCentredInk (g, uiFont (12.0f, true), active ? "Mode on" : isEnabled() ? "Turn on" : "Calibrate to unlock",
+    drawCentredInk (g, uiFont (12.0f, true), isEnabled() ? "Turn on" : "Calibrate to unlock",
                     action.toFloat().reduced (6.0f, 0.0f));
 
     textArea.removeFromRight (12);
@@ -390,7 +421,7 @@ void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool dow
     g.drawText (getButtonText(), textArea.removeFromTop (27), juce::Justification::centredLeft);
     g.setFont (uiFont (12.0f));
     g.setColour (juce::Colour (0xFFFFCFE5));
-    g.drawText (active ? "Restore your mic controls" : "Singing mode: saturation, doubling and ducked delay",
+    g.drawText ("Singing mode: saturation, doubling and ducked delay",
                 textArea.removeFromTop (22), juce::Justification::centredLeft);
 }
 
@@ -798,7 +829,7 @@ void WaveformView::paint (juce::Graphics& g)
         const bool compOn = ! compareBefore && params.compEnabled;
         const juce::Colour gateColour = kAmber, compColour (0xffb49aff);
         auto graph = inner.reduced (0, 3);
-        graph.removeFromTop (22);
+        graph.removeFromTop (gateOn ? 43.0f : 24.0f);
         graph.removeFromLeft (42);
         graph.removeFromRight (10);
         graph.removeFromBottom (12);
@@ -814,17 +845,36 @@ void WaveformView::paint (juce::Graphics& g)
             g.drawText (juce::String (db), (int) inner.getX(), (int) py - 7, 36, 14,
                         juce::Justification::centredRight, false);
         }
-        auto legend = inner.toNearestInt().reduced (3, 0).removeFromTop (19);
+        const auto legendArea = inner.toNearestInt().reduced (3, 0);
+        auto legend = legendArea.withHeight (20);
         auto label = [&] (const juce::String& text, int width, juce::Colour colour)
         {
             g.setColour (colour);
             g.drawText (text, legend.removeFromLeft (width), juce::Justification::centredLeft, false);
         };
-        label ("Input peak", 102, kAccent);
-        if (gateOn) label ("Gate " + juce::String (params.gateThresholdDb, 1) + " dB", 145, gateColour);
-        if (compOn) label ("Comp " + juce::String (params.compThresholdDb, 1) + " dB", 150, compColour);
-        if (compOn) label ("GR " + juce::String (proc.getCompGrDb(), 1) + " dB", 100, compColour);
-        if (gateOn || compOn) label ("Dotted = threshold", 165, kTextDim);
+        label ("Raw input peak", 122, kAccent);
+        if (gateOn) label ("Gate detector", 126, gateColour);
+        if (compOn) label ("Compressor  " + juce::String (params.compThresholdDb, 1) + " dB", 169, compColour);
+        if (compOn) label ("GR " + juce::String (proc.getCompGrDb(), 1) + " dB", 103, compColour);
+
+        const float closeDb = params.gateThresholdDb - params.gateCloseOffsetDb;
+        if (gateOn)
+        {
+            const char* gateStatus = "Closed";
+            switch (proc.getGateState())
+            {
+                case SpeechGate::State::open:      gateStatus = "Open"; break;
+                case SpeechGate::State::holding:   gateStatus = "Holding"; break;
+                case SpeechGate::State::releasing: gateStatus = "Releasing"; break;
+                case SpeechGate::State::bypassed:  gateStatus = "Bypassed"; break;
+                case SpeechGate::State::closed:    break;
+            }
+            legend = legendArea.withTrimmedTop (20).withHeight (19);
+            label (juce::String ("Gate ") + gateStatus + kDot
+                   + juce::String (proc.getGateReductionDb(), 1) + " dB reduction", 245, gateColour);
+            label ("Opens at " + juce::String (params.gateThresholdDb, 1) + " dB", 142, gateColour);
+            label ("Closes below " + juce::String (closeDb, 1) + " dB", 170, kTextDim);
+        }
 
         auto trace = [&] (int channel, juce::Colour colour)
         {
@@ -846,7 +896,12 @@ void WaveformView::paint (juce::Graphics& g)
         trace (0, kAccent);
         if (gateOn) trace (1, gateColour);
         if (compOn) trace (2, compColour);
-        if (gateOn) drawDashedLine (g, graph.getX(), graph.getRight(), y (params.gateThresholdDb), 3, 4, 1.5f, gateColour);
+        if (gateOn)
+        {
+            drawDashedLine (g, graph.getX(), graph.getRight(), y (params.gateThresholdDb), 3, 4, 1.5f, gateColour);
+            if (closeDb > -80.0f)
+                drawDashedLine (g, graph.getX(), graph.getRight(), y (closeDb), 2, 5, 1.0f, gateColour.withAlpha (0.50f));
+        }
         if (compOn) drawDashedLine (g, graph.getX(), graph.getRight(), y (params.compThresholdDb), 3, 4, 1.5f, compColour);
         return;
     }
@@ -954,7 +1009,9 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
 
     dynamicsButton.setButtonText ("Dynamics");
     dynamicsButton.setToggleState (true, juce::dontSendNotification);
-    dynamicsButton.setTooltip ("Live input peak, gate sidechain envelope and compressor input peak. Dotted lines mark active thresholds.");
+    dynamicsButton.setTooltip ("Raw input does not drive the gate directly. Compare the amber detector trace "
+                               "with the opening line and the dimmer closing line. Hold and release can keep "
+                               "audio audible below threshold. Range sets the attenuation when fully closed.");
     dynamicsButton.onClick = [this]
     {
         if (dynamicsButton.getToggleState())
@@ -2928,7 +2985,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     setLookAndFeel (&lnf);
     setResizable (true, true);
     setResizeLimits (800, 1000, 1400, 1300);
-    setSize (880, 1040);
+    setSize (880, 1128);
     timerCallback();
     startTimerHz (30);
 }
@@ -3780,33 +3837,52 @@ void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
         const float glow = 0.18f + 0.12f * breath + 0.52f * superstarVoiceGlow;
         drawSuperstarBackdrop (g, getLocalBounds().toFloat(), glow);
 
-        const auto bounds = superstarMix.getBounds();
-        const auto card = bounds.expanded (38, 0).withTrimmedTop (-156).withTrimmedBottom (-94);
-        g.setColour (superstarPanel.darker (0.30f));
-        g.fillRoundedRectangle (card.toFloat(), 18.0f);
-        auto cardRim = superstarRainbow (card.toFloat());
-        cardRim.multiplyOpacity (0.72f + 0.28f * superstarVoiceGlow);
-        g.setGradientFill (cardRim);
-        g.drawRoundedRectangle (card.toFloat().reduced (0.5f), 18.0f, 1.5f);
-        drawSuperstarStar (g, { (float) card.getCentreX() - 172.0f, (float) card.getY() + 51.0f }, 15.0f);
-        drawSuperstarStar (g, { (float) card.getCentreX() + 172.0f, (float) card.getY() + 51.0f }, 11.0f);
+        const auto card = superstarCardBounds (getLocalBounds()).toFloat();
+        const auto centre = juce::Point<float> (card.getCentreX(), card.getY() + 104.0f);
+        constexpr float radius = 24.0f;
+        g.setColour (superstarPanel);
+        g.fillRoundedRectangle (card, radius);
+        g.setGradientFill (juce::ColourGradient (superstarAccent.withAlpha (0.17f + 0.20f * glow), centre,
+                                                  superstarAccent.withAlpha (0.0f), centre.translated (170.0f, 0.0f), true));
+        g.fillRoundedRectangle (card, radius);
+        g.setColour (superstarBorder.interpolatedWith (kAccentLight, 0.24f * glow));
+        g.drawRoundedRectangle (card.reduced (0.5f), radius, 1.0f);
 
-        g.setColour (superstarAccent);
-        g.setFont (uiFont (33.0f, true));
-        g.drawText ("I'm a Superstar", card.withTrimmedTop (26).removeFromTop (52), juce::Justification::centred);
+        for (int ring = 0; ring < 3; ++ring)
+        {
+            const float size = 94.0f + 20.0f * (float) ring + 10.0f * superstarVoiceGlow;
+            g.setColour (superstarAccent.withAlpha ((0.19f + 0.31f * glow) / (1.0f + 0.65f * (float) ring)));
+            g.drawEllipse (juce::Rectangle<float> (size, size).withCentre (centre), 1.0f);
+        }
+        drawSuperstarStar (g, centre, 31.0f + 3.0f * superstarVoiceGlow);
+
         g.setColour (superstarText);
-        g.setFont (uiFont (15.0f));
-        g.drawText ("Saturation, vocal doubling and ducked delay",
-                    card.withTrimmedTop (78).removeFromTop (32), juce::Justification::centred);
-        g.setFont (uiFont (13.0f, true));
-        g.drawText ("Dry/Wet", bounds.withY (bounds.getY() - 26).withHeight (24), juce::Justification::centredLeft);
+        drawCentredInk (g, uiFont (39.0f, true), "I'm a Superstar", card.withTrimmedTop (184.0f).withHeight (50.0f));
+        g.setColour (kTextSoft);
+        drawCentredInk (g, uiFont (13.0f), "Saturation, vocal doubling and ducked delay",
+                        card.withTrimmedTop (237.0f).withHeight (28.0f));
+
+        const auto bounds = superstarMix.getBounds().toFloat();
+        const auto mixPanel = bounds.expanded (15.0f, 0.0f).withTrimmedTop (-29.0f).withTrimmedBottom (-25.0f);
+        g.setColour (kInset);
+        g.fillRoundedRectangle (mixPanel, 16.0f);
+        g.setColour (kInsetBorder);
+        g.drawRoundedRectangle (mixPanel.reduced (0.5f), 16.0f, 1.0f);
+        g.setColour (superstarText);
+        drawCentredInk (g, uiFont (12.0f, true), "Dry/Wet", bounds.withY (bounds.getY() - 23.0f).withHeight (20.0f),
+                        juce::Justification::centredLeft);
+        const auto labels = bounds.withY (bounds.getBottom()).withHeight (16.0f).withTrimmedRight (82.0f);
+        g.setColour (kTextDim);
+        drawCentredInk (g, uiFont (10.0f), "Calibrated mic", labels, juce::Justification::centredLeft);
+        drawCentredInk (g, uiFont (10.0f), "Full effect", labels, juce::Justification::centredRight);
 
         const bool micOn = processor.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
-        const auto hint = micOn ? "Switch off Superstar to return to your speaking setup."
-                                : "Mic output is muted. Return to speaking and click Mic muted to unmute.";
-        g.setFont (uiFont (13.0f));
-        g.drawText (hint, card.withTrimmedTop (card.getHeight() - 56).reduced (12, 0),
-                    juce::Justification::centred);
+        if (! micOn)
+        {
+            g.setColour (kAmber);
+            drawCentredInk (g, uiFont (12.0f), "Mic output is muted",
+                            card.withY (card.getBottom() + 73.0f).withHeight (28.0f));
+        }
         return;
     }
 
@@ -3866,8 +3942,8 @@ void MicForgeAudioProcessorEditor::resized()
     helpButton.setBounds (right - 52, topY, 52, btnH);
     right -= 52 + 8;
     presetButton.setBounds (right - 76, topY, 76, btnH);
-    const int mixWidth = std::min (460, getWidth() - 112);
-    superstarMix.setBounds ((getWidth() - mixWidth) / 2, getHeight() / 2 + 25, mixWidth, 42);
+    const auto superstarCard = superstarCardBounds (area);
+    superstarMix.setBounds (superstarCard.reduced (48, 0).withY (superstarCard.getY() + 310).withHeight (38));
 
     area.removeFromTop (muteMicAttachment != nullptr ? 114 : 92);
     footer.setBounds (area.removeFromBottom (34));
@@ -3877,7 +3953,8 @@ void MicForgeAudioProcessorEditor::resized()
     // Flow, top to bottom: record (session bar) -> see (input analyzer + meters) -> adjust (chain).
     sessionBar.setBounds (area.removeFromTop (96));
     area.removeFromTop (10);
-    analyzer.setBounds (area.removeFromTop (306));
+    const int extraGraphHeight = juce::jlimit (0, 112, getHeight() - 1000);
+    analyzer.setBounds (area.removeFromTop (306 + extraGraphHeight));
     area.removeFromTop (10);
     meters.setBounds (area.removeFromTop (58));
     area.removeFromTop (10);
@@ -3886,9 +3963,8 @@ void MicForgeAudioProcessorEditor::resized()
     {
         constexpr int buttonHeight = 66;
         const auto banner = area.removeFromTop (buttonHeight);
-        const auto mix = superstarMix.getBounds();
         superstarButton.setBounds (showingSuperstar
-            ? mix.expanded (38, 0).withY (mix.getBottom() + 108).withHeight (buttonHeight)
+            ? juce::Rectangle<int> (superstarCard.getCentreX() - 106, superstarCard.getBottom() + 18, 212, 43)
             : banner);
         area.removeFromTop (10);
     }

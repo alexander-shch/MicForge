@@ -1129,6 +1129,15 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
         }
         av.compMakeupDb = clampf ((float) (grSum / std::max (1.0e-9, wSum)), 0.0f, 18.0f);
     }
+    if (r.noiseTake.clickCount > 0)
+    {
+        // Threshold keeps clicks from opening the gate. Range also has to suppress the
+        // clicks that pass through its closed gain, even after input trim and makeup.
+        constexpr float closedClickPeakTargetDb = -70.0f;
+        const float estimatedClickPeakDb = r.noiseTake.peakDb + trim + av.compMakeupDb;
+        av.gateRangeDb = std::max (av.gateRangeDb,
+                                  clampf (estimatedClickPeakDb - closedClickPeakTargetDb, 0.0f, 60.0f));
+    }
     r.values = av;
 
     // ---- notes ----

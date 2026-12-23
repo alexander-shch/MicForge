@@ -221,6 +221,8 @@ public:
     float getInputLevelDb() const noexcept { return inputLevelDb.load(); }
     float getOutputLevelDb() const noexcept { return outputLevelDb.load(); }
     bool isGateOpen() const noexcept { return gateOpen.load(); }
+    micforge::SpeechGate::State getGateState() const noexcept { return gateState.load(); }
+    float getGateReductionDb() const noexcept { return gateReductionDb.load(); }
     float getCompGrDb() const noexcept { return compGrDb.load(); }
     float getDeEssGrDb() const noexcept { return deessGrDb.load(); }
     float getLimiterGrDb() const noexcept { return limiterGrDb.load(); }
@@ -466,6 +468,8 @@ private:
     std::atomic<float> inputLevelDb { -120.0f }, outputLevelDb { -120.0f };
     std::atomic<float> compGrDb { 0.0f }, deessGrDb { 0.0f }, limiterGrDb { 0.0f };
     std::atomic<bool> gateOpen { false };
+    std::atomic<micforge::SpeechGate::State> gateState { micforge::SpeechGate::State::bypassed };
+    std::atomic<float> gateReductionDb { 0.0f };
 
     int lastReportedLatency = -1;
 

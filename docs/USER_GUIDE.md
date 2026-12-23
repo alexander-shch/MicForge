@@ -58,7 +58,9 @@ The signal passes through Input Trim, Gate, Denoise, EQ, Compressor, De-Esser, O
 
 The gate reduces sound between phrases. Set **Threshold** near the level where speech should open the gate. **Hysteresis** keeps the closing threshold below the opening threshold. **Range** sets how much the closed gate attenuates. **Attack**, **Hold** and **Release** control how it opens and closes. **Lookahead** delays the audio so the gate can open in advance. **Sidechain HPF** filters low frequencies from the detector to reduce false openings from rumble.
 
-If word beginnings or endings disappear, lower the threshold or increase hold and release. Use Dynamics to see the detector and threshold together.
+When guided calibration detects clicks in the room noise take, it uses their level to set both the opening threshold and the closed Range. The Range calculation allows for input trim and compressor makeup.
+
+If word beginnings or endings disappear, lower the threshold or increase hold and release. In **Dynamics**, compare the amber **Gate detector** trace with the bright opening line and the dimmer closing line. The raw input trace is before input trim and sidechain filtering. **Holding** and **Releasing** explain why some audio can still pass below the opening threshold. When **Closed**, the displayed reduction should match **Range**. Compressor makeup gain comes later and can raise the level of any audio the closed gate still passes.
 
 ### Denoise
 

@@ -2187,20 +2187,23 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     // Downsample detector readings for the UI. No allocation or locking on the audio thread.
     pendingDynamics.input = std::max (pendingDynamics.input, gainToDb (inPeak));
-    if (effective.gateEnabled) pendingDynamics.gate = std::max (pendingDynamics.gate, gate.getEnvelopeDb());
+    if (effective.gateEnabled) pendingDynamics.gate = std::max (pendingDynamics.gate, gate.getBlockDetectorPeakDb());
     if (effective.compEnabled)
         pendingDynamics.compressor = std::max (pendingDynamics.compressor,
             referenceActive ? matchedCompressor.getInputPeakDb() : compressor.getInputPeakDb());
     dynamicsSampleCount += numSamples;
-    while (dynamicsSampleCount >= dynamicsFrameSamples)
+    if (dynamicsSampleCount >= dynamicsFrameSamples)
     {
-        const auto index = dynamicsWritten.load (std::memory_order_relaxed);
-        auto& frame = dynamicsFrames[index % dynamicsHistorySize];
-        frame.input.store (pendingDynamics.input, std::memory_order_relaxed);
-        frame.gate.store (pendingDynamics.gate, std::memory_order_relaxed);
-        frame.compressor.store (pendingDynamics.compressor, std::memory_order_relaxed);
-        dynamicsWritten.store (index + 1, std::memory_order_release);
-        dynamicsSampleCount -= dynamicsFrameSamples;
+        while (dynamicsSampleCount >= dynamicsFrameSamples)
+        {
+            const auto index = dynamicsWritten.load (std::memory_order_relaxed);
+            auto& frame = dynamicsFrames[index % dynamicsHistorySize];
+            frame.input.store (pendingDynamics.input, std::memory_order_relaxed);
+            frame.gate.store (pendingDynamics.gate, std::memory_order_relaxed);
+            frame.compressor.store (pendingDynamics.compressor, std::memory_order_relaxed);
+            dynamicsWritten.store (index + 1, std::memory_order_release);
+            dynamicsSampleCount -= dynamicsFrameSamples;
+        }
         pendingDynamics = {};
     }
 
@@ -2210,6 +2213,8 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         outPeak = std::max (outPeak, buffer.getMagnitude (c, 0, numSamples));
     outputLevelDb.store (gainToDb (outPeak));
     gateOpen.store (gate.isOpen());
+    gateState.store (gate.getState());
+    gateReductionDb.store (std::max (0.0f, -gainToDb (gate.getCurrentGain())));
     compGrDb.store (referenceActive ? matchedCompressor.getGainReductionDb() : compressor.getGainReductionDb());
     deessGrDb.store (deEsser.getGainReductionDb());
     limiterGrDb.store (limiter.getGainReductionDb());

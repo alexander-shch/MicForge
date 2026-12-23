@@ -1435,7 +1435,8 @@ int main()
 
     // Dynamics history reports the active detector stages and clears disabled ones.
     {
-        MicForgeAudioProcessor dynamics;
+        auto dynamicsProcessor = std::make_unique<MicForgeAudioProcessor>();
+        auto& dynamics = *dynamicsProcessor;
         dynamics.setPlayConfigDetails (1, 1, sr, 512);
         dynamics.prepareToPlay (sr, 512);
         juce::MidiBuffer midi;
@@ -1459,6 +1460,43 @@ int main()
         h = dynamics.getDynamicsHistory();
         ok = ok && h.count > 0 && h.frames[h.count-1].gate == -120 && h.frames[h.count-1].compressor == -120;
         if (! ok) { std::printf ("FAIL: dynamics detector history\n"); ++fails; }
+
+        auto set = [&] (const char* id, float value)
+        {
+            auto* p = dynamics.getAPVTS().getParameter (id);
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+        };
+        for (auto* id : { pid::nrEnabled, pid::eqEnabled, pid::deessEnabled, pid::limiterEnabled })
+            set (id, 0.0f);
+        set (pid::gateEnabled, 1.0f);
+        set (pid::compEnabled, 1.0f);
+        set (pid::gateThreshold, -10.0f);
+        set (pid::gateRange, 36.0f);
+        set (pid::compRatio, 1.0f);
+        set (pid::compRelease, 20.0f);
+        set (pid::compMakeup, 0.0f);
+        feed();
+        h = dynamics.getDynamicsHistory();
+        const auto closed = h.frames[h.count - 1];
+        const auto closedOutputDb = dynamics.getOutputLevelDb();
+        set (pid::compMakeup, 12.0f);
+        feed();
+        h = dynamics.getDynamicsHistory();
+        const auto withMakeup = h.frames[h.count - 1];
+        const auto makeupDelta = dynamics.getOutputLevelDb() - closedOutputDb;
+        const bool stillClosed = dynamics.getGateState() == SpeechGate::State::closed;
+        set (pid::gateEnabled, 0.0f);
+        feed();
+        h = dynamics.getDynamicsHistory();
+        const auto compressorDelta = h.frames[h.count - 1].compressor - closed.compressor;
+        std::printf ("GATE -> COMP: %.1f dB at compressor input, makeup raises output %.1f dB, gate closed=%d\n",
+                     compressorDelta, makeupDelta, (int) stillClosed);
+        if (! stillClosed || std::abs (compressorDelta - 36.0f) > 0.1f || std::abs (makeupDelta - 12.0f) > 0.1f
+            || std::abs (withMakeup.gate - closed.gate) > 0.1f)
+        {
+            std::printf ("FAIL: gate must attenuate the compressor input independently of compressor makeup\n");
+            ++fails;
+        }
     }
 
     // Optional manual bands survive host state and remain outside the reference fit.

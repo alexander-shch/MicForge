@@ -53,7 +53,33 @@ static int testGate()
 
     std::printf ("GATE: latency=%d first20ms/steady=%.3f (%.2f dB) maxPreDelta=%.6f\n",
                  lat, ratio, 20.0f * std::log10 (std::max (ratio, 1.0e-6f)), maxPreDelta);
-    return (lat == 960 && ratio > 0.85f && maxPreDelta < 0.01f) ? 0 : 1;
+
+    juce::AudioBuffer<float> quiet (1, 512);
+    auto fillQuiet = [&]
+    {
+        for (int n = 0; n < quiet.getNumSamples(); ++n)
+            quiet.setSample (0, n, sine (sr, n, 440.0f, 0.001f));
+    };
+    fillQuiet();
+    gate.setParams (-38.0f, 4.0f, 20.0f, 2.0f, 0.0f, 2.0f, 0.0f, 100.0f, false);
+    gate.process (quiet, quiet.getNumSamples());
+    gate.setParams (-38.0f, 4.0f, 20.0f, 2.0f, 0.0f, 2.0f, 0.0f, 100.0f, true);
+    fillQuiet();
+    const float quietPeak = quiet.getMagnitude (0, 0, quiet.getNumSamples());
+    gate.process (quiet, quiet.getNumSamples());
+    const bool closesAfterEnable = gate.getState() == SpeechGate::State::closed
+        && std::abs (quiet.getMagnitude (0, 0, quiet.getNumSamples()) / quietPeak - 0.1f) < 1.0e-5f;
+
+    juce::AudioBuffer<float> burst (1, 9600);
+    burst.clear();
+    for (int n = 0; n < 320; ++n)
+        burst.setSample (0, n, sine (sr, n, 440.0f, 0.4f));
+    gate.process (burst, burst.getNumSamples());
+    const bool catchesBriefOpening = gate.getBlockDetectorPeakDb() > -38.0f
+        && gate.getEnvelopeDb() < -42.0f && gate.getState() == SpeechGate::State::closed;
+    std::printf ("GATE diagnostics: attenuates after re-enable=%d captures brief opening=%d\n",
+                 (int) closesAfterEnable, (int) catchesBriefOpening);
+    return (lat == 960 && ratio > 0.85f && maxPreDelta < 0.01f && closesAfterEnable && catchesBriefOpening) ? 0 : 1;
 }
 
 static int testDenoiseReconstruction()
@@ -427,6 +453,11 @@ static int testGuidedCalibration()
                      clickRes.values.gateThresholdDb, noLoud.values.gateThresholdDb);
         check (clickRes.valid && clickRes.values.gateThresholdDb > noLoud.values.gateThresholdDb + 3.0f,
                "loud keyboard clicks raise gate threshold");
+        const auto& av = clickRes.values;
+        const float estimatedPeakDb = clickRes.noiseTake.peakDb + av.inputGainDb + av.compMakeupDb;
+        check (av.gateRangeDb >= std::min (60.0f, estimatedPeakDb + 70.0f) - 0.01f
+               && av.gateRangeDb > noLoud.values.gateRangeDb,
+               "louder keyboard clicks get more closed-gate attenuation after calibration");
     }
 
     // ---- with the loud take: dynamics fitted against real speech + loud takes ----
