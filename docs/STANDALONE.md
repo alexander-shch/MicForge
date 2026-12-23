@@ -11,8 +11,10 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
    prompted. If VB-CABLE is already installed, the installer skips this step.
    The portable executable still requires a separately installed virtual cable.
 2. Launch MicForge. It sets up the virtual microphone automatically. If it needs
-   you to pick a device, click **Choose microphone** and select the mic you speak
-   into. A working custom setup is kept on ordinary updates.
+   you to pick an input, click **Choose microphone** and select the microphone you
+   want MicForge to process. This can be a physical mic or a software microphone.
+   MicForge filters its own VB-CABLE endpoints and common loopback inputs from this
+   list. A working custom setup is kept on ordinary updates.
 3. Use the microphone name shown beside **Live** in Discord or Sound Recorder.
    The standard name is **CABLE Output (VB-Audio Virtual Cable)**. Keep MicForge
    running while you use it.

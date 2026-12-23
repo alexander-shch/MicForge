@@ -24,7 +24,7 @@ For Discord and other Windows apps that select a microphone device, see
 ## Input Analyzer and listening
 
 - **Before** sends the dry microphone signal to the output, or plays the raw capture during session playback. **After** sends the processed signal, or plays the processed capture. The live comparison is latency-aligned and crossfaded to make switching smoother.
-- **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. It affects the comparison, not your saved processing settings.
+- **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. It changes comparison playback only, not the processed live output.
 - **Dynamics** shows live input peak, gate detector level and compressor input peak. Colored dotted lines mark the thresholds for enabled processors. Move the relevant threshold while speaking to see where the signal crosses it. The compressor receives the signal after EQ.
 - **Curve** shows the reference, input and predicted EQ response after a reference is available. The response updates as you adjust EQ. Hover over a line to highlight it. The prediction shows EQ shaping and excludes dynamics processing.
 - The noise floor, speech level and SNR readouts summarize the calibration. SNR describes the difference between speech and background noise. If there is no input signal, check the host routing and standalone input mute setting.

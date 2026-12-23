@@ -1,8 +1,10 @@
 # Release process
 
-Every push to `main` runs the **Windows release** workflow. It builds the standalone
-app and VST3 and runs the DSP and processor tests. After the tests pass, release-worthy
-commits publish a GitHub Release with a semantic version tag such as `v0.1.1`.
+Pull requests into `main` and every push to `main` run the **Windows release** workflow.
+It builds the standalone app and VST3, runs the DSP and processor tests, and smoke-tests
+the installed app without installing the audio driver. A release-worthy push to `main`
+publishes a GitHub Release after the checks pass, with a semantic version tag such as
+`v0.1.1`.
 JUCE is checked out from the pinned submodule revision.
 
 Use Conventional Commits to choose the next version automatically.
@@ -32,5 +34,8 @@ Release build, run `./tools/package-windows.ps1 -Version 0.1.0`.
 
 The Windows installer bundles the unmodified VB-Audio VB-CABLE package. The build
 script verifies its pinned SHA-256 and the setup executable's Authenticode signature.
+The automated install smoke test skips the driver task because installing an audio
+driver can require administrator approval and a Windows restart. It verifies the
+per-user app installation, launch and uninstall path.
 When updating the package, review [VB-Audio's licensing terms](https://vb-audio.com/Services/licensing.htm),
 update the archive and hash in `tools/build-installer.ps1`, and retest driver installation.

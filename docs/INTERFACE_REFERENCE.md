@@ -21,7 +21,8 @@
 - **Processing Chain:** module list with enable dots; click a row to open its processor.
 - **Processor panel:** module description, Enabled switch, rotary dials with typed value
   boxes. Drag vertically, use arrow keys when focused, double-click a dial to reset it to
-  default, or double-click the value box to type.
+  default, or double-click the value box to type. The panel keeps a minimum height for
+  readable controls and scrolls internally when the window is too short to show them all.
 - **Profile menu:** load or save a reference profile and clear the active Reference Match.
   Clearing the match restores the calibrated chain without recording or recalibrating.
 - **Footer:** sample rate / channel layout and chain state

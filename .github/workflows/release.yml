@@ -1,6 +1,9 @@
 name: Windows release
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -74,6 +77,10 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: ./tools/build-installer.ps1 -Version '${{ steps.version.outputs.version }}'
+
+      - name: Smoke test installed app
+        shell: pwsh
+        run: ./tools/test-installer.ps1 -InstallerPath "build/installer/MicForge-${{ steps.version.outputs.version }}-Windows-x64-Setup.exe"
 
       - name: Package downloads
         shell: pwsh

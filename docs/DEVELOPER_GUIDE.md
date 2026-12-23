@@ -42,6 +42,12 @@ ceiling, pause noise reduction, gate not chopping speech, A/B difference) and th
 playback match. Session exports from tests go to `build/session_test` and
 `build/integration_sessions` (override folder via `MICFORGE_SESSION_DIR`).
 
+GitHub Actions runs the DSP and processor tests on pull requests to `main`, pushes to
+`main`, version tags, and manual runs. It also builds the Windows installer and runs
+`tools/test-installer.ps1`, which installs, launches and removes the app in a temporary
+per-user folder. The smoke test skips VB-CABLE installation because that driver can
+request administrator approval and a restart.
+
 ## Further reading
 
 - [Processing architecture](ARCHITECTURE.md)

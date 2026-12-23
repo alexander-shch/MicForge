@@ -5,7 +5,7 @@ MicForge is an all-in-one microphone processor for VST3 and AU hosts, with a sta
 ## Screenshots
 <img width="788" height="990" alt="image" src="https://github.com/user-attachments/assets/4edf30bb-07f1-47d4-a51e-7a29e39e4e6f" />
 
-### Super start mode for those who like to sing
+### I'm a Superstar singing mode
 <img width="791" height="995" alt="image" src="https://github.com/user-attachments/assets/5942aa8c-27fc-4dc6-81a8-552b396dd84d" />
 
 ### Gate with lookahead
