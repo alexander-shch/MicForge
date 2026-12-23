@@ -8,14 +8,13 @@ For Discord and other Windows apps that select a microphone device, see
 ## Get started
 
 1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
-2. Set your microphone to a comfortable recording level. Watch the input meter and avoid clipping. In the standalone app, select your audio devices in Settings and use headphones to avoid feedback. Unmute input if the app displays the feedback protection banner.
+2. Set your microphone to a comfortable recording level and avoid clipping. The Windows standalone app connects your devices automatically and shows the microphone name to select in your receiving app.
 3. Press **Calibrate** to start the guided calibration. First record **room noise** for about 4 seconds. Stay quiet and keep the same mic gain you'll use for speech. Then read the **normal speech** script at your own pace, 15–30 cm from the mic, and click **Done** when finished. The speech recording stops automatically at 30 seconds. Finally, capture the optional **loud take** for about 5 seconds or choose **Skip Loud**. You can also choose **Retake Noise** or **Retake Speech** at this step.
 4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
 
 ## Header and meters
 
-- **Help** opens this guide on GitHub in your default browser.
-- **Signal check** is available in the standalone app beside the mute control. It shows live input and processed-output levels, the devices MicForge uses, and the receiving-app microphone to select. For VB-CABLE, MicForge sends to **CABLE Input** and Discord or a recorder listens to **CABLE Output**. The check cannot read the receiving app's device selection.
+- **Help** opens this guide. In the Windows standalone app, it also offers **Signal Check** for live levels and device details.
 - **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** runs guided calibration for room noise, normal speech and an optional loud take. During capture it reads **Done** for speech and **Stop & Use** for the timed takes. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.
@@ -33,7 +32,7 @@ For Discord and other Windows apps that select a microphone device, see
 ## Session
 
 - **Play** auditions the most recent successful calibration: the session is your stored takes joined in order (room noise, normal speech, then the optional loud take if captured), separated by 250 ms of silence. **Loop** repeats it. The playhead follows playback.
-- In the standalone app, **Mute mic** under the logo stops the live feed to Discord, recorders and other apps. **Local monitor** in Session lets you hear the virtual microphone through the Windows playback device. In a plugin host, **Live Monitor** controls whether the live mic reaches the host output. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for device settings.
+- In the standalone app, click **Live** under the logo to stop the live feed and **Muted** to resume it. **Local monitor** in Session lets you hear the virtual microphone through the Windows playback device. In a plugin host, **Live Monitor** controls whether the live mic reaches the host output. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for device settings.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
 - **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
 

@@ -926,8 +926,10 @@ void WaveformView::paint (juce::Graphics& g)
         {
             g.setColour (kAmber);
             g.setFont (uiFont (12.0f, true));
-            g.drawFittedText ("No input signal. Standalone app: click \"Unmute Input\" in the bar above the editor. "
-                              "Otherwise check the microphone and the selected input device.",
+            const auto hint = proc.supportsSuperstar()
+                ? "No input signal"
+                : "No input signal. Check the microphone selected in your host.";
+            g.drawFittedText (hint,
                               inner.toNearestInt().reduced (24, 8), juce::Justification::centred, 2);
         }
         else
@@ -2771,8 +2773,6 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
 {
     if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     {
-        muteMicButton.setTitle ("Mute mic");
-        muteMicButton.setClickingTogglesState (true);
         muteMicButton.setWantsKeyboardFocus (true);
         muteMicButton.fill = kInset;
         muteMicButton.border = kCardBorder;
@@ -2781,20 +2781,25 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         muteMicButton.fontSize = 11.5f;
         muteMicButton.glyph = ConsoleButton::Glyph::speaker;
         auto& param = *p.getAPVTS().getParameter (pid::monitorEnabled);
-        muteMicAttachment = std::make_unique<juce::ParameterAttachment> (param, [this] (float outputEnabled)
+        muteMicAttachment = std::make_unique<juce::ParameterAttachment> (param, [this] (float)
         {
-            const bool muted = outputEnabled < 0.5f;
-            muteMicButton.setToggleState (muted, juce::dontSendNotification);
-            muteMicButton.setButtonText (muted ? "Mic muted" : "Mute mic");
-            muteMicButton.setTooltip (muted ? "Click to send your live microphone to the selected output."
-                : "Mute the live mic feed to Discord, recorders and other apps. Saved session playback remains audible.");
+            updateMicStatus();
         }, nullptr);
         muteMicButton.onClick = [this]
         {
-            muteMicAttachment->setValueAsCompleteGesture (muteMicButton.getToggleState() ? 0.0f : 1.0f);
+            updateMicStatus();
+            if (micStatus.action.isNotEmpty() || micStatus.inputMuted)
+                processor.recoverStandaloneMic (muteMicButton);
+            else
+                muteMicAttachment->setValueAsCompleteGesture (muteMicButton.getToggleState() ? 1.0f : 0.0f);
+            updateMicStatus();
         };
-        muteMicAttachment->sendInitialUpdate();
         addAndMakeVisible (muteMicButton);
+        micStatusLabel.setFont (uiFont (12.0f));
+        micStatusLabel.setColour (juce::Label::textColourId, kTextSoft);
+        micStatusLabel.setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (micStatusLabel);
+        muteMicAttachment->sendInitialUpdate();
     }
 
     helpButton.setButtonText ("Help");
@@ -2804,13 +2809,34 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     helpButton.radius = 9.0f;
     helpButton.fontSize = 13.0f;
     helpButton.setTooltip ("Open the MicForge user guide on GitHub");
-    helpButton.onClick = []
+    const auto openGuide = []
     {
         const juce::URL guide ("https://github.com/alexander-shch/MicForge/blob/main/docs/USER_GUIDE.md");
         if (! guide.launchInDefaultBrowser())
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                 "MicForge Help", "Could not open the browser. Visit " + guide.toString (false));
     };
+    helpButton.onClick = [this, openGuide]
+    {
+        if (! processor.supportsSuperstar())
+        {
+            openGuide();
+            return;
+        }
+
+        juce::PopupMenu menu;
+        menu.addItem (1, "User guide");
+        menu.addItem (2, "Signal Check");
+        juce::Component::SafePointer<MicForgeAudioProcessorEditor> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&helpButton),
+            [safe, openGuide] (int choice)
+            {
+                if (safe == nullptr) return;
+                if (choice == 1) openGuide();
+                if (choice == 2) safe->processor.showSignalCheck (safe->helpButton);
+            });
+    };
+    if (p.supportsSuperstar()) helpButton.setTooltip ("Open the user guide or Signal Check.");
     addAndMakeVisible (helpButton);
 
     presetButton.setButtonText ("Presets");
@@ -2923,14 +2949,6 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         shortcutsButton.fontSize = 11.5f;
         shortcutsButton.onClick = [this] { processor.showShortcutMenu (shortcutsButton); };
         addAndMakeVisible (shortcutsButton);
-
-        signalCheckButton.setButtonText ("Signal check");
-        signalCheckButton.setTooltip ("Check your microphone signal and virtual microphone route.");
-        signalCheckButton.fill = kInset;
-        signalCheckButton.border = kCardBorder;
-        signalCheckButton.fontSize = 11.5f;
-        signalCheckButton.onClick = [this] { processor.showSignalCheck (signalCheckButton); };
-        addAndMakeVisible (signalCheckButton);
 
         superstarButton.setButtonText ("I'm a Superstar");
         superstarButton.setClickingTogglesState (true);
@@ -3466,8 +3484,13 @@ void MicForgeAudioProcessorEditor::failCalibrationTake (const juce::String& mess
 
 void MicForgeAudioProcessorEditor::timerCallback()
 {
-    auto& apvts = processor.getAPVTS();
     const double now = juce::Time::getMillisecondCounterHiRes();
+    if (muteMicAttachment != nullptr && now >= nextMicStatusRefresh)
+    {
+        updateMicStatus();
+        nextMicStatusRefresh = now + 250.0;
+    }
+    auto& apvts = processor.getAPVTS();
     if (presetFlashUntil > 0 && now >= presetFlashUntil)
     {
         presetFlashUntil = 0;
@@ -3741,9 +3764,10 @@ void MicForgeAudioProcessorEditor::timerCallback()
         rightText = "Defaults restored";
         rc = kTextSoft;
     }
-    else if (processor.isInputSilent() && ! sessionPlaying)
+    else if (processor.isInputSilent() && ! sessionPlaying
+             && micStatus.action.isEmpty() && ! micStatus.inputMuted)
     {
-        rightText = "No input signal" + kDot + "Standalone: \"Unmute Input\"";
+        rightText = "No input signal";
         rc = kAmber;
     }
     else if (processor.isSessionRecording())
@@ -3821,6 +3845,28 @@ StandaloneShortcutTarget::SuperstarResult MicForgeAudioProcessorEditor::toggleSu
     return SuperstarResult::enabled;
 }
 
+void MicForgeAudioProcessorEditor::updateMicStatus()
+{
+    const auto status = processor.getStandaloneMicStatus();
+    const auto* output = processor.getAPVTS().getRawParameterValue (pid::monitorEnabled);
+    const bool muted = status.inputMuted || output->load() < 0.5f;
+    const bool needsAction = status.action.isNotEmpty();
+    const auto text = needsAction ? status.action : juce::String (muted ? "Muted" : "Live");
+    if (muteMicButton.getButtonText() == text && micStatus.message == status.message
+        && micStatus.inputMuted == status.inputMuted)
+        return;
+
+    micStatus = status;
+    muteMicButton.setButtonText (text);
+    muteMicButton.setTitle (needsAction ? text : juce::String (muted ? "Muted. Click to unmute." : "Live. Click to mute."));
+    muteMicButton.setToggleState (muted || needsAction, juce::dontSendNotification);
+    muteMicButton.glyph = needsAction ? ConsoleButton::Glyph::none : ConsoleButton::Glyph::speaker;
+    muteMicButton.setTooltip (needsAction ? status.message
+        : juce::String (muted ? "Click to unmute the microphone." : "Click to mute the microphone."));
+    micStatusLabel.setText (status.message, juce::dontSendNotification);
+    resized();
+}
+
 void MicForgeAudioProcessorEditor::updateSuperstarView()
 {
     showingSuperstar = processor.isSuperstarEnabled();
@@ -3829,9 +3875,8 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     superstarButton.setToggleState (showingSuperstar, juce::dontSendNotification);
     superstarButton.setButtonText (showingSuperstar ? "Back to speaking" : "I'm a Superstar");
     superstarMix.setVisible (showingSuperstar);
-    muteMicButton.setVisible (! showingSuperstar && muteMicAttachment != nullptr);
+    muteMicButton.setVisible (muteMicAttachment != nullptr);
     shortcutsButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
-    signalCheckButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
     referenceUnavailable.setVisible (! showingSuperstar && ! referenceButton.isEnabled());
     for (auto* button : { &helpButton, &presetButton, &resetButton, &calibrateButton,
                           &recalibrateButton, &referenceButton })
@@ -3895,13 +3940,6 @@ void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
         drawCentredInk (g, uiFont (10.0f), "Calibrated mic", labels, juce::Justification::centredLeft);
         drawCentredInk (g, uiFont (10.0f), "Full effect", labels, juce::Justification::centredRight);
 
-        const bool micOn = processor.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
-        if (! micOn)
-        {
-            g.setColour (kAmber);
-            drawCentredInk (g, uiFont (12.0f), "Mic output is muted",
-                            card.withY (card.getBottom() + 73.0f).withHeight (28.0f));
-        }
         return;
     }
 
@@ -3947,9 +3985,12 @@ void MicForgeAudioProcessorEditor::resized()
 
     // header buttons
     const int topY = 21, btnH = 39;
-    muteMicButton.setBounds (24, 70, 128, 28);
-    shortcutsButton.setBounds (muteMicButton.getRight() + 8, 70, 156, 28);
-    signalCheckButton.setBounds (shortcutsButton.getRight() + 8, 70, 112, 28);
+    const int micRowY = showingSuperstar ? 24 : 70;
+    muteMicButton.setBounds (24, micRowY, micStatus.action.isEmpty() ? 104 : 180, 28);
+    shortcutsButton.setBounds (getWidth() - 180, micRowY, 156, 28);
+    const int statusRight = showingSuperstar ? getWidth() - 24 : shortcutsButton.getX() - 10;
+    micStatusLabel.setBounds (muteMicButton.getRight() + 12, micRowY,
+                              juce::jmax (0, statusRight - muteMicButton.getRight() - 12), 28);
     int right = getWidth() - 24;
     calibrateButton.setBounds (right - 112, topY, 112, btnH);
     right -= 112 + 8;

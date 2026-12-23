@@ -438,6 +438,7 @@ private:
     void setCalibrateLoudChoice();
     void setCalibrateAnalyzing();
     void updateSuperstarView();
+    void updateMicStatus();
     void chooseReference();
     void chooseSessionWav (bool continueToReference);
     void captureReferenceSource();
@@ -447,7 +448,10 @@ private:
     ConsoleLookAndFeel lnf;
     juce::TooltipWindow tooltips;
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
-    ConsoleButton muteMicButton, shortcutsButton, signalCheckButton;
+    ConsoleButton muteMicButton, shortcutsButton;
+    juce::Label micStatusLabel;
+    StandaloneMicStatus micStatus;
+    double nextMicStatusRefresh = 0.0;
     std::unique_ptr<juce::ParameterAttachment> muteMicAttachment;
     SuperstarButton superstarButton;
     juce::Slider superstarMix;

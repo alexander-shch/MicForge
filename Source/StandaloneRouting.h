@@ -10,12 +10,20 @@ inline bool isVbCablePlayback (const juce::String& name)
         && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable"));
 }
 
+inline bool isVbCableRecording (const juce::String& name)
+{
+    return (name.containsIgnoreCase ("CABLE Output") || name.containsIgnoreCase ("MicForge Microphone"))
+        && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable")
+            || name.equalsIgnoreCase ("MicForge Microphone"));
+}
+
 inline bool isMicrophoneCandidate (const juce::String& name)
 {
     return name.isNotEmpty()
         && ! name.containsIgnoreCase ("CABLE")
         && ! name.containsIgnoreCase ("VB-Audio")
         && ! name.containsIgnoreCase ("virtual")
+        && ! isVbCableRecording (name)
         && ! name.containsIgnoreCase ("stereo mix")
         && ! name.containsIgnoreCase ("loopback")
         && ! name.containsIgnoreCase ("what u hear");

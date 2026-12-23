@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <BinaryData.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -45,19 +46,20 @@ struct SignalCheckSnapshot
 class SignalCheckPanel final : public juce::Component, private juce::Timer
 {
 public:
-    SignalCheckPanel (std::function<SignalCheckSnapshot()> readStatus, std::function<bool()> setUpCable)
+    SignalCheckPanel (std::function<SignalCheckSnapshot()> readStatus,
+                      std::function<void (juce::Component&)> setUpCable)
         : readStatus (std::move (readStatus)), setUpCable (std::move (setUpCable))
     {
         setSize (560, 500);
         routeButton.setButtonText ("Set up VB-CABLE");
-        routeButton.setTooltip ("Route MicForge to CABLE Input and unmute the live mic.");
+        routeButton.setTooltip ("Connect MicForge to the virtual microphone.");
         routeButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xfff47721));
         routeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff8c38));
         routeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff17191b));
         routeButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff17191b));
         routeButton.onClick = [this]
         {
-            if (this->setUpCable) this->setUpCable();
+            if (this->setUpCable) this->setUpCable (routeButton);
             refresh();
         };
         addAndMakeVisible (routeButton);
@@ -203,7 +205,7 @@ private:
     void timerCallback() override { refresh(); }
 
     std::function<SignalCheckSnapshot()> readStatus;
-    std::function<bool()> setUpCable;
+    std::function<void (juce::Component&)> setUpCable;
     SignalCheckSnapshot snapshot;
     juce::TextButton routeButton;
 };
@@ -403,8 +405,7 @@ public:
             const auto outputs = type.getDeviceNames (false);
             juce::String cableInput;
             for (const auto& name : inputs)
-                if (name.containsIgnoreCase ("CABLE Output")
-                    && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable")))
+                if (micforge::routing::isVbCableRecording (name))
                 {
                     cableInput = name;
                     break;
@@ -505,7 +506,18 @@ public:
         options.filenameSuffix = ".settings";
         appProperties.setStorageParameters (options);
         auto* settings = smokeTest ? nullptr : appProperties.getUserSettings();
+        const auto savedDevices = settings != nullptr ? settings->getXmlValue ("audioSetup") : nullptr;
+        const auto savedOutput = savedDevices != nullptr ? savedDevices->getStringAttribute ("audioOutputDeviceName")
+                                                        : juce::String();
+        preferredMic = savedDevices != nullptr ? savedDevices->getStringAttribute ("audioInputDeviceName")
+                                              : juce::String();
         window = std::make_unique<MicForgeWindow> (settings, [this] { hideWindow(); });
+        if (settings != nullptr
+            && (savedDevices == nullptr || virtualSetupFlag().existsAsFile()
+                || settings->getBoolValue ("virtualMicSetupPending", false)
+                || (micforge::routing::isVbCablePlayback (savedOutput) && ! hasWorkingCableRoute())))
+            routeToCable();
+
         processor = dynamic_cast<StandaloneMonitorControl*> (window->getAudioProcessor());
         localMonitor = std::make_unique<CableLocalMonitor>();
         if (processor != nullptr)
@@ -553,36 +565,11 @@ public:
         {
             processor->setShortcutMenuHandler ([this] (juce::Component& anchor) { tray->showShortcutMenu (anchor); });
             processor->setSignalCheckHandler ([this] (juce::Component& anchor) { showSignalCheck (anchor); });
+            processor->setMicStatusHandlers ([this] { return readMicStatus(); },
+                                             [this] (juce::Component& anchor) { recoverMic (anchor); });
         }
 
-        // The installer requests setup after a newly installed driver is ready.
-        // Otherwise only configure a fresh profile and preserve existing choices.
-        const auto setupFlag = virtualSetupFlag();
-        const bool setupRequested = setupFlag.existsAsFile();
-        bool configured = false;
-        if (settings != nullptr && (setupRequested || ! settings->containsKey ("audioSetup")))
-        {
-            configured = routeToCable (false);
-            if (configured && setupRequested) setupFlag.deleteFile();
-        }
         if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
-        if (settings != nullptr && ! configured
-            && (setupRequested || ! settings->getBoolValue ("virtualSetupShown", false)))
-        {
-            settings->setValue ("virtualSetupShown", true);
-            if (arguments.contains ("--background"))
-                tray->showInfoBubble ("MicForge", "Use the tray menu to set up a virtual microphone.");
-            else
-                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon,
-                    "Set up your virtual microphone",
-                    "Select your physical microphone in Audio settings, route MicForge to CABLE Input, "
-                    "and make sure the mic is unmuted. Select CABLE Output in Discord or Sound Recorder.",
-                    "Set up", "Later", window.get(),
-                    juce::ModalCallbackFunction::create ([this] (int result)
-                    {
-                        if (result == 1) showVirtualSetup();
-                    }));
-        }
         if (smokeTest)
             juce::Timer::callAfterDelay (1500, []
             {
@@ -614,6 +601,7 @@ public:
             processor->setLocalMonitorHandler ({});
             processor->setShortcutMenuHandler ({});
             processor->setSignalCheckHandler ({});
+            processor->setMicStatusHandlers ({}, {});
         }
         if (localMonitor != nullptr)
             localMonitor->close();
@@ -628,6 +616,107 @@ public:
     }
 
 private:
+    enum class MicSetup { ready, missingCable, noMic, chooseMic, retry };
+
+    bool hasWorkingAudio() const
+    {
+        auto* device = window->getDeviceManager().getCurrentAudioDevice();
+        return device != nullptr && device->isPlaying()
+            && ! device->getActiveInputChannels().isZero()
+            && ! device->getActiveOutputChannels().isZero();
+    }
+
+    bool hasWorkingCableRoute() const
+    {
+        const auto setup = window->getDeviceManager().getAudioDeviceSetup();
+        return hasWorkingAudio() && micforge::routing::isVbCablePlayback (setup.outputDeviceName)
+            && micforge::routing::isMicrophoneCandidate (setup.inputDeviceName);
+    }
+
+    bool isAudioInputMuted() const
+    {
+        return (bool) window->pluginHolder->getMuteInputValue().getValue();
+    }
+
+    StandaloneMicStatus readMicStatus() const
+    {
+        switch (micSetup)
+        {
+            case MicSetup::missingCable: return { "The virtual microphone is missing.", "Get virtual microphone" };
+            case MicSetup::noMic:        return { "Connect your microphone and try again.", "Reconnect microphone" };
+            case MicSetup::chooseMic:    return { "Which microphone do you want to use?", "Choose microphone" };
+            case MicSetup::retry:        return { "MicForge couldn't connect to your audio devices.", "Reconnect microphone" };
+            case MicSetup::ready:        break;
+        }
+
+        if (! hasWorkingAudio())
+            return { "The microphone or output is disconnected.", "Reconnect microphone" };
+
+        juce::String hint;
+        if (hasWorkingCableRoute())
+        {
+            auto* type = window->getDeviceManager().getCurrentDeviceTypeObject();
+            if (type != nullptr)
+                for (const auto& name : type->getDeviceNames (true))
+                    if (micforge::routing::isVbCableRecording (name))
+                    {
+                        hint = "In Discord or a recorder, choose " + name;
+                        break;
+                    }
+        }
+        return { hint, {}, isAudioInputMuted() };
+    }
+
+    void recoverMic (juce::Component& anchor)
+    {
+        if (micSetup == MicSetup::ready && hasWorkingAudio())
+        {
+            if (isAudioInputMuted())
+            {
+                window->pluginHolder->getMuteInputValue().setValue (false);
+                enableLiveMicOutput();
+            }
+            return;
+        }
+
+        if (micSetup == MicSetup::ready)
+        {
+            auto& manager = window->getDeviceManager();
+            const auto previous = manager.getAudioDeviceSetup();
+            if (previous.outputDeviceName.isEmpty() && previous.inputDeviceName.isEmpty())
+                manager.initialiseWithDefaultDevices (1, 2);
+            else
+            {
+                manager.closeAudioDevice();
+                manager.restartLastAudioDevice();
+            }
+            if (hasWorkingAudio() || ! micforge::routing::isVbCablePlayback (previous.outputDeviceName))
+                return;
+        }
+
+        const bool offerDownload = micSetup == MicSetup::missingCable;
+        routeToCable();
+        if (micSetup == MicSetup::missingCable && offerDownload)
+            juce::URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser();
+        if (micSetup == MicSetup::chooseMic)
+            chooseMic (anchor);
+    }
+
+    void chooseMic (juce::Component& anchor)
+    {
+        juce::PopupMenu menu;
+        const auto choices = microphoneChoices;
+        for (int i = 0; i < choices.size(); ++i)
+            menu.addItem (i + 1, choices[i]);
+        juce::Component::SafePointer<MicForgeWindow> safe (window.get());
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor),
+            [this, safe, choices] (int choice)
+            {
+                if (safe != nullptr && juce::isPositiveAndBelow (choice - 1, choices.size()))
+                    routeToCable (choices[choice - 1]);
+            });
+    }
+
     SignalCheckSnapshot readSignalCheckStatus() const
     {
         SignalCheckSnapshot result;
@@ -645,7 +734,7 @@ private:
                 result.outputDevice = device->getName();
         }
         result.cableRoute = micforge::routing::isVbCablePlayback (result.outputDevice);
-        result.audioInputMuted = window->pluginHolder->getMuteInputValue().getValue().toString().getIntValue() != 0;
+        result.audioInputMuted = isAudioInputMuted();
 
         if (auto* micForge = dynamic_cast<MicForgeAudioProcessor*> (window->getAudioProcessor()))
         {
@@ -665,7 +754,11 @@ private:
         options.dialogBackgroundColour = juce::Colour (0xff11171b);
         options.content.set (new SignalCheckPanel (
             [this] { return readSignalCheckStatus(); },
-            [this] { return routeToCable (true); }), true);
+            [this] (juce::Component& button)
+            {
+                if (! routeToCable() && micSetup == MicSetup::chooseMic)
+                    chooseMic (button);
+            }), true);
         options.componentToCentreAround = &anchor;
         options.useNativeTitleBar = true;
         options.resizable = false;
@@ -698,10 +791,13 @@ private:
     {
         if (auto* parameter = findLiveMicParameter())
         {
-            const bool mute = parameter->getValue() > 0.5f;
+            const bool mute = parameter->getValue() > 0.5f && ! isAudioInputMuted();
+            if (! mute && hasWorkingAudio() && micSetup == MicSetup::ready)
+                window->pluginHolder->getMuteInputValue().setValue (false);
             parameter->setValueNotifyingHost (mute ? 0.0f : 1.0f);
             if (! window->isVisible())
-                tray->showInfoBubble ("MicForge", mute ? "Mic muted" : "Mic unmuted");
+                tray->showInfoBubble ("MicForge", mute || isAudioInputMuted() ? "Mic muted"
+                    : readMicStatus().action.isNotEmpty() ? "Open MicForge to reconnect your mic." : "Mic live");
         }
     }
 
@@ -767,60 +863,93 @@ private:
         {
             // Opening manual settings cancels a pending automatic setup.
             virtualSetupFlag().deleteFile();
+            preferredMic.clear();
+            setMicSetup (MicSetup::ready);
             showWindow();
             window->pluginHolder->showAudioSettingsDialog();
         }
     }
 
-    bool routeToCable (bool notify)
+    void setMicSetup (MicSetup state)
     {
-        if (window == nullptr) return false;
+        micSetup = state;
+        if (auto* settings = appProperties.getUserSettings())
+            settings->setValue ("virtualMicSetupPending", state != MicSetup::ready);
+    }
+
+    bool routeToCable (const juce::String& requestedMic = {})
+    {
         auto& manager = window->getDeviceManager();
+        const auto previous = manager.getAudioDeviceSetup();
+        const auto previousType = manager.getCurrentAudioDeviceType();
+        const auto currentMic = requestedMic.isNotEmpty() ? requestedMic
+            : preferredMic.isNotEmpty() ? preferredMic : previous.inputDeviceName;
+        microphoneChoices.clear();
+        auto failure = MicSetup::missingCable;
+        juce::Array<juce::AudioIODeviceType*> types;
+        if (auto* current = manager.getCurrentDeviceTypeObject())
+            types.add (current);
         for (auto* type : manager.getAvailableDeviceTypes())
+            types.addIfNotAlreadyThere (type);
+
+        for (auto* type : types)
         {
             type->scanForDevices();
-            for (const auto& output : type->getDeviceNames (false))
+            const auto outputs = type->getDeviceNames (false);
+            const auto found = std::find_if (outputs.begin(), outputs.end(), micforge::routing::isVbCablePlayback);
+            if (found == outputs.end()) continue;
+
+            const auto inputs = type->getDeviceNames (true);
+            for (const auto& input : inputs)
+                if (micforge::routing::isMicrophoneCandidate (input))
+                    microphoneChoices.addIfNotAlreadyThere (input);
+
+            const auto input = micforge::routing::chooseMicrophone (currentMic, inputs);
+            if (input.isEmpty() || (requestedMic.isNotEmpty() && input != requestedMic))
             {
-                if (! micforge::routing::isVbCablePlayback (output)) continue;
-                const auto input = micforge::routing::chooseMicrophone (
-                    manager.getAudioDeviceSetup().inputDeviceName, type->getDeviceNames (true));
-                if (input.isEmpty())
-                {
-                    if (notify) juce::AlertWindow::showMessageBoxAsync (
-                        juce::MessageBoxIconType::WarningIcon, "Virtual microphone",
-                        "Choose your physical microphone in Audio settings, then route to VB-CABLE again.");
-                    return false;
-                }
-                window->pluginHolder->getMuteInputValue().setValue (true);
-                if (manager.getCurrentAudioDeviceType() != type->getTypeName())
-                    manager.setCurrentAudioDeviceType (type->getTypeName(), true);
-                auto setup = manager.getAudioDeviceSetup();
-                setup.inputDeviceName = input;
-                setup.useDefaultInputChannels = true;
-                setup.outputDeviceName = output;
-                setup.useDefaultOutputChannels = true;
-                const auto error = manager.setAudioDeviceSetup (setup, true);
-                if (error.isNotEmpty())
-                {
-                    if (notify) juce::AlertWindow::showMessageBoxAsync (
-                        juce::MessageBoxIconType::WarningIcon, "Virtual microphone", error);
-                    return false;
-                }
-                window->pluginHolder->getMuteInputValue().setValue (false);
-                enableLiveMicOutput();
-                window->pluginHolder->saveAudioDeviceState();
-                window->pluginHolder->savePluginState();
-                appProperties.saveIfNeeded();
+                failure = microphoneChoices.isEmpty() ? MicSetup::noMic : MicSetup::chooseMic;
+                // Ask before switching to another driver with a different default microphone.
+                if (failure == MicSetup::chooseMic && requestedMic.isEmpty()) break;
+                continue;
+            }
+
+            auto& mute = window->pluginHolder->getMuteInputValue();
+            const bool wasMuted = isAudioInputMuted();
+            mute.setValue (true);
+            if (type->getTypeName() != previousType)
+                manager.setCurrentAudioDeviceType (type->getTypeName(), false);
+            auto setup = manager.getAudioDeviceSetup();
+            setup.inputDeviceName = input;
+            setup.useDefaultInputChannels = true;
+            setup.outputDeviceName = *found;
+            setup.useDefaultOutputChannels = true;
+            if (setup.inputDeviceName != previous.inputDeviceName || setup.outputDeviceName != previous.outputDeviceName)
+            {
+                setup.sampleRate = 0.0;
+                setup.bufferSize = 0;
+            }
+
+            if (manager.setAudioDeviceSetup (setup, true).isEmpty() && hasWorkingCableRoute())
+            {
+                preferredMic.clear();
+                mute.setValue (false);
+                setMicSetup (MicSetup::ready);
                 virtualSetupFlag().deleteFile();
-                if (notify) juce::AlertWindow::showMessageBoxAsync (
-                    juce::MessageBoxIconType::InfoIcon, "Virtual microphone",
-                    "The live mic is unmuted and routed to CABLE Input. Select CABLE Output as your microphone in Discord or Windows.");
+                window->pluginHolder->saveAudioDeviceState();
+                appProperties.saveIfNeeded();
                 return true;
             }
+
+            if (manager.getCurrentAudioDeviceType() != previousType && previousType.isNotEmpty())
+                manager.setCurrentAudioDeviceType (previousType, false);
+            manager.setAudioDeviceSetup (previous, true);
+            mute.setValue (wasMuted);
+            failure = MicSetup::retry;
+            break;
         }
-        if (notify) juce::AlertWindow::showMessageBoxAsync (
-            juce::MessageBoxIconType::WarningIcon, "Virtual microphone",
-            "VB-CABLE was not found. Install it from Virtual microphone setup, or choose another virtual cable in Audio settings.");
+
+        setMicSetup (failure);
+        appProperties.saveIfNeeded();
         return false;
     }
 
@@ -832,7 +961,12 @@ private:
         menu.addItem (3, "Choose audio devices manually...");
         menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int choice)
         {
-            if (choice == 1) routeToCable (true);
+            if (choice == 1)
+            {
+                showWindow();
+                if (! routeToCable() && micSetup == MicSetup::chooseMic)
+                    chooseMic (*window);
+            }
             if (choice == 2) juce::URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser();
             if (choice == 3) showAudioSettings();
         });
@@ -840,6 +974,9 @@ private:
 
     juce::ApplicationProperties appProperties;
     bool smokeTest = false;
+    MicSetup micSetup = MicSetup::ready;
+    juce::String preferredMic;
+    juce::StringArray microphoneChoices;
     StandaloneMonitorControl* processor = nullptr;
     std::unique_ptr<CableLocalMonitor> localMonitor;
     std::unique_ptr<MicForgeWindow> window;

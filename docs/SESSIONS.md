@@ -19,7 +19,7 @@ same idea applies to session playback: one gain pair is computed from the whole 
 the same loudness.
 
 Use headphones in the Standalone app or on a second listen bus: toggling while monitoring
-through speakers can feed back. To mute the live feed, click **Mute mic** in the standalone
+through speakers can feed back. To mute the live feed, click **Live** in the standalone
 app or turn **Live Monitor** off in the plugin. When Before is active, the
 output meter shows the dry level.
 
@@ -67,7 +67,7 @@ The **Session** card sits at the top of the window, so the flow reads top to bot
 - **Load WAV**: open a saved `-raw.wav` to restore the mic audio for A/B playback and
   Reference Match. MicForge renders the After version with your current chain. Loading a
   WAV keeps the existing calibration and does not recreate the separate wizard takes.
-- **Mute mic** in the standalone app stops the live feed to the selected output.
+- Click **Live** in the standalone app to stop the live feed to the selected output.
   In a plugin host, use **Live Monitor** to control the live feed. Session playback
   and raw calibration capture still work while the live feed is muted.
 

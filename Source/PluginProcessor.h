@@ -90,6 +90,20 @@ public:
     {
         if (signalCheckHandler) signalCheckHandler (anchor);
     }
+    void setMicStatusHandlers (std::function<StandaloneMicStatus()> read,
+                               std::function<void (juce::Component&)> recover) override
+    {
+        micStatusReader = std::move (read);
+        micRecoveryHandler = std::move (recover);
+    }
+    StandaloneMicStatus getStandaloneMicStatus() const
+    {
+        return micStatusReader ? micStatusReader() : StandaloneMicStatus {};
+    }
+    void recoverStandaloneMic (juce::Component& anchor)
+    {
+        if (micRecoveryHandler) micRecoveryHandler (anchor);
+    }
 
     bool supportsSuperstar() const noexcept;
     bool canEnableSuperstar() const noexcept;
@@ -383,6 +397,8 @@ private:
     std::function<bool (bool)> localMonitorHandler;
     std::function<void (juce::Component&)> shortcutMenuHandler;
     std::function<void (juce::Component&)> signalCheckHandler;
+    std::function<StandaloneMicStatus()> micStatusReader;
+    std::function<void (juce::Component&)> micRecoveryHandler;
     bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
     micforge::SpectralDenoiser denoiser;

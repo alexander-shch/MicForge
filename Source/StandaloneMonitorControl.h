@@ -1,8 +1,15 @@
 #pragma once
 
 #include <functional>
+#include <juce_core/juce_core.h>
 
 namespace juce { class Component; }
+
+struct StandaloneMicStatus
+{
+    juce::String message, action;
+    bool inputMuted = false;
+};
 
 /** Small interface that lets the Windows standalone shell control local playback
     without making its translation unit include the processor's DSP implementation. */
@@ -15,6 +22,8 @@ public:
     virtual bool isLocalMonitorEnabled() const noexcept = 0;
     virtual void setShortcutMenuHandler (std::function<void (juce::Component&)> handler) = 0;
     virtual void setSignalCheckHandler (std::function<void (juce::Component&)> handler) = 0;
+    virtual void setMicStatusHandlers (std::function<StandaloneMicStatus()> read,
+                                       std::function<void (juce::Component&)> recover) = 0;
 };
 
 class StandaloneShortcutTarget

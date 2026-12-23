@@ -10,35 +10,22 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
    Windows requests administrator approval for the driver. Restart Windows when
    prompted. If VB-CABLE is already installed, the installer skips this step.
    The portable executable still requires a separately installed virtual cable.
-2. Launch MicForge after the restart. When the installer added VB-CABLE, MicForge
-   configures the cable and unmutes the mic on its next launch. A fresh
-   profile also tries this automatically when VB-CABLE is available. If Windows has
-   several possible microphones and the current input is a virtual cable, select
-   your physical microphone in Audio settings to finish setup. Existing custom
-   routing is preserved on ordinary updates.
-3. Check **Options** → **Audio/MIDI Settings** or **Audio settings** in the tray
-   menu. Use the settings below. In Discord or Sound Recorder, select **CABLE Output**
-   as the microphone. Keep MicForge running.
+2. Launch MicForge. It sets up the virtual microphone automatically. If it needs
+   you to pick a device, click **Choose microphone** and select the mic you speak
+   into. A working custom setup is kept on ordinary updates.
+3. Use the microphone name shown beside **Live** in Discord or Sound Recorder.
+   The standard name is **CABLE Output (VB-Audio Virtual Cable)**. Keep MicForge
+   running while you use it.
 
-| Setting | Select |
-| --- | --- |
-| MicForge input | Your physical microphone |
-| MicForge output | **CABLE Input (VB-Audio Virtual Cable)** |
-| MicForge mic control (under the logo) | **Mute mic** means the mic is live. If it says **Mic muted**, click to unmute. |
-| MicForge **Local monitor** | Optional; off by default |
-| Discord / Sound Recorder input | **CABLE Output (VB-Audio Virtual Cable)** |
+Click **Live** to mute and **Muted** to unmute. If MicForge needs help connecting,
+the button under the logo shows the action to take.
 
-Open **Signal check** beside the mute and keyboard-shortcut buttons for live input
-and processed-output meters, the selected audio devices, and the expected device in
-Discord or another recorder. **Set up VB-CABLE** applies MicForge's standard virtual
-microphone route. The check cannot see which microphone the receiving app selected,
-so confirm **CABLE Output** in that app if MicForge's output meter is moving but the
-recording stays silent.
+## Audio settings and troubleshooting
 
-**Mute mic** stops the live mic feed to the selected output. The button changes
-to **Mic muted** while muted, and the input meter can still move. The
-separate **Mute audio input** checkbox in Audio/MIDI Settings must be off too.
-Calibrate and adjust the gate if speech is too quiet to open it.
+Open **Help → Signal Check** to see live levels and the devices MicForge uses.
+MicForge sends audio to **CABLE Input**. The receiving app listens to
+**CABLE Output**. If the output meter moves but the recording stays silent,
+check the receiving app's microphone selection.
 
 Turn on **Local monitor** in the standalone app to hear a copy through the current
 Windows default playback device while MicForge keeps sending the virtual microphone
@@ -48,8 +35,7 @@ while local monitoring is on, turn local monitoring off and on again to reconnec
 Use headphones to avoid feedback from speakers into your microphone.
 
 To configure the route again, right-click the MicForge tray icon and choose
-**Virtual microphone setup** → **Route to installed VB-CABLE**. MicForge also
-unmutes the mic when this route succeeds. For another virtual cable,
+**Virtual microphone setup** → **Route to installed VB-CABLE**. For another virtual cable,
 select its playback endpoint as the MicForge output and its recording endpoint
 in the receiving app. Keep the mic unmuted.
 
@@ -83,7 +69,7 @@ effect on routing.
 
 ## Tray and startup
 
-- **Keyboard shortcuts** beside the mute button or in the tray menu shows each global shortcut. Choose an
+- **Keyboard shortcuts** in the header or tray menu shows each global shortcut. Choose an
   action to change its key or set it to **Off**. Shortcuts stay active while
   MicForge is open, including when its window is hidden.
 
@@ -101,10 +87,3 @@ effect on routing.
   sign in** option. Enable it during installation to start processing after sign-in.
 - Settings are saved when the window is hidden or the app exits. Use **Presets** to
   save and load named processing settings.
-
-If the receiving app has no signal, check the table above, then speak and watch
-MicForge's output meter. If input moves but output stays near silence, click
-**Mic muted** if shown, check **Mute audio input**, and temporarily disable the gate
-to test its threshold. Restart the receiving app if its device list is stale.
-Avoid routing the cable back into MicForge or monitoring it through speakers to
-prevent feedback.

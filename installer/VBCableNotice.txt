@@ -9,5 +9,5 @@ The driver is subject to VB-Audio's terms:
 https://vb-audio.com/Services/licensing.htm
 
 Installing the driver requires Windows administrator approval and a restart.
-Windows may change the default audio device after installation. Check your
-sound settings after restarting. You can deselect VB-CABLE in the next step.
+Open MicForge after Windows restarts. It will connect the microphone and show
+the name to choose in Discord or a recorder. You can deselect VB-CABLE in the next step.

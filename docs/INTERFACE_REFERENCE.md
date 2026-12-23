@@ -3,7 +3,7 @@
 ## Interface
 
 - **Header:** logo, **Help** (opens the user guide on GitHub), **Presets**, **Reference Match**, **Reset** (restores parameter defaults and clears the active Reference Match while keeping the learned noise profile), **Recalibrate** (re-runs analysis from the stored takes and re-applies Reference Match if a reference sample is loaded; enabled once room noise + speech takes exist) and **Calibrate / Stop & Use / Analyzing...**.
-- **Mute mic** sits under the logo in the standalone app. Click **Mic muted** to unmute.
+- **Live** and **Muted** sit under the logo in the standalone app. Click to switch states. **Help → Signal Check** shows audio device details in the Windows app.
 - **Session card:** Play/Stop, Loop, Save WAVs, Load WAV, session waveform with playhead and status
   line, plus **Live Monitor** in the plugin or **Local monitor** in the standalone app.
 - **Input Analyzer card:** Before/After switch, Level match toggle, live-input waveform before calibration /
