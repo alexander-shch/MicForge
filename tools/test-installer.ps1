@@ -3,10 +3,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$installer = (Resolve-Path -LiteralPath $InstallerPath -PathType Leaf).Path
+$installerItem = Get-Item -LiteralPath $InstallerPath -ErrorAction Stop
+if ($installerItem.PSIsContainer) { throw 'InstallerPath must be a file.' }
+$installer = $installerItem.FullName
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $testRoot = [IO.Path]::GetFullPath((Join-Path $tempRoot ("micforge-installer-smoke-" + [guid]::NewGuid().ToString('N'))))
-if ([IO.Path]::GetDirectoryName($testRoot).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')) {
+if ([IO.Path]::GetDirectoryName($testRoot).TrimEnd([char[]]@('\', '/')) -ne $tempRoot.TrimEnd([char[]]@('\', '/'))) {
     throw 'Invalid temporary install path.'
 }
 $installDir = Join-Path $testRoot 'app'
@@ -63,7 +65,7 @@ finally {
     if (Test-Path -LiteralPath $testRoot) {
         $resolvedRoot = [IO.Path]::GetFullPath($testRoot)
         if (
-            ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')) -or
+            ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd([char[]]@('\', '/')) -ne $tempRoot.TrimEnd([char[]]@('\', '/'))) -or
             ([IO.Path]::GetFileName($resolvedRoot) -notmatch '^micforge-installer-smoke-[0-9a-f]{32}$')
         ) {
             throw 'Refusing to remove an unexpected installer smoke-test directory.'
