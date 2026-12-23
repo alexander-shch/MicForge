@@ -72,7 +72,18 @@ public:
         }
     }
 
+    void showShortcutMenu (juce::Component& anchor)
+    {
+        auto menu = makeShortcutMenu();
+        juce::WeakReference<MicForgeTray> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor), [safe] (int choice)
+        {
+            if (safe != nullptr) safe->handleShortcutChoice (choice);
+        });
+    }
+
 private:
+    static constexpr int firstShortcutItem = 20;
     struct Shortcut
     {
         const char* name;
@@ -144,6 +155,25 @@ private:
             }), true);
     }
 
+    juce::PopupMenu makeShortcutMenu() const
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < shortcuts.size(); ++i)
+        {
+            const auto& shortcut = shortcuts[i];
+            auto label = juce::String (shortcut.name) + "  (" + keyName (shortcut.key);
+            if (shortcut.key != 0 && shortcut.registration == 0) label += ", unavailable";
+            menu.addItem (firstShortcutItem + (int) i, label + ")");
+        }
+        return menu;
+    }
+
+    void handleShortcutChoice (int choice)
+    {
+        const int index = choice - firstShortcutItem;
+        if (juce::isPositiveAndBelow (index, (int) shortcuts.size())) editShortcut ((size_t) index);
+    }
+
     void showMenu ()
     {
         focusForMenu ();
@@ -152,26 +182,20 @@ private:
         menu.addItem (2, "Virtual microphone setup...");
         menu.addItem (3, "Audio settings...");
         menu.addItem (5, "Rename virtual microphone...");
-        juce::PopupMenu shortcutMenu;
-        for (size_t i = 0; i < shortcuts.size(); ++i)
-        {
-            const auto& shortcut = shortcuts[i];
-            auto label = juce::String (shortcut.name) + "  (" + keyName (shortcut.key);
-            if (shortcut.key != 0 && shortcut.registration == 0) label += ", unavailable";
-            shortcutMenu.addItem (20 + (int) i, label + ")");
-        }
-        menu.addSubMenu ("Keyboard shortcuts", shortcutMenu);
+        menu.addSubMenu ("Keyboard shortcuts", makeShortcutMenu());
         menu.addSeparator();
         menu.addItem (4, "Exit MicForge");
-        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int choice)
+        juce::WeakReference<MicForgeTray> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int choice)
         {
-            finishMenu ();
-            if (choice == 1 && showWindow) showWindow();
-            if (choice == 2 && setup) setup();
-            if (choice == 3 && audioSettings) audioSettings();
-            if (choice == 5 && renameMicrophone) renameMicrophone();
-            if (choice == 4 && quit) quit();
-            if (choice >= 20 && choice < 20 + (int) shortcuts.size()) editShortcut ((size_t) (choice - 20));
+            if (safe == nullptr) return;
+            safe->finishMenu ();
+            if (choice == 1 && safe->showWindow) safe->showWindow();
+            if (choice == 2 && safe->setup) safe->setup();
+            if (choice == 3 && safe->audioSettings) safe->audioSettings();
+            if (choice == 5 && safe->renameMicrophone) safe->renameMicrophone();
+            if (choice == 4 && safe->quit) safe->quit();
+            safe->handleShortcutChoice (choice);
         });
     }
 
@@ -350,6 +374,8 @@ public:
         tray->toggleMute = [this] { toggleLiveMic(); };
         tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
         if (! smokeTest) tray->initialiseShortcuts (settings);
+        if (processor != nullptr)
+            processor->setShortcutMenuHandler ([this] (juce::Component& anchor) { tray->showShortcutMenu (anchor); });
 
         // The installer requests setup after a newly installed driver is ready.
         // Otherwise only configure a fresh profile and preserve existing choices.
@@ -406,7 +432,10 @@ public:
     void shutdown() override
     {
         if (processor != nullptr)
+        {
             processor->setLocalMonitorHandler ({});
+            processor->setShortcutMenuHandler ({});
+        }
         if (localMonitor != nullptr)
             localMonitor->close();
         if (window != nullptr && ! smokeTest)

@@ -76,7 +76,7 @@ effect on routing.
 
 ## Tray and startup
 
-- **Keyboard shortcuts** in the tray menu shows each global shortcut. Choose an
+- **Keyboard shortcuts** beside the mute button or in the tray menu shows each global shortcut. Choose an
   action to change its key or set it to **Off**. Shortcuts stay active while
   MicForge is open, including when its window is hidden.
 

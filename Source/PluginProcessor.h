@@ -74,6 +74,14 @@ public:
         return true;
     }
     bool isLocalMonitorEnabled() const noexcept override { return localMonitorEnabled; }
+    void setShortcutMenuHandler (std::function<void (juce::Component&)> handler) override
+    {
+        shortcutMenuHandler = std::move (handler);
+    }
+    void showShortcutMenu (juce::Component& anchor)
+    {
+        if (shortcutMenuHandler) shortcutMenuHandler (anchor);
+    }
 
     bool supportsSuperstar() const noexcept;
     bool canEnableSuperstar() const noexcept;
@@ -365,6 +373,7 @@ private:
     std::atomic<bool> superstarEnabled { false };
     std::atomic<float> superstarMix { 0.55f };
     std::function<bool (bool)> localMonitorHandler;
+    std::function<void (juce::Component&)> shortcutMenuHandler;
     bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
     micforge::SpectralDenoiser denoiser;
