@@ -3,8 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
+#include <locale>
+#include <sstream>
 
 using namespace micforge;
 
@@ -362,7 +363,7 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     matchedBuffer.setSize (maxCh, std::max (1, samplesPerBlock));
     matchedWasActive = false;
 
-    calRecordBuffer.assign ((size_t) std::ceil (sampleRate * 16.0) + 16, 0.0f);
+    calRecordBuffer.assign ((size_t) std::ceil (sampleRate * manualSpeechLimitSeconds), 0.0f);
     // Stored calibration takes survive a device re-open at the same sample rate; at a
     // different rate they cannot be analysed together, so drop them.
     if ((! calTakes[0].empty() || ! calTakes[1].empty() || ! calTakes[2].empty())
@@ -512,10 +513,11 @@ void MicForgeAudioProcessor::setNoiseProfile (const std::array<float, 513>& psd)
     denoiser.setNoiseProfile (psd);
 }
 
-void MicForgeAudioProcessor::requestCalibrationStart (CalibrationTake take)
+void MicForgeAudioProcessor::requestCalibrationStart (CalibrationTake take, bool finishSpeechManually)
 {
     referenceEpoch->fetch_add (1);
     calPendingTake.store ((int) take);
+    calPendingManualSpeech.store (finishSpeechManually);
     calActiveTake.store ((int) take);
     calRequestStop.store (false);
     calRequestStart.store (true);
@@ -526,8 +528,11 @@ void MicForgeAudioProcessor::requestCalibrationStop()
     calRequestStop.store (true);
 }
 
-float MicForgeAudioProcessor::getCalibrationTargetSeconds (CalibrationTake take) const noexcept
+float MicForgeAudioProcessor::getCalibrationTargetSeconds (CalibrationTake take,
+                                                          bool finishSpeechManually) const noexcept
 {
+    if (take == CalibrationTake::speech && finishSpeechManually)
+        return manualSpeechLimitSeconds;
     return calibrationTakeTargetSeconds (take, rawValue (pid::calSeconds));
 }
 
@@ -1666,7 +1671,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         calWritePos = 0;
         const auto take = (CalibrationTake) calPendingTake.load (std::memory_order_relaxed);
         calActiveTake.store ((int) take, std::memory_order_relaxed);
-        const float secs = calibrationTakeTargetSeconds (take, rawValue (pid::calSeconds));
+        const float secs = getCalibrationTargetSeconds (take, calPendingManualSpeech.load());
         calTargetSamples = std::min ((int) calRecordBuffer.size(), (int) std::round (secs * sr));
         calNumSamples.store (0);
         calTargetAtomic.store (calTargetSamples);
@@ -2063,6 +2068,19 @@ std::unique_ptr<juce::XmlElement> MicForgeAudioProcessor::createPresetXml()
     getStateInformation (data);
     auto state = getXmlFromBinary (data.getData(), (int) data.getSize());
     if (state == nullptr) return {};
+    for (auto* p : getParameters())
+        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            const auto& id = parameter->getParameterID();
+            auto* element = state->getChildByAttribute ("id", id);
+            if (element == nullptr)
+            {
+                element = state->createNewChildElement ("PARAM");
+                element->setAttribute ("id", id);
+            }
+            if (! element->hasAttribute ("value"))
+                element->setAttribute ("value", (double) parameter->convertFrom0to1 (parameter->getValue()));
+        }
     auto preset = std::make_unique<juce::XmlElement> ("MicForgePreset");
     preset->setAttribute ("version", 1);
     preset->addChildElement (state.release());
@@ -2119,18 +2137,31 @@ bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, j
     {
         auto* parameter = apvts.getParameter (element->getStringAttribute ("id"));
         if (parameter == nullptr) continue;
-        const auto text = element->getStringAttribute ("value").toStdString();
-        char* end = nullptr;
-        const double value = std::strtod (text.c_str(), &end);
-        if (end == text.c_str() || *end != '\0' || ! std::isfinite (value))
+        double value = parameter->convertFrom0to1 (parameter->getDefaultValue());
+        if (element->hasAttribute ("value"))
         {
-            error = "The preset contains an invalid parameter value.";
-            return false;
+            std::istringstream input (element->getStringAttribute ("value").trim().toStdString());
+            input.imbue (std::locale::classic());
+            if (! (input >> value) || ! input.eof() || ! std::isfinite (value))
+            {
+                error = "The preset contains an invalid value for " + parameter->getName (80) + ".";
+                return false;
+            }
         }
         const auto& range = parameter->getNormalisableRange();
         element->setAttribute ("value", (double) range.snapToLegalValue (
             (float) juce::jlimit ((double) range.start, (double) range.end, value)));
     }
+    // Older presets may predate a parameter entirely. Restore its default as well.
+    for (auto* p : getParameters())
+        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            const auto& id = parameter->getParameterID();
+            if (state.getChildByAttribute ("id", id) != nullptr) continue;
+            auto* element = state.createNewChildElement ("PARAM");
+            element->setAttribute ("id", id);
+            element->setAttribute ("value", (double) parameter->convertFrom0to1 (parameter->getDefaultValue()));
+        }
     juce::MemoryBlock data;
     copyXmlToBinary (state, data);
     sessionGeneration.fetch_add (1);

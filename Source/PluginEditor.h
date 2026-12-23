@@ -66,6 +66,9 @@ class ConsoleLookAndFeel : public juce::LookAndFeel_V4
 public:
     ConsoleLookAndFeel();
 
+    juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> mousePosition,
+                                           juce::Rectangle<int> parentArea) override;
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                            juce::Slider& slider) override;
@@ -172,7 +175,6 @@ public:
     bool isBefore() const noexcept { return beforeMode; }
     void tickLive();
     void refreshReference() { if (curveButton.getToggleState()) wave.repaint(); }
-    void syncFromParameters();
 
 private:
     void setCompare (bool before);
@@ -189,9 +191,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttach;
     juce::ToggleButton matchButton;
-    juce::Label matchInfo;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
-    juce::ComboBox captureCombo;
     std::shared_ptr<const micforge::CalibrationResult> result;
     juce::String failureText;
     GuidedPrompt guided;
@@ -427,6 +427,7 @@ private:
 
     MicForgeAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
+    juce::TooltipWindow tooltips;
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
     std::unique_ptr<juce::FileChooser> presetChooser;
     double presetFlashUntil = 0.0;

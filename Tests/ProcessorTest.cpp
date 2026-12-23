@@ -1291,14 +1291,21 @@ int main()
             pump (120);
 
             // Step 2: Prep modal with the plosive/sibilant script -> Ready -> countdown -> recording.
+            const int extraSpeechSamples = (int) speech.size() / 2;
+            const double expectedDuration = 17.5 + (double) extraSpeechSamples / sr;
             okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr;
             snap ("ui_guided_step2_prep.png");
             okUi = okUi && click ("Ready");
             okUi = okUi && waitForRecording (4000);
-            feed (speech, 0, (int) speech.size() / 2);
+            feed (speech, 0, extraSpeechSamples);
             pump (80);
             snap ("ui_guided_speech.png");
             feed (speech, (int) speech.size() / 2, (int) speech.size());
+            // Going past the old 8-second timer should still leave the speech take open.
+            feed (speech, 0, (int) speech.size() / 2);
+            pump (80);
+            okUi = okUi && uiProc->isCalRecording() && click ("Done");
+            feed (speech, 0, block);
             pump (120);
 
             // Step 3: Optional loud take prep modal -> Ready -> countdown -> recording.
@@ -1321,7 +1328,7 @@ int main()
             pump (100);
             snap ("ui_guided_done.png");
             const bool analyzed = uiProc->hasSession()
-                                  && std::abs (uiProc->getSessionDurationSeconds() - 17.5f) < 0.05f
+                                  && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
                                   && findButton ("Calibrate") != nullptr;
             // Recalibrate from the stored takes only (no capture), through the header button.
             auto* recalBtn = findButton ("Recalibrate");
@@ -1336,7 +1343,7 @@ int main()
             }
             pump (80);
             const bool recalDone = uiProc->hasSession()
-                                   && std::abs (uiProc->getSessionDurationSeconds() - 17.5f) < 0.05f
+                                   && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
                                    && findButton ("Calibrate") != nullptr;
             std::printf ("UI guided walk: clicks=%d analyzed=%d recalEnabled=%d recalClicked=%d recalDone=%d\n",
                          okUi ? 1 : 0, analyzed ? 1 : 0, recalEnabled ? 1 : 0, recalClicked ? 1 : 0,
@@ -1608,7 +1615,8 @@ int main()
         juce::String error;
         bool ok = source.importReferenceProfile (referenceProfile::toJson (reference), error);
         auto preset = source.createPresetXml();
-        ok = ok && preset != nullptr && restored.restorePresetXml (*preset, error);
+        auto roundTrip = preset != nullptr ? juce::parseXML (preset->toString()) : nullptr;
+        ok = ok && roundTrip != nullptr && restored.restorePresetXml (*roundTrip, error);
         if (ok)
         {
             const auto saved = source.createPresetXml();
@@ -1622,6 +1630,30 @@ int main()
         juce::XmlElement invalid ("MicForgePreset");
         invalid.setAttribute ("version", 999);
         ok = ! restored.restorePresetXml (invalid, error) && ok;
+
+        if (roundTrip != nullptr)
+        {
+            auto* state = roundTrip->getFirstChildElement();
+            auto* size = state->getChildByAttribute ("id", pid::reverbSize);
+            auto* mix = state->getChildByAttribute ("id", pid::reverbMix);
+            if (size != nullptr && size->hasAttribute ("value") && mix != nullptr && mix->hasAttribute ("value"))
+            {
+                // Legacy saves may omit an untouched value or predate the parameter.
+                size->removeAttribute ("value");
+                state->removeChildElement (mix, true);
+                auto& params = restored.getAPVTS();
+                params.getParameter (pid::reverbSize)->setValueNotifyingHost (0.9f);
+                params.getParameter (pid::reverbMix)->setValueNotifyingHost (1.0f);
+                ok = restored.restorePresetXml (*roundTrip, error) && ok
+                    && std::abs (params.getRawParameterValue (pid::reverbSize)->load() - 25.0f) < .01f
+                    && std::abs (params.getRawParameterValue (pid::reverbMix)->load() - 5.0f) < .01f;
+
+                size->setAttribute ("value", "25bad");
+                ok = ! restored.restorePresetXml (*roundTrip, error) && ok
+                    && std::abs (params.getRawParameterValue (pid::reverbSize)->load() - 25.0f) < .01f;
+            }
+            else ok = false;
+        }
         if (! ok) { std::printf ("FAIL: preset round trip or validation\n"); ++fails; }
     }
 

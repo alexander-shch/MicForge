@@ -78,7 +78,9 @@ public:
     // Guided calibration records independent takes: room noise (open mic), normal speech
     // (reading the on-screen script), and an optional loud/shout take. Each take can be
     // re-recorded on its own; Recalibrate re-runs analysis from the stored takes only.
-    void requestCalibrationStart (micforge::CalibrationTake take = micforge::CalibrationTake::speech);
+    static constexpr float manualSpeechLimitSeconds = 30.0f;
+    void requestCalibrationStart (micforge::CalibrationTake take = micforge::CalibrationTake::speech,
+                                  bool finishSpeechManually = false);
     void requestCalibrationStop();
     bool isCalRecording() const noexcept { return calRecording.load(); }
     /** True between requestCalibrationStart() and the audio thread picking the request up. */
@@ -90,8 +92,9 @@ public:
     }
     bool isAnalysisReady() const noexcept { return calAnalysisReady.load(); }
     float getCalibrationProgress() const noexcept;
-    /** Target auto-stop length in seconds for a take (speech follows the Cal Length parameter). */
-    float getCalibrationTargetSeconds (micforge::CalibrationTake take) const noexcept;
+    /** Capture limit in seconds. Timed speech takes use the saved Cal Length parameter. */
+    float getCalibrationTargetSeconds (micforge::CalibrationTake take,
+                                       bool finishSpeechManually = false) const noexcept;
     std::vector<float> getLiveCalibrationSamples (int maxSamples) const;
     /** Returns 2*buckets interleaved min/max values, normalised to the current peak. */
     std::vector<float> getLiveWaveformMinMax (int buckets) const;
@@ -355,6 +358,7 @@ private:
     int calWritePos = 0;
     int calTargetSamples = 0;
     std::atomic<int> calPendingTake { (int) micforge::CalibrationTake::speech };
+    std::atomic<bool> calPendingManualSpeech { false };
     std::atomic<int> calActiveTake { (int) micforge::CalibrationTake::speech };
     std::atomic<bool> calRequestStart { false };
     std::atomic<bool> calRequestStop { false };

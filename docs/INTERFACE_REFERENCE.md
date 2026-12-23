@@ -7,9 +7,10 @@
   line, plus **Live Monitor** in the plugin or **Live mic output** in the standalone app.
 - **Input Analyzer card:** Before/After switch, Level match toggle, live-input waveform before calibration /
   calibration capture waveform after it, with the gate threshold overlay, Noise Floor /
-  Speech Level / SNR readouts, and the **Speech Len** selector (5-15 s, default 8 s). During
+  Speech Level / SNR readouts. During
   the guided calibration the waveform area shows the current step (room noise, normal speech,
-  loud take), its prompt, a progress bar and the live take waveform. After the speech take it
+  loud take), its prompt, and the live take waveform. The speech step ends when you click
+  **Done**, with a 30-second limit. After the speech take it
   shows the loud-take step with four buttons: **Retake Noise**, **Retake Speech**, **Capture
   Loud / Retake Loud**, and **Skip Loud / Analyze With Loud**.
   The centered calibration modal uses larger text for prompts and controls and expands

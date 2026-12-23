@@ -11,6 +11,8 @@ const juce::String kDot = juce::String::fromUTF8 (" \xC2\xB7 ");
 const juce::String kDash = juce::String::fromUTF8 (" \xE2\x80\x94 ");
 constexpr const char* chainGroups[] = { "Gate", "Denoise", "EQ", "Compressor", "De-Esser", "Reverb", "Limiter", "Global" };
 constexpr int numEffects = (int) std::size (chainGroups) - 1;
+constexpr auto levelMatchHelp = "Evens out the loudness of Before and After so you can compare how "
+                                "the processing sounds at similar volume. Applies to live A/B and session playback.";
 
 const char* enableParamForGroup (const juce::String& g)
 {
@@ -141,6 +143,14 @@ ConsoleLookAndFeel::ConsoleLookAndFeel()
     setColour (juce::TooltipWindow::backgroundColourId, kCard);
     setColour (juce::TooltipWindow::textColourId, kTextSoft);
     setColour (juce::TooltipWindow::outlineColourId, kCardBorder);
+}
+
+juce::Rectangle<int> ConsoleLookAndFeel::getTooltipBounds (const juce::String& text,
+                                                         juce::Point<int> mousePosition,
+                                                         juce::Rectangle<int> parentArea)
+{
+    return juce::LookAndFeel_V4::getTooltipBounds (text, mousePosition, parentArea)
+        .expanded (8, 5).constrainedWithin (parentArea);
 }
 
 void ConsoleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
@@ -528,16 +538,21 @@ void WaveformView::paint (juce::Graphics& g)
         const float elapsed = juce::jlimit (0.0f, 1.0f, guided.progress) * (float) std::max (1, guided.seconds);
         g.setFont (numFont (11.5f, false));
         g.setColour (kTextSoft);
-        g.drawText (juce::String (elapsed, 1) + " / " + juce::String (guided.seconds) + " s",
+        const bool speech = guided.stage == GuidedPrompt::speech;
+        const auto timerText = speech ? juce::String (elapsed, 1) + " s"
+            : juce::String (elapsed, 1) + " / " + juce::String (guided.seconds) + " s";
+        g.drawText (timerText,
                     (int) (pill.getRight() + 10.0f), (int) pill.getY(), 120, (int) pill.getHeight(),
                     juce::Justification::centredLeft, false);
 
-        // progress bar
-        const auto bar = juce::Rectangle<float> (inner.getX(), bounds.getBottom() - 10.0f, inner.getWidth(), 3.0f);
-        g.setColour (kTrack);
-        g.fillRoundedRectangle (bar, 1.5f);
-        g.setColour (kTeal);
-        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, guided.progress)), 1.5f);
+        if (! speech)
+        {
+            const auto bar = juce::Rectangle<float> (inner.getX(), bounds.getBottom() - 10.0f, inner.getWidth(), 3.0f);
+            g.setColour (kTrack);
+            g.fillRoundedRectangle (bar, 1.5f);
+            g.setColour (kTeal);
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, guided.progress)), 1.5f);
+        }
 
         if (guided.progress <= 0.0f)
         {
@@ -801,33 +816,10 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
 
     matchButton.setButtonText ("Level match");
     matchButton.setWantsKeyboardFocus (false);
-    matchButton.setTooltip ("Match Before and After to the same loudness so level differences do not bias the A/B comparison.");
+    matchButton.setTooltip (levelMatchHelp);
     matchAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc.getAPVTS(), pid::compareMatch, matchButton);
     addAndMakeVisible (matchButton);
-
-    matchInfo.setText ("i", juce::dontSendNotification);
-    matchInfo.setJustificationType (juce::Justification::centred);
-    matchInfo.setFont (juce::Font (13.0f, juce::Font::bold));
-    matchInfo.setColour (juce::Label::textColourId, kTeal);
-    matchInfo.setTooltip ("Matches Before and After to the same loudness, so volume does not bias your comparison. This only affects A/B playback; your live mic level stays unchanged.");
-    addAndMakeVisible (matchInfo);
-
-    static const int secs[] = { 5, 8, 10, 12, 15 };
-    for (int i = 0; i < (int) std::size (secs); ++i)
-        captureCombo.addItem (juce::String (secs[i]) + " s", i + 1);
-    captureCombo.setJustificationType (juce::Justification::centred);
-    captureCombo.setWantsKeyboardFocus (false);
-    captureCombo.onChange = [this]
-    {
-        static const float values[] = { 5.0f, 8.0f, 10.0f, 12.0f, 15.0f };
-        const int id = captureCombo.getSelectedId();
-        if (id >= 1 && id <= 5)
-            if (auto* param = proc.getAPVTS().getParameter (pid::calSeconds))
-                param->setValueNotifyingHost (param->convertTo0to1 (values[id - 1]));
-    };
-    captureCombo.setTooltip ("Length of the normal speech take (5-15 s).");
-    addAndMakeVisible (captureCombo);
 
     auto setupGuided = [this] (ConsoleButton& b, const juce::String& text, juce::Colour fill,
                                juce::Colour textCol, juce::Colour borderCol, int action)
@@ -851,7 +843,6 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
     setupGuided (loudButton, "Capture Loud", kTeal, kDark, juce::Colour (0), GuidedAction::captureLoud);
     setupGuided (skipLoudButton, "Skip Loud", kAmberBg, kAmber, kAmberBorder, GuidedAction::skipLoud);
 
-    syncFromParameters();
 }
 
 void AnalyzerCard::chooseProfile (bool save)
@@ -886,11 +877,10 @@ void AnalyzerCard::resized()
 {
     beforeBtn.setBounds (112, 18, 68, 28);
     afterBtn.setBounds (182, 18, 46, 28);
-    matchButton.setBounds (244, 18, 122, 28);
-    matchInfo.setBounds (368, 18, 16, 28);
-    curveButton.setBounds (392, 18, 70, 28);
-    profileButton.setBounds (470, 18, 64, 28);
-    amountSlider.setBounds (540, 18, std::max (80, getWidth()-540-96), 28);
+    matchButton.setBounds (244, 18, 132, 28);
+    curveButton.setBounds (388, 18, 70, 28);
+    profileButton.setBounds (466, 18, 64, 28);
+    amountSlider.setBounds (536, 18, std::max (80, getWidth()-536-96), 28);
     bypassMatch.setBounds (getWidth()-88, 18, 76, 28);
     dynamicsButton.setBounds (142, 59, 120, 22);
 
@@ -909,8 +899,6 @@ void AnalyzerCard::resized()
         bx += bw + gap;
     }
 
-    const int statsTop = getHeight() - 16 - statsH;
-    captureCombo.setBounds (getWidth() - 16 - 78, statsTop + 12, 78, 30);
 }
 
 void AnalyzerCard::setResult (std::shared_ptr<const CalibrationResult> r)
@@ -975,20 +963,6 @@ void AnalyzerCard::tickLive()
         wave.repaint();
 }
 
-void AnalyzerCard::syncFromParameters()
-{
-    static const int secs[] = { 5, 8, 10, 12, 15 };
-    const int current = (int) std::round (proc.getAPVTS().getRawParameterValue (pid::calSeconds)->load());
-    int bestId = 2, bestDiff = 1000;
-    for (int i = 0; i < (int) std::size (secs); ++i)
-    {
-        const int d = std::abs (secs[i] - current);
-        if (d < bestDiff) { bestDiff = d; bestId = i + 1; }
-    }
-    if (captureCombo.getSelectedId() != bestId)
-        captureCombo.setSelectedId (bestId, juce::dontSendNotification);
-}
-
 void AnalyzerCard::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
@@ -1028,7 +1002,8 @@ void AnalyzerCard::paint (juce::Graphics& g)
     }
     else if (guided.stage != GuidedPrompt::off)
     {
-        indText = "RECORDING " + juce::String ((int) std::round (guided.progress * 100.0f)) + "%";
+        indText = guided.stage == GuidedPrompt::speech ? juce::String ("RECORDING")
+            : "RECORDING " + juce::String ((int) std::round (guided.progress * 100.0f)) + "%";
         indCol = kAmber;
     }
     else if (beforeMode)
@@ -1054,9 +1029,8 @@ void AnalyzerCard::paint (juce::Graphics& g)
     // --- stats row (or the guided-calibration prompt in the same space) ---
     const int statsH = 56;
     const int statsTop = h - 16 - statsH;
-    const int comboX = captureCombo.getX();
     const int regionX = 16;
-    const int regionR = std::max (regionX + 240, comboX - 10 - 92);
+    const int regionR = w - 16;
     const int colW = std::max (70, (regionR - regionX) / 3);
 
     if (guided.stage != GuidedPrompt::off)
@@ -1110,9 +1084,6 @@ void AnalyzerCard::paint (juce::Graphics& g)
         }
     }
 
-    g.setFont (capsFont (9.5f));
-    g.setColour (kTextDim);
-    g.drawText ("SPEECH LEN", comboX - 10 - 92, statsTop + 15, 90, 24, juce::Justification::centredRight, false);
 }
 
 //==============================================================================
@@ -2160,6 +2131,7 @@ void CalibrationModal::setState (Mode newMode,
                                ? "Skip the optional loud take and analyze now."
                                : (skipAllowed ? "Keep your existing take and continue."
                                               : "Required for your first calibration."));
+    stopButton.setButtonText (take == CalibrationTake::speech ? "Done" : "Stop & Use");
     stopButton.setVisible (mode == Mode::recording);
     cancelButton.setVisible (mode == Mode::prep || mode == Mode::countdown || mode == Mode::recording);
     closeButton.setVisible (mode != Mode::analyzing);
@@ -2347,7 +2319,7 @@ void CalibrationModal::paint (juce::Graphics& g)
                 ? "Get ready to clickity-clack your keyboard and mouse" + kDash
                   + "we need to understand your noise floor so clicks don't trigger your mic. Stay quiet while we listen."
           : take == CalibrationTake::speech
-                ? "Now this is the main setup. Sit as you would on stream, Discord, or while recording, and talk regularly. Read the script below so we can catch hard letters like K, P, B, T, D, and S."
+                ? "Sit as you normally would and read the script at your own pace. Click Done when you finish. The recording stops automatically after " + juce::String (targetSecs) + " seconds."
                 : "This is the part where you go all out! You just won a game, hit a million $ jackpot, or inherited 3 bubble gums. Show us excitement!";
 
         g.setFont (uiFont (34.0f, true));
@@ -2467,7 +2439,9 @@ void CalibrationModal::paint (juce::Graphics& g)
 
         g.setFont (numFont (22.0f, true));
         g.setColour (kTextSoft);
-        g.drawText (juce::String (elapsed, 1) + " / " + juce::String (targetSecs) + " s",
+        const auto timerText = take == CalibrationTake::speech ? juce::String (elapsed, 1) + " s"
+            : juce::String (elapsed, 1) + " / " + juce::String (targetSecs) + " s";
+        g.drawText (timerText,
                     (int) (pill.getRight() + 16.0f), y, 220, 36,
                     juce::Justification::centredLeft, false);
         y += 52;
@@ -2515,6 +2489,8 @@ void CalibrationModal::paint (juce::Graphics& g)
         }
 
         // Progress bar at bottom of waveform.
+        if (take == CalibrationTake::speech)
+            return;
         const auto bar = juce::Rectangle<float> (wf.getX() + 12.0f, wf.getBottom() - 12.0f,
                                                  wf.getWidth() - 24.0f, 6.0f);
         g.setColour (kTrack);
@@ -2528,6 +2504,7 @@ void CalibrationModal::paint (juce::Graphics& g)
 MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcessor& p)
     : AudioProcessorEditor (&p),
       processor (p),
+      tooltips (this, 450),
       analyzer (p),
       sessionBar (p),
       chain (p),
@@ -2737,7 +2714,6 @@ void MicForgeAudioProcessorEditor::choosePreset (bool save)
             else if (error.isEmpty())
             {
                 safe->analyzer.setResult (safe->processor.getLatestResult());
-                safe->analyzer.syncFromParameters();
                 safe->analyzer.refreshReference();
             }
         }
@@ -2774,7 +2750,7 @@ void MicForgeAudioProcessorEditor::setCalibrateIdle()
 void MicForgeAudioProcessorEditor::setCalibrateRecording()
 {
     calibrateButton.setEnabled (true);
-    calibrateButton.setButtonText ("Stop & Use");
+    calibrateButton.setButtonText (calTake == CalibrationTake::speech ? "Done" : "Stop & Use");
     calibrateButton.fill = kAmber;
     calibrateButton.onFill = kAmber;
     calibrateButton.textColour = kDark;
@@ -2801,7 +2777,6 @@ void MicForgeAudioProcessorEditor::setCalibrateAnalyzing()
 void MicForgeAudioProcessorEditor::resetAllParameters()
 {
     processor.resetToDefaults();
-    analyzer.syncFromParameters();
     analyzer.refreshReference();
     resetFlashUntilMs = juce::Time::getMillisecondCounterHiRes() + 2200.0;
 }
@@ -2923,7 +2898,7 @@ void MicForgeAudioProcessorEditor::beginCalibrationTake (CalibrationTake take)
     calWaitTicks = 0;
     calModalError.clear();
     analyzer.setFailureText ({});
-    processor.requestCalibrationStart (take);
+    processor.requestCalibrationStart (take, true);
     setCalibrateRecording();
     showGuidedRecording();
     updateCalibrationModal();
@@ -2935,7 +2910,7 @@ void MicForgeAudioProcessorEditor::showGuidedRecording()
     p.stage = calTake == CalibrationTake::noise ? GuidedPrompt::noise
             : calTake == CalibrationTake::speech ? GuidedPrompt::speech : GuidedPrompt::loud;
     p.progress = processor.isCalRecording() ? processor.getCalibrationProgress() : 0.0f;
-    p.seconds = std::max (1, (int) std::round (processor.getCalibrationTargetSeconds (calTake)));
+    p.seconds = std::max (1, (int) std::round (processor.getCalibrationTargetSeconds (calTake, true)));
     if (calTake == CalibrationTake::noise)
     {
         p.step = "STEP 1 OF 3" + kDot + "ROOM NOISE";
@@ -2958,7 +2933,7 @@ void MicForgeAudioProcessorEditor::updateCalibrationModal()
 {
     const bool canSkip = (calTake == CalibrationTake::loud)
                          || processor.hasCalibrationTake (calTake);
-    const int target = std::max (1, (int) std::round (processor.getCalibrationTargetSeconds (calTake)));
+    const int target = std::max (1, (int) std::round (processor.getCalibrationTargetSeconds (calTake, true)));
     const float progress = processor.isCalRecording() ? processor.getCalibrationProgress() : 0.0f;
     int cdRemaining = 0;
     if (calPhase == CalPhase::countdown)
@@ -3088,7 +3063,6 @@ void MicForgeAudioProcessorEditor::finishGuidedAnalysis()
         analyzer.setFailureText ("Calibration failed: " + why);
     }
     analyzer.refreshReference();
-    analyzer.syncFromParameters();
 }
 
 void MicForgeAudioProcessorEditor::failCalibrationTake (const juce::String& message, bool toLoudChoice)
@@ -3268,7 +3242,6 @@ void MicForgeAudioProcessorEditor::timerCallback()
         beforeState = before;
         analyzer.setCompareBefore (before);
     }
-    analyzer.syncFromParameters();
 
     const float inDb = processor.getInputLevelDb();
     const float outDb = processor.getOutputLevelDb();

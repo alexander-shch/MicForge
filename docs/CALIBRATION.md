@@ -8,15 +8,15 @@ processor memory, and can be redone independently without touching the others.
 | Take | Target / minimum | What to do |
 |---|---|---|
 | 1. Room noise | 4 s / 1 s | Stay quiet with the mic where it normally sits and the **same interface gain as the speech take**. Keyboard and mouse clicks are fine; don't speak or move the mic. |
-| 2. Normal speech | 5-15 s (default 8 s) / 1 s | Read the on-screen script at normal volume, 15-30 cm from the mic: *"Big black bears pick bright berries by the creek. She sells six shiny shoes. Peter packed a bag, took the keys, quickly called Kate."* |
+| 2. Normal speech | Until **Done** (30 s limit) / 1 s | Read the on-screen script at your normal pace and volume, 15-30 cm from the mic. Click **Done** when you've finished. |
 | 3. Loud take (optional) | 5 s / 0.5 s | Shout, cheer or laugh at the same distance. Used **only** to fit the compressor and limiter. A clipped take (peak >= 0.985) is rejected: lower the gain and retake, or skip it. |
 
 Flow:
 
 1. Put the plugin on your microphone input in a compatible host, or use the standalone app.
-2. Press **Calibrate**. The button becomes **Stop & Use** while a take is running; press it to end
-   the take early, or let the timer finish the take automatically. The Input Analyzer shows the
-   step number, the prompt, a progress bar and the live take waveform.
+2. Press **Calibrate** and follow the prompts. Finish normal speech with **Done**. Room
+   noise and loud takes end on a timer or when you press **Stop & Use**. The Input Analyzer
+   shows the current step, its prompt and the live take waveform.
 3. After the speech take is stored, the loud-take choice appears: **Retake Noise**,
    **Retake Speech**, **Capture Loud** (becomes **Retake Loud** once a loud take exists), and
    **Skip Loud** (becomes **Analyze With Loud** once a loud take exists). Analysis starts when
@@ -32,7 +32,8 @@ load, a sample-rate change, **Reset**, or closing the plugin.
 
 Each guided step opens a centered modal with large step headings, prompts and controls.
 It expands with the editor and limits its height to the available space. Use **Ready** to
-begin the displayed take, **Stop & Use** to finish it early, and **Skip** to move past an
+begin the displayed take, **Done** to finish speech, **Stop & Use** to finish a timed take
+early, and **Skip** to move past an
 optional take. The close button cancels guided calibration.
 
 ### Recalibrate
@@ -73,7 +74,7 @@ loud take, or no audio captured.
 When analysis succeeds, the stored takes are concatenated into the **session**:
 
 ```
-noise (4 s) + 250 ms silence + speech (8 s) [+ 250 ms silence + loud (5 s)]
+noise + 250 ms silence + speech [+ 250 ms silence + loud]
 ```
 
 Each segment gets 5 ms edge fades; the waveform envelope is computed from the same concatenated
