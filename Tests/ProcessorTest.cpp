@@ -511,6 +511,28 @@ int main()
         }
         auto rawWav = rawFiles.size() > 0 ? readWavMono (rawFiles[0]) : std::vector<float>();
         auto wetWav = wetFiles.size() > 0 ? readWavMono (wetFiles[0]) : std::vector<float>();
+        if (! rawWav.empty())
+        {
+            MicForgeAudioProcessor restored;
+            auto saved = proc->createPresetXml();
+            juce::String status;
+            bool loaded = false;
+            const bool started = saved && restored.restorePresetXml (*saved, status)
+                && restored.hasSavedCalibration() && ! restored.hasReferenceSource()
+                && restored.startSessionImport (rawFiles[0]);
+            bool finished = false;
+            for (int i = 0; started && i < 500 && ! finished; ++i)
+            {
+                finished = restored.collectSessionImport (status, loaded);
+                if (! finished) juce::Thread::sleep (10);
+            }
+            if (! started || ! finished || ! loaded || ! restored.hasReferenceSource()
+                || ! restored.hasSavedCalibration() || std::abs (restored.getSessionDurationSeconds() - dur) > 0.01f)
+            {
+                std::printf ("FAIL: restore calibration and load raw WAV: %s\n", status.toRawUTF8());
+                ++fails;
+            }
+        }
         float wetPeak = 0.0f;
         for (float v : wetWav) wetPeak = std::max (wetPeak, std::abs (v));
         const double rawRms = rmsOf (rawWav, 4096, (int) rawWav.size() - 4096);

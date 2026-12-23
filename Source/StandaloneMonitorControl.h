@@ -12,3 +12,11 @@ public:
     virtual bool setLocalMonitorEnabled (bool enabled) = 0;
     virtual bool isLocalMonitorEnabled() const noexcept = 0;
 };
+
+class StandaloneShortcutTarget
+{
+public:
+    enum class SuperstarResult { enabled, disabled, calibrationNeeded, busy };
+    virtual ~StandaloneShortcutTarget() = default;
+    virtual SuperstarResult toggleSuperstarFromShortcut() = 0;
+};

@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 using namespace micforge;
 using namespace mfui;
@@ -13,6 +14,78 @@ constexpr const char* chainGroups[] = { "Gate", "Denoise", "EQ", "Compressor", "
 constexpr int numEffects = (int) std::size (chainGroups) - 1;
 constexpr auto levelMatchHelp = "Evens out the loudness of Before and After so you can compare how "
                                 "the processing sounds at similar volume. Applies to live A/B and session playback.";
+const juce::Colour superstarAccent (0xFFFF865C), superstarBackground (0xFF1E110F),
+                   superstarPanel (0xFF331B16), superstarBorder (0xFF814332),
+                   superstarText (0xFFFFE6D8);
+
+void drawCentredInk (juce::Graphics& g, const juce::Font& font, const juce::String& text,
+                     juce::Rectangle<float> area, juce::Justification alignment = juce::Justification::centred)
+{
+    if (text.isEmpty() || area.isEmpty()) return;
+
+    juce::GlyphArrangement glyphs;
+    glyphs.addFittedText (font, text, area.getX(), area.getY(), area.getWidth(), area.getHeight(),
+                          alignment, 1, 0.8f);
+    juce::Path letters;
+    glyphs.createPath (letters);
+    const auto ink = letters.getBounds();
+    const float xOffset = alignment.testFlags (juce::Justification::horizontallyCentred)
+        ? area.getCentreX() - ink.getCentreX() : 0.0f;
+    g.fillPath (letters, juce::AffineTransform::translation (xOffset, area.getCentreY() - ink.getCentreY()));
+}
+
+juce::ColourGradient superstarRainbow (juce::Rectangle<float> bounds)
+{
+    auto gradient = juce::ColourGradient::horizontal (juce::Colour (0xFFFF6FAD), bounds.getX(),
+                                                      juce::Colour (0xFFBA89FF), bounds.getRight());
+    gradient.addColour (0.25, juce::Colour (0xFFFF925E));
+    gradient.addColour (0.47, juce::Colour (0xFFFFD66E));
+    gradient.addColour (0.72, juce::Colour (0xFF7BE8DA));
+    return gradient;
+}
+
+void drawSuperstarStar (juce::Graphics& g, juce::Point<float> centre, float radius)
+{
+    juce::Path star;
+    star.addStar (centre, 5, radius * 0.46f, radius);
+    g.setGradientFill (superstarRainbow (star.getBounds()));
+    g.fillPath (star);
+}
+
+void drawSuperstarBackdrop (juce::Graphics& g, juce::Rectangle<float> area, float glow)
+{
+    g.fillAll (superstarBackground.darker (0.65f));
+
+    // Let each colour fall off before it reaches the centre of the controls.
+    const auto wash = [&g, glow] (juce::Rectangle<float> strip, juce::Point<float> edge,
+                                  juce::Point<float> inside, juce::Colour colour)
+    {
+        juce::ColourGradient gradient (colour.withAlpha (glow), edge,
+                                       colour.withAlpha (0.0f), inside, false);
+        gradient.addColour (0.36, colour.withAlpha (glow * 0.32f));
+        g.setGradientFill (gradient);
+        g.fillRect (strip);
+    };
+
+    const float horizontalDepth = area.getWidth() * (0.24f + 0.08f * glow);
+    const float verticalDepth = area.getHeight() * (0.19f + 0.07f * glow);
+    wash (area.withWidth (horizontalDepth), area.getTopLeft(),
+          area.getTopLeft().translated (horizontalDepth, 0.0f), juce::Colour (0xFFFF477F));
+    wash (area.withLeft (area.getRight() - horizontalDepth), area.getTopRight(),
+          area.getTopRight().translated (-horizontalDepth, 0.0f), juce::Colour (0xFFFF974F));
+    wash (area.withHeight (verticalDepth), area.getTopLeft(),
+          area.getTopLeft().translated (0.0f, verticalDepth), juce::Colour (0xFFFF644C));
+    wash (area.withTop (area.getBottom() - verticalDepth), area.getBottomLeft(),
+          area.getBottomLeft().translated (0.0f, -verticalDepth), juce::Colour (0xFFE94873));
+
+    const auto rim = area.reduced (3.0f);
+    g.setColour (superstarAccent.withAlpha (glow * 0.11f));
+    g.drawRoundedRectangle (rim, 15.0f, 7.0f);
+    auto gradient = superstarRainbow (rim);
+    gradient.multiplyOpacity (0.20f + 0.60f * glow);
+    g.setGradientFill (gradient);
+    g.drawRoundedRectangle (rim, 15.0f, 2.0f);
+}
 
 const char* enableParamForGroup (const juce::String& g)
 {
@@ -111,20 +184,25 @@ KnobValueLabel::KnobValueLabel()
     setColour (juce::Label::textColourId, kText);
     setColour (juce::Label::backgroundColourId, kInset);
     setColour (juce::Label::outlineColourId, kInsetBorder);
+    setColour (juce::Label::backgroundWhenEditingColourId, juce::Colours::transparentBlack);
+    setColour (juce::Label::outlineWhenEditingColourId, juce::Colours::transparentBlack);
+    setColour (juce::TextEditor::highlightColourId, kAccentFill);
+    setColour (juce::TextEditor::highlightedTextColourId, kText);
+    setColour (juce::CaretComponent::caretColourId, kAccentLight);
 }
 
 void KnobValueLabel::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (kInset);
-    g.fillRoundedRectangle (b, 6.0f);
-    g.setColour (kInsetBorder);
-    g.drawRoundedRectangle (b, 6.0f, 1.0f);
+    const float radius = b.getHeight() * 0.5f;
+    g.setColour (findColour (juce::Label::backgroundColourId));
+    g.fillRoundedRectangle (b, radius);
+    g.setColour (isBeingEdited() ? kAccent : findColour (juce::Label::outlineColourId));
+    g.drawRoundedRectangle (b, radius, 1.0f);
     if (! isBeingEdited())
     {
         g.setColour (findColour (juce::Label::textColourId));
-        g.setFont (getFont());
-        g.drawText (getText(), getLocalBounds(), juce::Justification::centred, false);
+        drawCentredInk (g, getFont(), getText(), b.reduced (4.0f, 0.0f));
     }
 }
 
@@ -135,14 +213,22 @@ ConsoleLookAndFeel::ConsoleLookAndFeel()
     setColour (juce::ComboBox::outlineColourId, kInsetBorder);
     setColour (juce::ComboBox::textColourId, kText);
     setColour (juce::ComboBox::arrowColourId, kTextDim);
-    setColour (juce::ComboBox::focusedOutlineColourId, kTealDeep);
+    setColour (juce::ComboBox::focusedOutlineColourId, kAccentDeep);
     setColour (juce::PopupMenu::backgroundColourId, kCard);
     setColour (juce::PopupMenu::textColourId, kTextSoft);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, kTealFill);
-    setColour (juce::PopupMenu::highlightedTextColourId, kTeal);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, kAccentFill);
+    setColour (juce::PopupMenu::highlightedTextColourId, kAccent);
     setColour (juce::TooltipWindow::backgroundColourId, kCard);
     setColour (juce::TooltipWindow::textColourId, kTextSoft);
     setColour (juce::TooltipWindow::outlineColourId, kCardBorder);
+    setColour (juce::Slider::backgroundColourId, kTrack);
+    setColour (juce::Slider::trackColourId, kAccent);
+    setColour (juce::Slider::thumbColourId, kText);
+    setColour (juce::AlertWindow::backgroundColourId, kCard);
+    setColour (juce::AlertWindow::outlineColourId, kCardBorder);
+    setColour (juce::AlertWindow::textColourId, kText);
+    setColour (juce::TextButton::buttonColourId, kControl);
+    setColour (juce::TextButton::textColourOffId, kText);
 }
 
 juce::Rectangle<int> ConsoleLookAndFeel::getTooltipBounds (const juce::String& text,
@@ -167,15 +253,16 @@ void ConsoleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     const float bodyR = std::max (4.0f, arcR - thick * 0.5f - 2.2f);
 
     // knob body
-    g.setColour (juce::Colour (0xFF101820));
+    g.setGradientFill (juce::ColourGradient::vertical (kControl.brighter (0.14f), square.getY(),
+                                                      kInset, square.getBottom()));
     g.fillEllipse (centre.x - bodyR, centre.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
-    g.setColour (juce::Colour (0xFF243341));
+    g.setColour (kCardBorder);
     g.drawEllipse (centre.x - bodyR, centre.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.0f);
 
     // outer arc track
     juce::Path track;
     track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-    g.setColour (juce::Colour (0xFF2A3845));
+    g.setColour (kTrack);
     g.strokePath (track, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     const float angle = rotaryStartAngle + juce::jlimit (0.0f, 1.0f, sliderPos) * (rotaryEndAngle - rotaryStartAngle);
@@ -183,23 +270,28 @@ void ConsoleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     {
         juce::Path value;
         value.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, rotaryStartAngle, angle, true);
-        g.setColour (kTeal);
+        g.setGradientFill (juce::ColourGradient::horizontal (kAccent, square.getX(),
+                                                            kAccentLight, square.getRight()));
         g.strokePath (value, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     // thumb dot at the end of the value arc
     const juce::Point<float> p (centre.x + std::sin (angle) * arcR, centre.y - std::cos (angle) * arcR);
     const float dotR = juce::jlimit (2.1f, 2.8f, thick * 0.68f);
-    g.setColour (juce::Colour (0xFFEAF4F7));
+    g.setColour (kText);
     g.fillEllipse (p.x - dotR, p.y - dotR, dotR * 2.0f, dotR * 2.0f);
 }
 
 juce::Label* ConsoleLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
     auto* l = new KnobValueLabel();
-    l->setColour (juce::Label::textColourId, kText);
-    l->setColour (juce::Label::backgroundColourId, kInset);
-    l->setColour (juce::Label::outlineColourId, kInsetBorder);
+    l->setColour (juce::Label::textColourId, slider.isColourSpecified (juce::Slider::textBoxTextColourId)
+        ? slider.findColour (juce::Slider::textBoxTextColourId) : kText);
+    l->setColour (juce::Label::textWhenEditingColourId, l->findColour (juce::Label::textColourId));
+    l->setColour (juce::Label::backgroundColourId, slider.isColourSpecified (juce::Slider::textBoxBackgroundColourId)
+        ? slider.findColour (juce::Slider::textBoxBackgroundColourId) : kInset);
+    l->setColour (juce::Label::outlineColourId, slider.isColourSpecified (juce::Slider::textBoxOutlineColourId)
+        ? slider.findColour (juce::Slider::textBoxOutlineColourId) : kInsetBorder);
     l->setJustificationType (juce::Justification::centred);
     l->setFont (numFont (12.0f, true));
     l->setText (slider.getTextFromValue (slider.getValue()), juce::dontSendNotification);
@@ -209,25 +301,24 @@ juce::Label* ConsoleLookAndFeel::createSliderTextBox (juce::Slider& slider)
 void ConsoleLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
                                            bool highlighted, bool down)
 {
-    juce::ignoreUnused (down);
     const float pw = 34.0f, ph = 18.0f;
     const auto area = button.getLocalBounds().toFloat();
     const auto pill = juce::Rectangle<float> (area.getX(), area.getCentreY() - ph * 0.5f, pw, ph);
     const bool on = button.getToggleState();
 
-    g.setColour (on ? kTeal : (highlighted ? juce::Colour (0xFF374855) : juce::Colour (0xFF2A3844)));
+    const auto fill = on ? kAccent : kTrack;
+    g.setColour (down ? fill.darker (0.18f) : highlighted ? fill.brighter (0.13f) : fill);
     g.fillRoundedRectangle (pill, ph * 0.5f);
 
     const float kr = ph - 4.0f;
     const float kx = on ? pill.getRight() - kr - 2.0f : pill.getX() + 2.0f;
-    g.setColour (on ? kDark : juce::Colour (0xFFB7C4CF));
+    g.setColour (on ? kDark : kTextSoft);
     g.fillEllipse (kx, pill.getY() + 2.0f, kr, kr);
 
     g.setColour (kTextSoft);
-    g.setFont (uiFont (12.0f, false));
-    g.drawText (button.getButtonText(),
+    drawCentredInk (g, uiFont (12.0f, false), button.getButtonText(),
                 juce::Rectangle<float> (pill.getRight() + 8.0f, area.getY(), area.getWidth() - pw - 8.0f, area.getHeight()),
-                juce::Justification::centredLeft, false);
+                juce::Justification::centredLeft);
 }
 
 void ConsoleLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
@@ -235,9 +326,9 @@ void ConsoleLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
 {
     const auto b = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
     g.setColour (kInset);
-    g.fillRoundedRectangle (b, 8.0f);
-    g.setColour (box.isMouseOver() ? kTealDeep : kInsetBorder);
-    g.drawRoundedRectangle (b, 8.0f, 1.0f);
+    g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
+    g.setColour (box.isMouseOver() ? kAccentDeep : kInsetBorder);
+    g.drawRoundedRectangle (b, b.getHeight() * 0.5f, 1.0f);
 
     const auto arrow = juce::Rectangle<float> (b.getRight() - 22.0f, b.getCentreY() - 5.0f, 12.0f, 10.0f);
     juce::Path p;
@@ -265,9 +356,49 @@ ConsoleButton::ConsoleButton (const juce::String& text)
     setWantsKeyboardFocus (false);
 }
 
+void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto frame = getLocalBounds().toFloat().reduced (1.0f);
+    const bool active = getToggleState();
+    const auto border = superstarRainbow (frame);
+    const auto fill = juce::ColourGradient::horizontal (
+        juce::Colour (down ? 0xFF4E202E : highlighted ? 0xFF4F2436 : 0xFF351D31), frame.getX(),
+        juce::Colour (highlighted ? 0xFF37334F : 0xFF201D36), frame.getRight());
+    g.setGradientFill (fill);
+    g.fillRoundedRectangle (frame, 13.0f);
+    g.setGradientFill (border);
+    g.drawRoundedRectangle (frame, 13.0f, highlighted || hasKeyboardFocus (false) ? 2.3f : 1.5f);
+
+    const auto badge = juce::Rectangle<float> (44.0f, 44.0f)
+        .withCentre ({ frame.getX() + 34.0f, frame.getCentreY() });
+    g.setColour (juce::Colours::white.withAlpha (0.09f));
+    g.fillEllipse (badge);
+    drawSuperstarStar (g, badge.getCentre(), 17.0f);
+
+    auto textArea = frame.toNearestInt().reduced (16, 0).withTrimmedLeft (50);
+    const auto action = textArea.removeFromRight (isEnabled() ? 108 : 186).reduced (0, 17);
+    g.setColour (juce::Colours::black.withAlpha (0.3f));
+    g.fillRoundedRectangle (action.toFloat(), 9.0f);
+    g.setColour (isEnabled() ? superstarText : juce::Colour (0xFFE9C3DA));
+    drawCentredInk (g, uiFont (12.0f, true), active ? "Mode on" : isEnabled() ? "Turn on" : "Calibrate to unlock",
+                    action.toFloat().reduced (6.0f, 0.0f));
+
+    textArea.removeFromRight (12);
+    textArea.removeFromTop (7);
+    g.setFont (uiFont (18.0f, true));
+    g.setColour (juce::Colours::white);
+    g.drawText (getButtonText(), textArea.removeFromTop (27), juce::Justification::centredLeft);
+    g.setFont (uiFont (12.0f));
+    g.setColour (juce::Colour (0xFFFFCFE5));
+    g.drawText (active ? "Restore your mic controls" : "Singing mode: saturation, doubling and ducked delay",
+                textArea.removeFromTop (22), juce::Justification::centredLeft);
+}
+
 void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const auto b = getLocalBounds().toFloat().reduced (0.5f);
+    const float corner = glyph == Glyph::close ? b.getHeight() * 0.5f
+                                              : std::max (radius, b.getHeight() * 0.47f);
     const bool on = getToggleState();
     const bool enabled = isEnabled();
     auto base = on ? onFill : fill;
@@ -280,26 +411,48 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 
     if (base.getAlpha() > 0)
     {
-        g.setColour (base);
-        g.fillRoundedRectangle (b, radius);
+        if (enabled && (on ? onFill : fill) == kAccent)
+            g.setGradientFill (juce::ColourGradient::horizontal (base, b.getX(),
+                                                                base.interpolatedWith (kAccentLight, 0.28f), b.getRight()));
+        else
+            g.setColour (base);
+        g.fillRoundedRectangle (b, corner);
     }
     if (border.getAlpha() > 0)
     {
         g.setColour (enabled ? border : border.withMultipliedAlpha (0.5f));
-        g.drawRoundedRectangle (b, radius, 1.0f);
+        g.drawRoundedRectangle (b, corner, 1.0f);
     }
-    g.setColour (enabled ? (on ? onTextColour : textColour) : textColour.withMultipliedAlpha (0.35f));
+    if (enabled && hasKeyboardFocus (false))
+    {
+        g.setColour (kAccentLight);
+        g.drawRoundedRectangle (b.reduced (1.0f), corner - 1.0f, 1.0f);
+    }
+    const auto ink = enabled ? (on ? onTextColour : textColour) : textColour.withMultipliedAlpha (0.35f);
+    g.setColour (ink);
+    if (glyph == Glyph::close)
+    {
+        const auto centre = b.getCentre();
+        constexpr float half = 4.5f;
+        juce::Path cross;
+        cross.startNewSubPath (centre.translated (-half, -half));
+        cross.lineTo (centre.translated (half, half));
+        cross.startNewSubPath (centre.translated (half, -half));
+        cross.lineTo (centre.translated (-half, half));
+        g.strokePath (cross, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved,
+                                                  juce::PathStrokeType::rounded));
+        return;
+    }
     const auto font = uiFont (fontSize, bold, kerning);
-    g.setFont (font);
     if (glyph == Glyph::none)
     {
-        g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+        drawCentredInk (g, font, getButtonText(), b.reduced (6.0f, 0.0f));
         return;
     }
 
-    const float textW = font.getStringWidthFloat (getButtonText());
-    const float iconW = 10.0f;
-    const float gap = 7.0f;
+    const float textW = juce::GlyphArrangement::getStringWidth (font, getButtonText());
+    const float iconW = glyph == Glyph::speaker ? 18.0f : 10.0f;
+    const float gap = glyph == Glyph::speaker ? 8.0f : 7.0f;
     const float total = iconW + gap + textW;
     const float x0 = ((float) getWidth() - total) * 0.5f;
     const float cy = (float) getHeight() * 0.5f;
@@ -317,18 +470,52 @@ void ConsoleButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     {
         g.fillRoundedRectangle (x0 + 0.5f, cy - 4.0f, 8.0f, 8.0f, 1.5f);
     }
-    g.drawText (getButtonText(), juce::Rectangle<float> (x0 + iconW + gap, 0.0f, textW + 2.0f, (float) getHeight()),
-                juce::Justification::centredLeft, false);
+    else if (glyph == Glyph::speaker)
+    {
+        const auto speakerInk = enabled && ! on ? kAccent : ink;
+        g.setColour (speakerInk);
+        juce::Path speaker;
+        speaker.startNewSubPath (x0 + 1.5f, cy - 3.0f);
+        speaker.lineTo (x0 + 5.0f, cy - 3.0f);
+        speaker.lineTo (x0 + 9.5f, cy - 6.5f);
+        speaker.lineTo (x0 + 9.5f, cy + 6.5f);
+        speaker.lineTo (x0 + 5.0f, cy + 3.0f);
+        speaker.lineTo (x0 + 1.5f, cy + 3.0f);
+        speaker.closeSubPath();
+        g.fillPath (speaker);
+
+        if (on)
+        {
+            g.setColour (base);
+            g.drawLine (x0 + 2.0f, cy - 7.0f, x0 + 15.0f, cy + 6.0f, 3.5f);
+            g.setColour (speakerInk);
+            g.drawLine (x0 + 2.0f, cy - 7.0f, x0 + 15.0f, cy + 6.0f, 1.5f);
+        }
+        else
+        {
+            juce::Path waves;
+            waves.startNewSubPath (x0 + 12.0f, cy - 3.0f);
+            waves.quadraticTo (x0 + 15.2f, cy, x0 + 12.0f, cy + 3.0f);
+            waves.startNewSubPath (x0 + 14.2f, cy - 5.3f);
+            waves.quadraticTo (x0 + 19.2f, cy, x0 + 14.2f, cy + 5.3f);
+            g.strokePath (waves, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved,
+                                                      juce::PathStrokeType::rounded));
+        }
+        g.setColour (ink);
+    }
+    drawCentredInk (g, font, getButtonText(), { x0 + iconW + gap, 0.0f, textW + 2.0f, (float) getHeight() },
+                    juce::Justification::centredLeft);
 }
 
 //==============================================================================
 void CardComponent::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (kCard);
-    g.fillRoundedRectangle (b, 10.0f);
+    g.setGradientFill (juce::ColourGradient::vertical (kCard.interpolatedWith (kControl, 0.35f), b.getY(),
+                                                      kCard, b.getBottom()));
+    g.fillRoundedRectangle (b, kCardRadius);
     g.setColour (kCardBorder);
-    g.drawRoundedRectangle (b, 10.0f, 1.0f);
+    g.drawRoundedRectangle (b, kCardRadius, 1.0f);
 }
 
 //==============================================================================
@@ -438,7 +625,7 @@ void WaveformView::paint (juce::Graphics& g)
         clip.addRoundedRectangle (bounds.reduced (1.0f), 8.0f);
         g.reduceClipRegion (clip);
 
-        g.setColour (juce::Colour (0xFF15212A));
+        g.setColour (kInset);
         for (int i = 1; i < 12; ++i)
         {
             const float x = bounds.getX() + bounds.getWidth() * (float) i / 12.0f;
@@ -449,7 +636,7 @@ void WaveformView::paint (juce::Graphics& g)
             const float y = bounds.getY() + bounds.getHeight() * (float) i / 6.0f;
             g.drawHorizontalLine ((int) y, bounds.getX(), bounds.getRight());
         }
-        g.setColour (juce::Colour (0xFF1E2E3A));
+        g.setColour (kInsetBorder);
         g.drawHorizontalLine ((int) centreY, bounds.getX(), bounds.getRight());
     }
 
@@ -458,7 +645,7 @@ void WaveformView::paint (juce::Graphics& g)
 
     auto drawFlatLine = [&]
     {
-        g.setColour (juce::Colour (0xFF33444F));
+        g.setColour (kTextMuted);
         for (float x = inner.getX(); x < inner.getRight(); x += 7.0f)
             g.fillRect (x, centreY - 0.75f, 3.0f, 1.5f);
     };
@@ -508,7 +695,7 @@ void WaveformView::paint (juce::Graphics& g)
         // Guided capture: live waveform of the take in progress.
         const int buckets = std::max (40, (int) inner.getWidth() / 3);
         auto live = proc.getLiveWaveformMinMax (buckets);
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         for (int b = 0; b < buckets; ++b)
         {
             const float x = inner.getX() + ((float) b + 0.5f) * inner.getWidth() / (float) buckets;
@@ -550,7 +737,7 @@ void WaveformView::paint (juce::Graphics& g)
             const auto bar = juce::Rectangle<float> (inner.getX(), bounds.getBottom() - 10.0f, inner.getWidth(), 3.0f);
             g.setColour (kTrack);
             g.fillRoundedRectangle (bar, 1.5f);
-            g.setColour (kTeal);
+            g.setColour (kAccent);
             g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, guided.progress)), 1.5f);
         }
 
@@ -569,7 +756,7 @@ void WaveformView::paint (juce::Graphics& g)
     {
         const auto graph = makeReferenceGraph (*this, proc, plot);
         g.setFont (uiFont (11.0f));
-        const std::array<juce::Colour, 3> colours { kAmber, kTextDim, kTeal };
+        const std::array<juce::Colour, 3> colours { kAmber, kTextDim, kAccent };
         const std::array<const char*, 3> names { "Reference", "Input", "After EQ" };
         for (int i = 0; i < 3; ++i)
         {
@@ -633,7 +820,7 @@ void WaveformView::paint (juce::Graphics& g)
             g.setColour (colour);
             g.drawText (text, legend.removeFromLeft (width), juce::Justification::centredLeft, false);
         };
-        label ("Input peak", 102, kTeal);
+        label ("Input peak", 102, kAccent);
         if (gateOn) label ("Gate " + juce::String (params.gateThresholdDb, 1) + " dB", 145, gateColour);
         if (compOn) label ("Comp " + juce::String (params.compThresholdDb, 1) + " dB", 150, compColour);
         if (compOn) label ("GR " + juce::String (proc.getCompGrDb(), 1) + " dB", 100, compColour);
@@ -656,7 +843,7 @@ void WaveformView::paint (juce::Graphics& g)
             g.setColour (colour.withAlpha (.9f));
             g.strokePath (path, juce::PathStrokeType (1.7f));
         };
-        trace (0, kTeal);
+        trace (0, kAccent);
         if (gateOn) trace (1, gateColour);
         if (compOn) trace (2, compColour);
         if (gateOn) drawDashedLine (g, graph.getX(), graph.getRight(), y (params.gateThresholdDb), 3, 4, 1.5f, gateColour);
@@ -669,7 +856,7 @@ void WaveformView::paint (juce::Graphics& g)
         // Idle: show the live microphone so "is my input working?" is answerable at a glance.
         const int buckets = std::max (40, (int) inner.getWidth() / 3);
         const auto live = proc.getLiveInputWaveformMinMax (buckets);
-        g.setColour (kTeal.withAlpha (0.9f));
+        g.setColour (kAccent.withAlpha (0.9f));
         for (int b = 0; b < buckets; ++b)
         {
             const float x = inner.getX() + ((float) b + 0.5f) * inner.getWidth() / (float) buckets;
@@ -704,7 +891,7 @@ void WaveformView::paint (juce::Graphics& g)
     const int bars = juce::jlimit (40, 300, (int) (inner.getWidth() / 3.2f));
     const float step = inner.getWidth() / (float) bars;
     const float barW = std::max (1.4f, step * 0.64f);
-    g.setColour (kTeal);
+    g.setColour (kAccent);
     for (int b = 0; b < bars; ++b)
     {
         const int s = (int) ((long long) b * srcN / bars);
@@ -750,7 +937,7 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
         addAndMakeVisible (b);
     };
     setupToggle (beforeBtn, "Before", kAmber, true);
-    setupToggle (afterBtn, "After", kTeal, false);
+    setupToggle (afterBtn, "After", kAccent, false);
     setCompare (false);
 
     curveButton.setButtonText ("Curve");
@@ -802,7 +989,7 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
     };
     addAndMakeVisible (profileButton);
     amountSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    amountSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 22);
+    amountSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 22);
     amountSlider.setTextValueSuffix ("%");
     amountSlider.setTooltip ("Reference match amount. Zero restores the calibrated chain.");
     amountAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
@@ -838,9 +1025,9 @@ AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
         addAndMakeVisible (b);
         b.setVisible (false);
     };
-    setupGuided (retakeNoiseButton, "Retake Noise", juce::Colour (0xFF18222B), kText, kCardBorder, GuidedAction::retakeNoise);
-    setupGuided (retakeSpeechButton, "Retake Speech", juce::Colour (0xFF18222B), kText, kCardBorder, GuidedAction::retakeSpeech);
-    setupGuided (loudButton, "Capture Loud", kTeal, kDark, juce::Colour (0), GuidedAction::captureLoud);
+    setupGuided (retakeNoiseButton, "Retake Noise", kControl, kText, kCardBorder, GuidedAction::retakeNoise);
+    setupGuided (retakeSpeechButton, "Retake Speech", kControl, kText, kCardBorder, GuidedAction::retakeSpeech);
+    setupGuided (loudButton, "Capture Loud", kAccent, kDark, juce::Colour (0), GuidedAction::captureLoud);
     setupGuided (skipLoudButton, "Skip Loud", kAmberBg, kAmber, kAmberBorder, GuidedAction::skipLoud);
 
 }
@@ -974,10 +1161,10 @@ void AnalyzerCard::paint (juce::Graphics& g)
     g.drawText ("A/B COMPARE", 16, 18, 92, 28, juce::Justification::centredLeft, false);
 
     const auto seg = juce::Rectangle<float> (110.0f, 16.0f, 120.0f, 32.0f);
-    g.setColour (juce::Colour (0xFF0C1319));
-    g.fillRoundedRectangle (seg, 8.0f);
+    g.setColour (kInset);
+    g.fillRoundedRectangle (seg, 16.0f);
     g.setColour (kCardBorder);
-    g.drawRoundedRectangle (seg.reduced (0.5f), 8.0f, 1.0f);
+    g.drawRoundedRectangle (seg.reduced (0.5f), 16.0f, 1.0f);
 
     g.setFont (uiFont (12.0f));
     g.setColour (kTextDim);
@@ -1014,7 +1201,7 @@ void AnalyzerCard::paint (juce::Graphics& g)
     else
     {
         indText = "SIGNAL PREVIEW";
-        indCol = kTeal;
+        indCol = kAccent;
     }
     {
         const auto indFont = capsFont (9.5f);
@@ -1036,7 +1223,7 @@ void AnalyzerCard::paint (juce::Graphics& g)
     if (guided.stage != GuidedPrompt::off)
     {
         g.setFont (capsFont (9.5f));
-        g.setColour (guided.stage == GuidedPrompt::loudChoice ? kAmber : kTeal);
+        g.setColour (guided.stage == GuidedPrompt::loudChoice ? kAmber : kAccent);
         g.drawText (guided.step, regionX, statsTop, regionR - regionX, 14, juce::Justification::centredLeft, false);
         g.setFont (uiFont (11.5f));
         g.setColour (kTextSoft);
@@ -1100,8 +1287,8 @@ SessionBar::SessionBar (MicForgeAudioProcessor& p)
     };
     playButton.radius = 8.0f;
     playButton.fontSize = 12.5f;
-    playButton.fill = kTeal;
-    playButton.onFill = kTeal;
+    playButton.fill = kAccent;
+    playButton.onFill = kAccent;
     playButton.textColour = kDark;
     playButton.onTextColour = kDark;
     playButton.setButtonText ("Play");
@@ -1116,11 +1303,11 @@ SessionBar::SessionBar (MicForgeAudioProcessor& p)
     };
     loopButton.radius = 8.0f;
     loopButton.fontSize = 12.0f;
-    loopButton.fill = juce::Colour (0xFF18222B);
-    loopButton.onFill = kTealFill;
+    loopButton.fill = kControl;
+    loopButton.onFill = kAccentFill;
     loopButton.border = kCardBorder;
     loopButton.textColour = kTextSoft;
-    loopButton.onTextColour = kTeal;
+    loopButton.onTextColour = kAccent;
     loopButton.setButtonText ("Loop");
     addAndMakeVisible (loopButton);
 
@@ -1143,22 +1330,31 @@ SessionBar::SessionBar (MicForgeAudioProcessor& p)
     };
     saveButton.radius = 8.0f;
     saveButton.fontSize = 12.0f;
-    saveButton.fill = juce::Colour (0xFF18222B);
+    saveButton.fill = kControl;
     saveButton.border = kCardBorder;
     saveButton.textColour = kText;
     saveButton.setButtonText ("Save WAVs");
     saveButton.setEnabled (false);
     addAndMakeVisible (saveButton);
 
+    loadButton.setButtonText ("Load WAV");
+    loadButton.setTooltip ("Load a saved raw mic WAV for A/B playback or Reference Match.");
+    loadButton.fill = kControl;
+    loadButton.border = kCardBorder;
+    loadButton.fontSize = 12.0f;
+    loadButton.onClick = [this] { if (onLoadWav) onLoadWav(); };
+    addAndMakeVisible (loadButton);
+
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    liveMonitorButton.setButtonText (standalone ? "Live mic output" : "Live Monitor");
-    liveMonitorButton.setWantsKeyboardFocus (false);
-    liveMonitorButton.setTooltip (standalone
-        ? "Send the processed microphone to the selected output device. For Discord, select CABLE Input as the MicForge output."
-        : "When on, the live microphone feeds the plugin output. Turn off to mute live monitoring while auditioning a session or to avoid feedback.");
-    monitorAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        proc.getAPVTS(), pid::monitorEnabled, liveMonitorButton);
-    addAndMakeVisible (liveMonitorButton);
+    if (! standalone)
+    {
+        liveMonitorButton.setButtonText ("Live Monitor");
+        liveMonitorButton.setWantsKeyboardFocus (false);
+        liveMonitorButton.setTooltip ("When on, the live microphone feeds the plugin output. Turn off to mute live monitoring while auditioning a session or to avoid feedback.");
+        monitorAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+            proc.getAPVTS(), pid::monitorEnabled, liveMonitorButton);
+        addAndMakeVisible (liveMonitorButton);
+    }
 
     if (standalone)
     {
@@ -1177,9 +1373,9 @@ SessionBar::SessionBar (MicForgeAudioProcessor& p)
 
 juce::Rectangle<int> SessionBar::waveBounds() const
 {
-    const int left = 18 + 82 + 8 + 58 + 8 + 86 + 14;
+    const int left = loadButton.getRight() + 14;
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    const int right = getWidth() - 18 - 164 - (standalone ? 12 + 132 : 0) - 14;
+    const int right = getWidth() - 18 - (standalone ? 132 : 164) - 14;
     return { left, 25, juce::jmax (40, right - left), 32 };
 }
 
@@ -1189,10 +1385,12 @@ void SessionBar::resized()
     playButton.setBounds (18, y, 82, h);
     loopButton.setBounds (18 + 82 + 8, y, 58, h);
     saveButton.setBounds (18 + 82 + 8 + 58 + 8, y, 86, h);
+    loadButton.setBounds (saveButton.getRight() + 8, y, 88, h);
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    liveMonitorButton.setBounds (getWidth() - 18 - 164 - (standalone ? 12 + 132 : 0), y - 2, 164, 30);
     if (standalone)
         localMonitorButton.setBounds (getWidth() - 18 - 132, y - 2, 132, 30);
+    else
+        liveMonitorButton.setBounds (getWidth() - 18 - 164, y - 2, 164, 30);
 }
 
 void SessionBar::updateButtons (bool playing, bool hasSession)
@@ -1266,7 +1464,9 @@ void SessionBar::paint (juce::Graphics& g)
     g.setFont (capsFont (10.0f));
     g.setColour (kTextDim);
     g.drawText ("SESSION", 18, 8, 240, 14, juce::Justification::centredLeft, false);
-    g.drawText ("LIVE MONITOR", w - 18 - 164, 8, 164, 14, juce::Justification::centredRight, false);
+    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    g.drawText (standalone ? "LISTENING" : "LIVE MONITOR",
+                w - 18 - 164, 8, 164, 14, juce::Justification::centredRight, false);
 
     const bool playing = proc.isSessionPlaying();
     const bool hasSession = proc.hasSession();
@@ -1284,10 +1484,10 @@ void SessionBar::paint (juce::Graphics& g)
         clip.addRoundedRectangle (wave.reduced (1.0f), 6.0f);
         g.reduceClipRegion (clip);
 
-        g.setColour (juce::Colour (0xFF15212A));
+        g.setColour (kInset);
         for (int i = 1; i < 6; ++i)
             g.drawVerticalLine ((int) (wave.getX() + wave.getWidth() * (float) i / 6.0f), wave.getY(), wave.getBottom());
-        g.setColour (juce::Colour (0xFF22323E));
+        g.setColour (kInsetBorder);
         g.drawHorizontalLine ((int) wave.getCentreY(), wave.getX(), wave.getRight());
 
         const float centreY = wave.getCentreY();
@@ -1314,12 +1514,12 @@ void SessionBar::paint (juce::Graphics& g)
 
         if (hasSession)
         {
-            g.setColour (kTeal.withAlpha (0.07f));
+            g.setColour (kAccent.withAlpha (0.07f));
             g.fillRect (wave.getX(), wave.getY(), wave.getWidth() * progress, wave.getHeight());
 
             const float step = wave.getWidth() / (float) bars;
             const float barW = std::max (1.2f, step * 0.62f);
-            g.setColour (before ? kAmber : kTeal);
+            g.setColour (before ? kAmber : kAccent);
             for (int b = 0; b < bars && (size_t) (b * 2 + 1) < cachedWave.size(); ++b)
             {
                 const float mn = cachedWave[(size_t) (b * 2)];
@@ -1338,7 +1538,7 @@ void SessionBar::paint (juce::Graphics& g)
         }
         else
         {
-            g.setColour (juce::Colour (0xFF33444F));
+            g.setColour (kTextMuted);
             for (float x = wave.getX() + 6.0f; x < wave.getRight() - 4.0f; x += 7.0f)
                 g.fillRect (x, centreY - 0.75f, 3.0f, 1.5f);
 
@@ -1352,12 +1552,9 @@ void SessionBar::paint (juce::Graphics& g)
     g.setColour (kInsetBorder);
     g.drawRoundedRectangle (wave.reduced (0.5f), 6.0f, 1.0f);
 
-    // live monitor state caption
     g.setFont (uiFont (10.0f, false));
-    g.setColour (monitor ? kTeal : kAmber);
-    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    g.drawText (standalone ? (monitor ? "Sending to output" : "Mic output muted")
-                           : (monitor ? "Mic feeds output" : "Live output muted"),
+    g.setColour (standalone ? kTextDim : monitor ? kAccent : kAmber);
+    g.drawText (standalone ? "Windows playback" : monitor ? "Mic feeds output" : "Live output muted",
                 w - 18 - 164, 55, 164, 14, juce::Justification::centredRight, false);
 
     // status line
@@ -1367,13 +1564,13 @@ void SessionBar::paint (juce::Graphics& g)
     if (showTransient)
     {
         status = statusText;
-        statusCol = statusIsError ? kAmber : kTeal;
+        statusCol = statusIsError ? kAmber : kAccent;
     }
     else if (playing)
     {
         status = before ? ("Playing Before" + kDash + "raw microphone, no processing. Toggle After to hear the chain.")
                         : ("Playing After" + kDash + "processed chain. Toggle Before to hear the raw microphone.");
-        statusCol = before ? kAmber : kTeal;
+        statusCol = before ? kAmber : kAccent;
     }
     else if (hasSession)
     {
@@ -1406,37 +1603,42 @@ void MeterCard::setState (float inDbIn, float outDbIn, float grDbIn)
 void MeterCard::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
-    const int colW = (getWidth() - 32) / 3;
+    const int colW = (getWidth() - 20) / 3;
     struct M { const char* label; float value; bool isGr; };
     const M ms[3] = { { "INPUT", inDb, false }, { "OUTPUT", outDb, false }, { "GAIN REDUCTION", grDb, true } };
 
     for (int i = 0; i < 3; ++i)
     {
-        const int x = 16 + i * colW;
-        const float barW = (float) (colW - 16);
+        const auto tile = juce::Rectangle<int> (10 + i * colW, 7, colW, getHeight() - 14).reduced (3, 0);
+        const int x = tile.getX() + 10;
+        const float barW = (float) (tile.getWidth() - 20);
+        g.setColour (kInset);
+        g.fillRoundedRectangle (tile.toFloat(), 13.0f);
 
         g.setFont (capsFont (9.5f));
         g.setColour (kTextDim);
-        g.drawText (ms[i].label, x, 10, (int) (barW * 0.7f), 14, juce::Justification::centredLeft, false);
+        g.drawText (ms[i].label, x, 14, (int) (barW * 0.7f), 14, juce::Justification::centredLeft, false);
 
         const juce::String val = ms[i].isGr
             ? (juce::String (juce::jmax (0.0f, grDb), 1) + " dB")
             : formatMeterDb (ms[i].value);
         g.setFont (numFont (10.5f, false));
         g.setColour (kTextSoft);
-        g.drawText (val, x, 10, (int) barW, 14, juce::Justification::centredRight, false);
+        g.drawText (val, x, 14, (int) barW, 14, juce::Justification::centredRight, false);
 
-        const auto bar = juce::Rectangle<float> ((float) x, 32.0f, barW, 5.0f);
-        g.setColour (juce::Colour (0xFF1B2832));
-        g.fillRoundedRectangle (bar, 2.5f);
+        const auto bar = juce::Rectangle<float> ((float) x, 35.0f, barW, 6.0f);
+        g.setColour (kTrack);
+        g.fillRoundedRectangle (bar, 3.0f);
 
         const float frac = ms[i].isGr
             ? juce::jlimit (0.0f, 1.0f, grDb / 12.0f)
             : juce::jlimit (0.0f, 1.0f, (ms[i].value + 60.0f) / 60.0f);
         if (frac > 0.005f)
         {
-            g.setColour (ms[i].isGr ? kAmber : kTeal);
-            g.fillRoundedRectangle (bar.withWidth (juce::jmax (4.0f, barW * frac)), 2.5f);
+            const auto energy = ms[i].isGr ? kAmber : kAccent;
+            g.setGradientFill (juce::ColourGradient::horizontal (energy, bar.getX(),
+                                                                kAccentLight, bar.getRight()));
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (4.0f, barW * frac)), 3.0f);
         }
     }
 }
@@ -1517,22 +1719,22 @@ void ChainCard::paint (juce::Graphics& g)
 
         if (sel)
         {
-            g.setColour (kTealFill);
-            g.fillRoundedRectangle (r.toFloat(), 8.0f);
-            g.setColour (kTealDeep);
-            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
+            g.setColour (kAccentFill);
+            g.fillRoundedRectangle (r.toFloat(), r.getHeight() * 0.5f);
+            g.setColour (kAccentDeep);
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
         }
 
         const int cy = r.getCentreY();
 
         if (isGlobal)
         {
-            drawGear (g, (float) r.getX() + 22.0f, (float) cy, 7.0f, sel ? kTeal : kTextMuted);
+            drawGear (g, (float) r.getX() + 22.0f, (float) cy, 7.0f, sel ? kAccent : kTextMuted);
         }
         else
         {
             g.setFont (uiFont (10.5f, true, 0.08f));
-            g.setColour (sel ? kTeal : kTextMuted);
+            g.setColour (sel ? kAccent : kTextMuted);
             g.drawText (juce::String (i + 1).paddedLeft ('0', 2), r.getX() + 12, r.getY(), 26, r.getHeight(),
                         juce::Justification::centredLeft, false);
         }
@@ -1542,7 +1744,7 @@ void ChainCard::paint (juce::Graphics& g)
         g.drawText (chainGroups[i], r.getX() + 40, r.getY(), r.getWidth() - 62, r.getHeight(),
                     juce::Justification::centredLeft, false);
 
-        g.setColour (moduleOn ? kTeal : juce::Colour (0xFF3D4F5D));
+        g.setColour (moduleOn ? kAccent : kTextMuted);
         g.fillEllipse ((float) r.getRight() - 20.0f, (float) cy - 3.0f, 6.0f, 6.0f);
     }
 }
@@ -1583,8 +1785,8 @@ VisualEq::VisualEq (MicForgeAudioProcessor& p) : proc (p)
     {
         slider.setSliderStyle (juce::Slider::LinearHorizontal);
         slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 24);
-        slider.setColour (juce::Slider::trackColourId, kTeal);
-        slider.setColour (juce::Slider::thumbColourId, kTeal);
+        slider.setColour (juce::Slider::trackColourId, kAccent);
+        slider.setColour (juce::Slider::thumbColourId, kAccent);
         label.setText (name, juce::dontSendNotification);
         label.setColour (juce::Label::textColourId, kTextSoft);
         label.setFont (uiFont (12));
@@ -1770,14 +1972,14 @@ void VisualEq::paint (juce::Graphics& g)
         if (n == 0) curve.startNewSubPath (b.getX(), y); else curve.lineTo (b.getX() + n, y);
     }
     bool enabled = value (pid::eqEnabled) > .5f;
-    g.setColour (enabled ? kTeal : kTextMuted);
+    g.setColour (enabled ? kAccent : kTextMuted);
     g.strokePath (curve, juce::PathStrokeType (2.2f));
     for (int i = 0; i < 7; ++i)
     {
         float x = xForHz (value (eqNodeFrequency (i)));
         float y = yForDb (i == 0 ? -3.0f : value (eqNodeGain (i)));
         const bool active = i < 5 || value (pid::extraEqEnabled[i-5]) > .5f;
-        g.setColour (! active ? kTextMuted : i == selected ? kAmber : kTeal);
+        g.setColour (! active ? kTextMuted : i == selected ? kAmber : kAccent);
         g.fillEllipse (x-9, y-9, 18, 18);
         g.setColour (kDark);
         g.setFont (uiFont (10, true));
@@ -1916,11 +2118,11 @@ ModulePanel::ModulePanel (MicForgeAudioProcessor& proc, const juce::String& grou
         auto& s = c->slider;
         s.setSliderStyle (group == "Reverb" ? juce::Slider::LinearHorizontal
                                            : juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setColour (juce::Slider::trackColourId, kTeal);
+        s.setColour (juce::Slider::trackColourId, kAccent);
         s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 28);
         s.setRotaryParameters (juce::MathConstants<float>::pi * 1.22f,
                                juce::MathConstants<float>::pi * 2.78f, true);
-        s.setColour (juce::Slider::rotarySliderFillColourId, kTeal);
+        s.setColour (juce::Slider::rotarySliderFillColourId, kAccent);
         s.setColour (juce::Slider::rotarySliderOutlineColourId, kTrack);
         s.setColour (juce::Slider::thumbColourId, kText);
         s.setColour (juce::Slider::textBoxTextColourId, kText);
@@ -2068,10 +2270,10 @@ CalibrationModal::CalibrationModal (MicForgeAudioProcessor& p)
         addAndMakeVisible (b);
     };
 
-    setupBtn (readyButton, "Ready", kTeal, kDark, juce::Colour (0),
+    setupBtn (readyButton, "Ready", kAccent, kDark, juce::Colour (0),
               [this] { if (onReady) onReady(); });
     readyButton.fontSize = 20.0f;
-    setupBtn (skipButton, "Skip", juce::Colour (0xFF18222B), kTextSoft, kCardBorder,
+    setupBtn (skipButton, "Skip", kControl, kTextSoft, kCardBorder,
               [this] { if (onSkip) onSkip(); });
     skipButton.fontSize = 19.0f;
     setupBtn (stopButton, "Stop & Use", kAmber, kDark, juce::Colour (0),
@@ -2084,8 +2286,8 @@ CalibrationModal::CalibrationModal (MicForgeAudioProcessor& p)
 
     setupBtn (closeButton, juce::String::fromUTF8 ("\xC3\x97"), juce::Colour (0), kTextDim, juce::Colour (0),
               [this] { if (onCancel) onCancel(); });
-    closeButton.fontSize = 28.0f;
-    closeButton.bold = false;
+    closeButton.setTitle ("Close calibration");
+    closeButton.glyph = ConsoleButton::Glyph::close;
 
     setVisible (false);
     setInterceptsMouseClicks (true, true);
@@ -2214,17 +2416,17 @@ void CalibrationModal::paint (juce::Graphics& g)
 
         // Soft pulsing halo.
         const float pulse = 0.5f + 0.5f * (float) std::sin (elapsedSec * 3.2);
-        g.setColour (kTeal.withAlpha (0.08f + 0.08f * pulse));
+        g.setColour (kAccent.withAlpha (0.08f + 0.08f * pulse));
         g.fillEllipse (cx - 54.0f - pulse * 8.0f, cy - 54.0f - pulse * 8.0f,
                        108.0f + pulse * 16.0f, 108.0f + pulse * 16.0f);
-        g.setColour (juce::Colour (0xFF102026));
+        g.setColour (kAccentFill);
         g.fillEllipse (cx - 42.0f, cy - 42.0f, 84.0f, 84.0f);
-        g.setColour (kTealDeep);
+        g.setColour (kAccentDeep);
         g.drawEllipse (cx - 42.0f, cy - 42.0f, 84.0f, 84.0f, 2.0f);
 
         // Animated equalizer bars inside the circle.
         static const float phases[] = { 0.0f, 1.1f, 2.3f, 3.4f, 4.5f };
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         for (int i = 0; i < 5; ++i)
         {
             const float wave = 0.35f + 0.65f * (0.5f + 0.5f * (float) std::sin (elapsedSec * 5.0 + phases[i]));
@@ -2254,7 +2456,7 @@ void CalibrationModal::paint (juce::Graphics& g)
         const float sweep = (float) std::fmod (elapsedSec * 0.55, 1.0);
         const float segW = bar.getWidth() * 0.34f;
         const float segX = bar.getX() + (bar.getWidth() - segW) * (0.5f - 0.5f * std::cos (sweep * juce::MathConstants<float>::twoPi));
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         g.fillRoundedRectangle (bar.withX (segX).withWidth (segW), 3.0f);
         return;
     }
@@ -2269,8 +2471,8 @@ void CalibrationModal::paint (juce::Graphics& g)
         {
             const bool done = i < stepIndex;
             const bool active = i == stepIndex;
-            g.setColour (active ? (take == CalibrationTake::speech ? kAmber : kTeal)
-                                : (done ? kTealDeep : kTrack));
+            g.setColour (active ? (take == CalibrationTake::speech ? kAmber : kAccent)
+                                : (done ? kAccentDeep : kTrack));
             const float segW = active ? 32.0f : 16.0f;
             const float sx = startX + (float) i * 26.0f + (i > stepIndex ? 16.0f : 0.0f);
             g.fillRoundedRectangle (sx, dotY - dotR * 0.5f, segW, dotR, dotR * 0.5f);
@@ -2282,7 +2484,7 @@ void CalibrationModal::paint (juce::Graphics& g)
           : take == CalibrationTake::speech ? "STEP 2 OF 3" + kDot + "NORMAL SPEECH" + kDot + "IMPORTANT"
                                             : "STEP 3 OF 3" + kDot + "LOUD TAKE" + kDot + "OPTIONAL";
         g.setFont (makeFont ("Segoe UI", 18.0f, true, 0.04f));
-        g.setColour (important ? kAmber : kTeal);
+        g.setColour (important ? kAmber : kAccent);
         g.drawText (stepLabel, x + 106, y, w - 150, 24, juce::Justification::centredLeft, false);
     }
     y += 42;
@@ -2295,11 +2497,11 @@ void CalibrationModal::paint (juce::Graphics& g)
         g.fillRoundedRectangle (box, 12.0f);
         g.setColour (kInsetBorder);
         g.drawRoundedRectangle (box.reduced (0.5f), 12.0f, 1.0f);
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         g.fillRoundedRectangle (box.getX(), box.getY() + 12.0f, 4.0f, box.getHeight() - 24.0f, 2.0f);
 
         g.setFont (makeFont ("Segoe UI", 16.0f, true, 0.04f));
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         g.drawText ("READ ALOUD (K, P, B, T, D, S, SH)", x + 22, topY + 14, w - 38, 22,
                     juce::Justification::centredLeft, false);
         g.setFont (uiFont (24.0f, false));
@@ -2401,7 +2603,7 @@ void CalibrationModal::paint (juce::Graphics& g)
         const float cy = (float) y + r + (take == CalibrationTake::speech ? 18.0f : 56.0f);
         g.setColour (kInset);
         g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, 4.0f);
 
         g.setFont (makeFont ("Segoe UI", take == CalibrationTake::speech ? 72.0f : 90.0f, true));
@@ -2476,9 +2678,9 @@ void CalibrationModal::paint (juce::Graphics& g)
         const int buckets = std::max (40, (int) inner.getWidth() / 3);
         const auto live = proc.getLiveWaveformMinMax (buckets);
 
-        g.setColour (juce::Colour (0xFF22323E));
+        g.setColour (kInsetBorder);
         g.drawHorizontalLine ((int) centreY, inner.getX(), inner.getRight());
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         for (int b = 0; b < buckets && (size_t) (b * 2 + 1) < live.size(); ++b)
         {
             const float bx = inner.getX() + ((float) b + 0.5f) * inner.getWidth() / (float) buckets;
@@ -2495,7 +2697,7 @@ void CalibrationModal::paint (juce::Graphics& g)
                                                  wf.getWidth() - 24.0f, 6.0f);
         g.setColour (kTrack);
         g.fillRoundedRectangle (bar, 3.0f);
-        g.setColour (kTeal);
+        g.setColour (kAccent);
         g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, progress)), 3.0f);
     }
 }
@@ -2510,7 +2712,33 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
       chain (p),
       calModal (p)
 {
-    setLookAndFeel (&lnf);
+    if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        muteMicButton.setTitle ("Mute mic");
+        muteMicButton.setClickingTogglesState (true);
+        muteMicButton.setWantsKeyboardFocus (true);
+        muteMicButton.fill = kInset;
+        muteMicButton.border = kCardBorder;
+        muteMicButton.onFill = kAmberBg;
+        muteMicButton.onTextColour = kAmber;
+        muteMicButton.fontSize = 11.5f;
+        muteMicButton.glyph = ConsoleButton::Glyph::speaker;
+        auto& param = *p.getAPVTS().getParameter (pid::monitorEnabled);
+        muteMicAttachment = std::make_unique<juce::ParameterAttachment> (param, [this] (float outputEnabled)
+        {
+            const bool muted = outputEnabled < 0.5f;
+            muteMicButton.setToggleState (muted, juce::dontSendNotification);
+            muteMicButton.setButtonText (muted ? "Mic muted" : "Mute mic");
+            muteMicButton.setTooltip (muted ? "Click to send your live microphone to the selected output."
+                : "Mute the live mic feed to Discord, recorders and other apps. Saved session playback remains audible.");
+        }, nullptr);
+        muteMicButton.onClick = [this]
+        {
+            muteMicAttachment->setValueAsCompleteGesture (muteMicButton.getToggleState() ? 0.0f : 1.0f);
+        };
+        muteMicAttachment->sendInitialUpdate();
+        addAndMakeVisible (muteMicButton);
+    }
 
     helpButton.setButtonText ("Help");
     helpButton.fill = kCard;
@@ -2547,7 +2775,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     addAndMakeVisible (presetButton);
 
     resetButton.setButtonText ("Reset");
-    resetButton.fill = juce::Colour (0xFF18222B);
+    resetButton.fill = kControl;
     resetButton.border = kCardBorder;
     resetButton.textColour = kText;
     resetButton.radius = 9.0f;
@@ -2564,8 +2792,8 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     addAndMakeVisible (calibrateButton);
 
     recalibrateButton.setButtonText ("Recalibrate");
-    recalibrateButton.fill = juce::Colour (0xFF18222B);
-    recalibrateButton.onFill = juce::Colour (0xFF18222B);
+    recalibrateButton.fill = kControl;
+    recalibrateButton.onFill = kControl;
     recalibrateButton.border = kCardBorder;
     recalibrateButton.textColour = kText;
     recalibrateButton.onTextColour = kText;
@@ -2589,31 +2817,33 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     referenceButton.fontSize = 12.0f;
     referenceButton.onClick = [this]
     {
-        if (! processor.hasSession()) return;
-        referenceChooser = std::make_unique<juce::FileChooser> (
-            "Choose a clean reference voice recording", juce::File(), "*.wav;*.flac;*.aif;*.aiff");
+        if (processor.hasReferenceSource())
+        {
+            chooseReference();
+            return;
+        }
+        juce::PopupMenu menu;
+        menu.addItem (1, "Record 8 seconds of my voice");
+        menu.addItem (2, "Load my saved raw WAV...");
         auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
-        referenceChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safe] (const juce::FileChooser& chooser)
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&referenceButton),
+            [safe] (int choice)
             {
                 if (safe == nullptr) return;
-                const auto file = chooser.getResult();
-                if (file.existsAsFile())
-                {
-                    if (! safe->processor.startReferenceMatch (file))
-                    {
-                        safe->referenceStatus = "Reference match needs a captured session of at least one second";
-                        safe->referenceStatusUntil = juce::Time::getMillisecondCounterHiRes() + 5000;
-                    }
-                }
+                if (choice == 1) safe->captureReferenceSource();
+                if (choice == 2) safe->chooseSessionWav (true);
             });
     };
     addAndMakeVisible (referenceButton);
-
+    // Keep an enabled tooltip target over the disabled button.
+    referenceUnavailable.setInterceptsMouseClicks (true, false);
+    referenceUnavailable.setAccessible (false);
+    addChildComponent (referenceUnavailable);
 
     addAndMakeVisible (analyzer);
     addAndMakeVisible (meters);
     addAndMakeVisible (sessionBar);
+    sessionBar.onLoadWav = [this] { chooseSessionWav (false); };
     addAndMakeVisible (chain);
     chain.onSelect = [this] (int index) { selectModule (index); };
     addAndMakeVisible (footer);
@@ -2625,6 +2855,37 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         modules.push_back (std::move (panel));
     }
     selectModule (0);
+
+    if (p.supportsSuperstar())
+    {
+        superstarButton.setButtonText ("I'm a Superstar");
+        superstarButton.setClickingTogglesState (true);
+        superstarButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        superstarButton.onClick = [this]
+        {
+            processor.setSuperstarEnabled (superstarButton.getToggleState());
+            updateSuperstarView();
+        };
+        superstarButton.setEnabled (false);
+        addAndMakeVisible (superstarButton);
+
+        superstarMix.setTitle ("Superstar Dry/Wet");
+        superstarMix.setSliderStyle (juce::Slider::LinearHorizontal);
+        superstarMix.setRange (0.0, 100.0, 1.0);
+        superstarMix.setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 32);
+        superstarMix.setTextValueSuffix ("%");
+        superstarMix.setColour (juce::Slider::trackColourId, superstarAccent);
+        superstarMix.setColour (juce::Slider::backgroundColourId, superstarBorder);
+        superstarMix.setColour (juce::Slider::thumbColourId, superstarText);
+        superstarMix.setColour (juce::Slider::textBoxTextColourId, superstarText);
+        superstarMix.setColour (juce::Slider::textBoxBackgroundColourId, superstarBackground);
+        superstarMix.setColour (juce::Slider::textBoxOutlineColourId, superstarBorder);
+        superstarMix.setTooltip ("Blend your calibrated mic with the Superstar sound.");
+        superstarMix.setValue (100.0 * p.getSuperstarMix(), juce::dontSendNotification);
+        superstarMix.onValueChange = [this] { processor.setSuperstarMix ((float) superstarMix.getValue() * 0.01f); };
+        addChildComponent (superstarMix);
+        updateSuperstarView();
+    }
 
     calModal.onReady  = [this] { startStepCountdown(); };
     calModal.onSkip   = [this] { skipCurrentStep(); };
@@ -2664,6 +2925,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     analyzer.setCompareBefore (beforeState);
     paramSignature = computeParameterSignature (processor);
 
+    setLookAndFeel (&lnf);
     setResizable (true, true);
     setResizeLimits (800, 1000, 1400, 1300);
     setSize (880, 1040);
@@ -2675,6 +2937,56 @@ MicForgeAudioProcessorEditor::~MicForgeAudioProcessorEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
+}
+
+void MicForgeAudioProcessorEditor::showReferenceStatus (juce::String text, double durationMs)
+{
+    referenceStatus = std::move (text);
+    referenceStatusUntil = juce::Time::getMillisecondCounterHiRes() + durationMs;
+}
+
+void MicForgeAudioProcessorEditor::chooseReference()
+{
+    referenceChooser = std::make_unique<juce::FileChooser> (
+        "Choose a clean reference voice recording", juce::File(), "*.wav;*.flac;*.aif;*.aiff");
+    auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+    referenceChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe] (const juce::FileChooser& chooser)
+        {
+            if (safe == nullptr || chooser.getResult() == juce::File()) return;
+            if (! safe->processor.startReferenceMatch (chooser.getResult()))
+                safe->showReferenceStatus ("Could not start Reference Match. Check the source and reference files.");
+        });
+}
+
+void MicForgeAudioProcessorEditor::chooseSessionWav (bool continueToReference)
+{
+    if (referenceCaptureDeadline > 0.0 || processor.isSessionImportBusy() || processor.isReferenceMatchRunning())
+        return;
+    auto directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                         .getChildFile ("MicForge").getChildFile ("Sessions");
+    if (! directory.isDirectory())
+        directory = directory.getParentDirectory().getParentDirectory();
+    sessionChooser = std::make_unique<juce::FileChooser> ("Load your raw mic WAV", directory, "*.wav");
+    auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+    sessionChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe, continueToReference] (const juce::FileChooser& chooser)
+        {
+            if (safe == nullptr || chooser.getResult() == juce::File()) return;
+            if (safe->processor.startSessionImport (chooser.getResult()))
+                safe->referenceAfterImport = continueToReference;
+            else
+                safe->showReferenceStatus ("Could not start loading the raw WAV.");
+        });
+}
+
+void MicForgeAudioProcessorEditor::captureReferenceSource()
+{
+    if (! processor.hasSavedCalibration() || processor.isSessionImportBusy() || processor.isSessionRecording()
+        || processor.isSessionStartPending() || processor.isCalRecording() || processor.isReferenceMatchRunning())
+        return;
+    processor.requestSessionStart (8.0);
+    referenceCaptureDeadline = juce::Time::getMillisecondCounterHiRes() + 12000.0;
 }
 
 void MicForgeAudioProcessorEditor::choosePreset (bool save)
@@ -2740,8 +3052,8 @@ void MicForgeAudioProcessorEditor::setCalibrateIdle()
 {
     calibrateButton.setEnabled (true);
     calibrateButton.setButtonText ("Calibrate");
-    calibrateButton.fill = kTeal;
-    calibrateButton.onFill = kTeal;
+    calibrateButton.fill = kAccent;
+    calibrateButton.onFill = kAccent;
     calibrateButton.textColour = kDark;
     calibrateButton.onTextColour = kDark;
     calibrateButton.repaint();
@@ -3099,9 +3411,72 @@ void MicForgeAudioProcessorEditor::timerCallback()
                          || calPhase == CalPhase::recording || calPhase == CalPhase::analyzing
                          || processor.isCalRecording() || processor.isCalibrationStartPending()
                          || processor.isCalibrationAnalysisRunning();
-    referenceButton.setEnabled (processor.hasSession() && ! processor.isReferenceMatchRunning() && ! calBusy);
+    if (referenceCaptureDeadline > 0.0)
+    {
+        if (! processor.isSessionStartPending() && ! processor.isSessionRecording())
+        {
+            referenceCaptureDeadline = 0.0;
+            if (processor.startCapturedSessionImport())
+                referenceAfterImport = true;
+            else
+                showReferenceStatus ("No voice sample captured. Check the mic input and try again.");
+        }
+        else if (now >= referenceCaptureDeadline)
+        {
+            processor.requestSessionStop();
+            referenceCaptureDeadline = 0.0;
+            showReferenceStatus ("The recording did not finish. Check the mic input and try again.");
+        }
+    }
+
+    juce::String importStatus;
+    bool importOk = false;
+    if (processor.collectSessionImport (importStatus, importOk))
+    {
+        showReferenceStatus (importStatus);
+        const bool continueToReference = std::exchange (referenceAfterImport, false);
+        if (importOk && continueToReference)
+        {
+            if (processor.hasReferenceSource())
+                chooseReference();
+            else
+                showReferenceStatus ("Reference Match needs a voice sample at 24 kHz or higher.");
+        }
+    }
+
+    const bool sourceBusy = referenceCaptureDeadline > 0.0 || processor.isSessionImportBusy();
+    const bool referenceBusy = processor.isReferenceMatchRunning();
+    const bool hasSource = processor.hasReferenceSource();
+    const bool calibrated = processor.hasSavedCalibration();
+    const bool referenceAvailable = ! calBusy && ! sourceBusy && ! referenceBusy && (hasSource || calibrated);
+    const juce::String referenceTip =
+        calBusy ? "Finish calibration before starting Reference Match."
+        : sourceBusy ? "Wait for the voice sample to finish recording or loading."
+        : referenceBusy ? "Reference Match is analyzing the reference audio."
+        : hasSource ? "Compare this raw mic session with a reference voice recording."
+        : calibrated ? "Record a short voice sample or load a saved raw WAV. Your calibration is already saved."
+        : "Calibrate or use Load WAV to add a raw mic recording before matching a reference.";
+    referenceButton.setEnabled (referenceAvailable);
+    referenceButton.setTooltip (referenceTip);
+    referenceUnavailable.setTooltip (referenceTip);
+    referenceUnavailable.setVisible (! referenceAvailable && ! showingSuperstar);
+    sessionBar.setLoadEnabled (! calBusy && ! sourceBusy && ! referenceBusy);
+    presetButton.setEnabled (! sourceBusy);
+    resetButton.setEnabled (! sourceBusy);
+    if (! calBusy) calibrateButton.setEnabled (! sourceBusy);
+
+    if (processor.supportsSuperstar())
+    {
+        const bool available = processor.canEnableSuperstar() && calPhase == CalPhase::idle
+                            && ! calBusy && ! referenceBusy && ! sourceBusy;
+        superstarButton.setEnabled (processor.isSuperstarEnabled() || available);
+        superstarButton.setTooltip (processor.canEnableSuperstar()
+            ? "Switch between the Superstar singing preset and your speaking setup."
+            : "Complete mic calibration to unlock Superstar.");
+        if (showingSuperstar != processor.isSuperstarEnabled()) updateSuperstarView();
+    }
     recalibrateButton.setEnabled (processor.hasCalibrationTakesForAnalysis() && ! calBusy
-                                  && ! processor.isReferenceMatchRunning()
+                                  && ! referenceBusy && ! sourceBusy
                                   && (calPhase == CalPhase::idle || calPhase == CalPhase::loudChoice));
 
     // Session bar UI (session adoption/render happens on the message thread).
@@ -3116,7 +3491,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
 
         const uint64_t sig = computeParameterSignature (processor);
         if (sig != paramSignature) analyzer.refreshReference();
-        if (processor.hasSession() && ! processor.isSessionRecording())
+        if (processor.hasSession() && ! processor.isSessionRecording() && ! sourceBusy)
         {
             if (sig != paramSignature)
             {
@@ -3244,6 +3619,15 @@ void MicForgeAudioProcessorEditor::timerCallback()
     }
 
     const float inDb = processor.getInputLevelDb();
+    if (showingSuperstar && isShowing())
+    {
+        const float elapsed = (float) juce::jlimit (0.0, 0.1, (now - superstarGlowFrameMs) * 0.001);
+        superstarGlowFrameMs = now;
+        const float level = std::isfinite (inDb) ? juce::jlimit (0.0f, 1.0f, (inDb + 44.0f) / 36.0f) : 0.0f;
+        const float time = level > superstarVoiceGlow ? 0.085f : 0.45f;
+        superstarVoiceGlow += (level - superstarVoiceGlow) * (1.0f - std::exp (-elapsed / time));
+        repaint();
+    }
     const float outDb = processor.getOutputLevelDb();
     const bool sessionPlaying = processor.isSessionPlaying();
     const float gr = before ? 0.0f
@@ -3256,8 +3640,19 @@ void MicForgeAudioProcessorEditor::timerCallback()
     const juce::String leftText = juce::String (processor.getCurrentSampleRate() / 1000.0, 1) + " kHz" + kDot
                                   + (processor.getTotalNumOutputChannels() >= 2 ? "Stereo" : "Mono");
     juce::String rightText;
-    juce::Colour rc = kTeal;
-    if (processor.isReferenceMatchRunning())
+    juce::Colour rc = kAccent;
+    if (referenceCaptureDeadline > 0.0)
+    {
+        rightText = "Recording your voice for Reference Match"
+                  + kDot + juce::String ((int) std::round (processor.getSessionRecordProgress() * 100.0f)) + "%";
+        rc = kAmber;
+    }
+    else if (processor.isSessionImportBusy())
+    {
+        rightText = "Preparing your raw mic session...";
+        rc = kAmber;
+    }
+    else if (processor.isReferenceMatchRunning())
     {
         rightText = "Analyzing reference...";
         rc = kAmber;
@@ -3265,7 +3660,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
     else if (referenceStatusUntil > now)
     {
         rightText = referenceStatus;
-        rc = kTeal;
+        rc = kAccent;
     }
     else if (resetFlashUntilMs > now)
     {
@@ -3287,7 +3682,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
         const bool matched = before && apvts.getRawParameterValue (pid::compareMatch)->load() > 0.5f;
         rightText = "Session" + kDot + (before ? (matched ? "Before raw (level matched)" : "Before raw")
                                                : (matched ? "After processed (level matched)" : "After processed"));
-        rc = before ? kAmber : kTeal;
+        rc = before ? kAmber : kAccent;
     }
     else if (calPhase == CalPhase::prep)
     {
@@ -3316,7 +3711,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
     else if (calPhase == CalPhase::analyzing)
     {
         rightText = "Making your microphone sound dreamy...";
-        rc = kTeal;
+        rc = kAccent;
     }
     else if (before)
     {
@@ -3326,46 +3721,129 @@ void MicForgeAudioProcessorEditor::timerCallback()
     else if (processor.getLatestResult() != nullptr)
     {
         rightText = "After" + kDot + "chain restored";
-        rc = kTeal;
+        rc = kAccent;
     }
     else
     {
         rightText = "After" + kDot + "chain active";
-        rc = kTeal;
+        rc = kAccent;
     }
     footer.setTexts (leftText, rightText, rc);
 }
 
+StandaloneShortcutTarget::SuperstarResult MicForgeAudioProcessorEditor::toggleSuperstarFromShortcut()
+{
+    if (processor.isSuperstarEnabled())
+    {
+        processor.setSuperstarEnabled (false);
+        updateSuperstarView();
+        return SuperstarResult::disabled;
+    }
+    if (! processor.canEnableSuperstar()) return SuperstarResult::calibrationNeeded;
+    if (! superstarButton.isEnabled() || calPhase != CalPhase::idle || isCurrentlyBlockedByAnotherModalComponent())
+        return SuperstarResult::busy;
+    processor.setSuperstarEnabled (true);
+    updateSuperstarView();
+    return SuperstarResult::enabled;
+}
+
+void MicForgeAudioProcessorEditor::updateSuperstarView()
+{
+    showingSuperstar = processor.isSuperstarEnabled();
+    superstarGlowStartMs = superstarGlowFrameMs = juce::Time::getMillisecondCounterHiRes();
+    superstarVoiceGlow = 0.0f;
+    superstarButton.setToggleState (showingSuperstar, juce::dontSendNotification);
+    superstarButton.setButtonText (showingSuperstar ? "Back to speaking" : "I'm a Superstar");
+    superstarMix.setVisible (showingSuperstar);
+    muteMicButton.setVisible (! showingSuperstar && muteMicAttachment != nullptr);
+    referenceUnavailable.setVisible (! showingSuperstar && ! referenceButton.isEnabled());
+    for (auto* button : { &helpButton, &presetButton, &resetButton, &calibrateButton,
+                          &recalibrateButton, &referenceButton })
+        button->setVisible (! showingSuperstar);
+    analyzer.setVisible (! showingSuperstar);
+    sessionBar.setVisible (! showingSuperstar);
+    meters.setVisible (! showingSuperstar);
+    chain.setVisible (! showingSuperstar);
+    footer.setVisible (! showingSuperstar);
+    for (size_t i = 0; i < modules.size(); ++i)
+        modules[i]->setVisible (! showingSuperstar && (int) i == selectedModule);
+    resized();
+    repaint();
+}
+
 void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (kBg);
+    if (showingSuperstar)
+    {
+        const auto seconds = (superstarGlowFrameMs - superstarGlowStartMs) * 0.001;
+        const float breath = (float) (0.5 - 0.5 * std::cos (seconds * juce::MathConstants<double>::twoPi / 4.8));
+        const float glow = 0.18f + 0.12f * breath + 0.52f * superstarVoiceGlow;
+        drawSuperstarBackdrop (g, getLocalBounds().toFloat(), glow);
 
-    // logo tile
-    const auto logo = juce::Rectangle<float> (14.0f, 14.0f, 44.0f, 44.0f);
-    g.setColour (juce::Colour (0xFF102026));
-    g.fillRoundedRectangle (logo, 12.0f);
-    g.setColour (juce::Colour (0xFF2C6662));
-    g.drawRoundedRectangle (logo.reduced (0.5f), 12.0f, 1.0f);
+        const auto bounds = superstarMix.getBounds();
+        const auto card = bounds.expanded (38, 0).withTrimmedTop (-156).withTrimmedBottom (-94);
+        g.setColour (superstarPanel.darker (0.30f));
+        g.fillRoundedRectangle (card.toFloat(), 18.0f);
+        auto cardRim = superstarRainbow (card.toFloat());
+        cardRim.multiplyOpacity (0.72f + 0.28f * superstarVoiceGlow);
+        g.setGradientFill (cardRim);
+        g.drawRoundedRectangle (card.toFloat().reduced (0.5f), 18.0f, 1.5f);
+        drawSuperstarStar (g, { (float) card.getCentreX() - 172.0f, (float) card.getY() + 51.0f }, 15.0f);
+        drawSuperstarStar (g, { (float) card.getCentreX() + 172.0f, (float) card.getY() + 51.0f }, 11.0f);
+
+        g.setColour (superstarAccent);
+        g.setFont (uiFont (33.0f, true));
+        g.drawText ("I'm a Superstar", card.withTrimmedTop (26).removeFromTop (52), juce::Justification::centred);
+        g.setColour (superstarText);
+        g.setFont (uiFont (15.0f));
+        g.drawText ("Saturation, vocal doubling and ducked delay",
+                    card.withTrimmedTop (78).removeFromTop (32), juce::Justification::centred);
+        g.setFont (uiFont (13.0f, true));
+        g.drawText ("Dry/Wet", bounds.withY (bounds.getY() - 26).withHeight (24), juce::Justification::centredLeft);
+
+        const bool micOn = processor.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
+        const auto hint = micOn ? "Switch off Superstar to return to your speaking setup."
+                                : "Mic output is muted. Return to speaking and click Mic muted to unmute.";
+        g.setFont (uiFont (13.0f));
+        g.drawText (hint, card.withTrimmedTop (card.getHeight() - 56).reduced (12, 0),
+                    juce::Justification::centred);
+        return;
+    }
+
+    g.fillAll (kBg);
+    const auto header = juce::Rectangle<float> (14.0f, 10.0f, (float) getWidth() - 28.0f,
+                                               muteMicAttachment != nullptr ? 98.0f : 76.0f);
+    g.setColour (kCard);
+    g.fillRoundedRectangle (header, kCardRadius);
+    const auto logoGlow = juce::Point<float> (46.0f, 37.0f);
+    const juce::ColourGradient headerFill (kAccent.withAlpha (0.22f), logoGlow,
+                                           kAccent.withAlpha (0.0f), logoGlow.translated (224.0f, 0.0f), true);
+    g.setGradientFill (headerFill);
+    g.fillRoundedRectangle (header, kCardRadius);
+    g.setColour (kCardBorder);
+    g.drawRoundedRectangle (header.reduced (0.5f), kCardRadius, 1.0f);
+
+    const auto logo = juce::Rectangle<float> (24.0f, 19.0f, 44.0f, 44.0f);
+    g.setGradientFill (juce::ColourGradient::vertical (kAccent.interpolatedWith (kAccentLight, 0.55f),
+                                                      logo.getY(), kAccent, logo.getBottom()));
+    g.fillRoundedRectangle (logo, 15.0f);
 
     static const float barH[] = { 8.0f, 15.0f, 22.0f, 14.0f, 9.0f };
-    g.setColour (kTeal);
+    g.setColour (kDark);
     for (int i = 0; i < 5; ++i)
     {
         const float x = logo.getX() + 11.0f + (float) i * 5.6f;
         const float hh = barH[i];
-        g.drawLine (x, logo.getCentreY() - hh * 0.5f, x, logo.getCentreY() + hh * 0.5f, 2.6f);
+        g.fillRoundedRectangle (x - 1.3f, logo.getCentreY() - hh * 0.5f, 2.6f, hh, 1.3f);
     }
 
-    g.setFont (uiFont (21.0f, true, 0.02f));
+    g.setFont (uiFont (22.0f, true));
     g.setColour (kText);
-    g.drawText ("MICFORGE", 70, 15, 260, 26, juce::Justification::centredLeft, false);
+    g.drawText ("MicForge", 80, 19, 132, 28, juce::Justification::centredLeft, false);
 
     g.setFont (capsFont (9.5f));
     g.setColour (kTextDim);
-    g.drawText ("VOICE CONSOLE", 71, 43, 240, 16, juce::Justification::centredLeft, false);
-
-    g.setColour (juce::Colour (0xFF17232D));
-    g.fillRect (14, 82, getWidth() - 28, 1);
+    g.drawText ("VOICE CONSOLE", 81, 46, 128, 16, juce::Justification::centredLeft, false);
 }
 
 void MicForgeAudioProcessorEditor::resized()
@@ -3373,8 +3851,9 @@ void MicForgeAudioProcessorEditor::resized()
     auto area = getLocalBounds();
 
     // header buttons
-    const int topY = 14, btnH = 40;
-    int right = getWidth() - 14;
+    const int topY = 21, btnH = 39;
+    muteMicButton.setBounds (24, 70, 128, 28);
+    int right = getWidth() - 24;
     calibrateButton.setBounds (right - 112, topY, 112, btnH);
     right -= 112 + 8;
     recalibrateButton.setBounds (right - 96, topY, 96, btnH);
@@ -3382,12 +3861,15 @@ void MicForgeAudioProcessorEditor::resized()
     resetButton.setBounds (right - 72, topY, 72, btnH);
     right -= 72 + 8;
     referenceButton.setBounds (right - 112, topY, 112, btnH);
+    referenceUnavailable.setBounds (referenceButton.getBounds());
     right -= 112 + 8;
     helpButton.setBounds (right - 52, topY, 52, btnH);
     right -= 52 + 8;
     presetButton.setBounds (right - 76, topY, 76, btnH);
+    const int mixWidth = std::min (460, getWidth() - 112);
+    superstarMix.setBounds ((getWidth() - mixWidth) / 2, getHeight() / 2 + 25, mixWidth, 42);
 
-    area.removeFromTop (92);
+    area.removeFromTop (muteMicAttachment != nullptr ? 114 : 92);
     footer.setBounds (area.removeFromBottom (34));
     area.reduce (14, 0);
     area.removeFromTop (6);
@@ -3399,6 +3881,17 @@ void MicForgeAudioProcessorEditor::resized()
     area.removeFromTop (10);
     meters.setBounds (area.removeFromTop (58));
     area.removeFromTop (10);
+
+    if (processor.supportsSuperstar())
+    {
+        constexpr int buttonHeight = 66;
+        const auto banner = area.removeFromTop (buttonHeight);
+        const auto mix = superstarMix.getBounds();
+        superstarButton.setBounds (showingSuperstar
+            ? mix.expanded (38, 0).withY (mix.getBottom() + 108).withHeight (buttonHeight)
+            : banner);
+        area.removeFromTop (10);
+    }
 
     auto bottom = area;
     bottom.removeFromBottom (8);

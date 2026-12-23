@@ -9,23 +9,26 @@
 
 namespace mfui
 {
-inline const juce::Colour kBg          (0xFF0B1116);
-inline const juce::Colour kCard        (0xFF121A21);
-inline const juce::Colour kCardBorder  (0xFF1F2C37);
-inline const juce::Colour kInset       (0xFF0A1015);
-inline const juce::Colour kInsetBorder (0xFF22313D);
-inline const juce::Colour kTrack       (0xFF26333F);
-inline const juce::Colour kText        (0xFFE9F1F6);
-inline const juce::Colour kTextSoft    (0xFFBAC8D3);
-inline const juce::Colour kTextDim     (0xFF7F919F);
-inline const juce::Colour kTextMuted   (0xFF5C6E7D);
-inline const juce::Colour kTeal        (0xFF48E0C6);
-inline const juce::Colour kTealDeep    (0xFF2A7770);
-inline const juce::Colour kTealFill    (0xFF163330);
-inline const juce::Colour kAmber       (0xFFEBA94E);
-inline const juce::Colour kAmberBg     (0xFF2B2419);
-inline const juce::Colour kAmberBorder (0xFF5A4424);
-inline const juce::Colour kDark        (0xFF06110F);
+inline const juce::Colour kBg          (0xFF08090A);
+inline const juce::Colour kCard        (0xFF141517);
+inline const juce::Colour kCardBorder  (0xFF2A2B2F);
+inline const juce::Colour kInset       (0xFF0C0D0F);
+inline const juce::Colour kInsetBorder (0xFF25272B);
+inline const juce::Colour kTrack       (0xFF2A2C30);
+inline const juce::Colour kControl     (0xFF1D1F22);
+inline const juce::Colour kText        (0xFFF8F9FA);
+inline const juce::Colour kTextSoft    (0xFFD4D6DB);
+inline const juce::Colour kTextDim     (0xFFA8ABB2);
+inline const juce::Colour kTextMuted   (0xFF858990);
+inline const juce::Colour kAccent      (0xFFFF750B);
+inline const juce::Colour kAccentLight (0xFFFF9A35);
+inline const juce::Colour kAccentDeep  (0xFFC6601D);
+inline const juce::Colour kAccentFill  (0xFF2B190E);
+inline const juce::Colour kAmber       (0xFFFFCE73);
+inline const juce::Colour kAmberBg     (0xFF352716);
+inline const juce::Colour kAmberBorder (0xFF695024);
+inline const juce::Colour kDark        (0xFF18100A);
+inline constexpr float kCardRadius = 19.0f;
 
 inline juce::Font makeFont (const char* family, float height, bool bold, float kerning = 0.0f)
 {
@@ -94,7 +97,7 @@ public:
     explicit ConsoleButton (const juce::String& text);
 
     juce::Colour fill { mfui::kCard };
-    juce::Colour onFill { mfui::kTeal };
+    juce::Colour onFill { mfui::kAccent };
     juce::Colour border { 0 };
     juce::Colour textColour { mfui::kText };
     juce::Colour onTextColour { mfui::kDark };
@@ -103,7 +106,7 @@ public:
     bool bold = true;
     float kerning = 0.01f;
 
-    enum class Glyph { none, record, play, stop };
+    enum class Glyph { none, record, play, stop, speaker, close };
     Glyph glyph = Glyph::none;
 
     void paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
@@ -114,6 +117,12 @@ class CardComponent : public juce::Component
 {
 public:
     void paint (juce::Graphics& g) override;
+};
+
+class SuperstarButton : public juce::TextButton
+{
+public:
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 };
 
 //==============================================================================
@@ -206,13 +215,15 @@ public:
     void resized() override;
     void paint (juce::Graphics& g) override;
     void refresh();
+    void setLoadEnabled (bool enabled) { loadButton.setEnabled (enabled); }
+    std::function<void()> onLoadWav;
 
 private:
     juce::Rectangle<int> waveBounds() const;
     void updateButtons (bool playing, bool hasSession);
 
     MicForgeAudioProcessor& proc;
-    ConsoleButton playButton, loopButton, saveButton;
+    ConsoleButton playButton, loopButton, saveButton, loadButton;
     juce::ToggleButton liveMonitorButton, localMonitorButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monitorAttach;
 
@@ -336,7 +347,7 @@ public:
 
 private:
     juce::String left, right;
-    juce::Colour rightColour { mfui::kTeal };
+    juce::Colour rightColour { mfui::kAccent };
 };
 
 //==============================================================================
@@ -388,6 +399,7 @@ private:
 
 //==============================================================================
 class MicForgeAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                     public StandaloneShortcutTarget,
                                      private juce::Timer
 {
 public:
@@ -396,6 +408,7 @@ public:
 
     void paint (juce::Graphics& g) override;
     void resized() override;
+    SuperstarResult toggleSuperstarFromShortcut() override;
 
     /** Switches the right-hand processor panel and highlights the chain row. */
     void selectModule (int index);
@@ -424,14 +437,30 @@ private:
     void setCalibrateRecording();
     void setCalibrateLoudChoice();
     void setCalibrateAnalyzing();
+    void updateSuperstarView();
+    void chooseReference();
+    void chooseSessionWav (bool continueToReference);
+    void captureReferenceSource();
+    void showReferenceStatus (juce::String text, double durationMs = 8000.0);
 
     MicForgeAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
     juce::TooltipWindow tooltips;
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
+    ConsoleButton muteMicButton;
+    std::unique_ptr<juce::ParameterAttachment> muteMicAttachment;
+    SuperstarButton superstarButton;
+    juce::Slider superstarMix;
+    bool showingSuperstar = false;
+    double superstarGlowStartMs = 0.0, superstarGlowFrameMs = 0.0;
+    float superstarVoiceGlow = 0.0f;
     std::unique_ptr<juce::FileChooser> presetChooser;
     double presetFlashUntil = 0.0;
     std::unique_ptr<juce::FileChooser> referenceChooser;
+    std::unique_ptr<juce::FileChooser> sessionChooser;
+    juce::Label referenceUnavailable;
+    bool referenceAfterImport = false;
+    double referenceCaptureDeadline = 0.0;
     juce::String referenceStatus;
     double referenceStatusUntil = 0;
     AnalyzerCard analyzer;

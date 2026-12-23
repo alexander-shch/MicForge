@@ -14,6 +14,7 @@
 #include "Pipeline.h"
 #include "ReferenceOverlay.h"
 #include "StandaloneMonitorControl.h"
+#include "Superstar.h"
 
 class MicForgeAudioProcessor : public juce::AudioProcessor,
                                public StandaloneMonitorControl,
@@ -74,6 +75,13 @@ public:
     }
     bool isLocalMonitorEnabled() const noexcept override { return localMonitorEnabled; }
 
+    bool supportsSuperstar() const noexcept;
+    bool canEnableSuperstar() const noexcept;
+    bool isSuperstarEnabled() const noexcept { return superstarEnabled.load(); }
+    void setSuperstarEnabled (bool enabled);
+    float getSuperstarMix() const noexcept { return superstarMix.load(); }
+    void setSuperstarMix (float mix) noexcept;
+
     // ---- calibration API (message thread) ----
     // Guided calibration records independent takes: room noise (open mic), normal speech
     // (reading the on-screen script), and an optional loud/shout take. Each take can be
@@ -108,6 +116,7 @@ public:
     float getCalibrationTakeSeconds (micforge::CalibrationTake take) const noexcept;
     /** True when the stored takes are complete enough to run (or re-run) calibration. */
     bool hasCalibrationTakesForAnalysis() const noexcept;
+    bool hasSavedCalibration() const noexcept { return hasCalibrationProfile; }
 
     micforge::CalibrationResult runCalibrationAnalysis (bool reapplyReference = false); // blocking, message thread
     /** Background calibration analysis used by the editor: the heavy STFT analysis and the
@@ -146,7 +155,7 @@ public:
     // ---- session recorder / audition (record raw input, compare raw vs processed) ----
     static constexpr double maxSessionSeconds = 60.0;
 
-    void requestSessionStart();
+    void requestSessionStart (double seconds = maxSessionSeconds);
     void requestSessionStop();
     bool isSessionRecording() const noexcept { return sessionRecording.load(); }
     int getSessionRecordedSamples() const noexcept { return sessionRecordedSamples.load(); }
@@ -155,6 +164,11 @@ public:
     float getSessionDurationSeconds() const;
     float getSessionPositionSeconds() const;
     bool hasSession() const;
+    bool hasReferenceSource() const;
+    bool startSessionImport (const juce::File& wav);
+    bool startCapturedSessionImport();
+    bool isSessionImportBusy() const noexcept;
+    bool collectSessionImport (juce::String& status, bool& ok);
     bool isSessionPlaying() const noexcept { return sessionPlaying.load(); }
     void requestSessionPlay();
     void requestSessionStopPlayback();
@@ -292,6 +306,17 @@ private:
     bool installSession (std::vector<float> dry, double sampleRate,
                          juce::String* statusMessage, bool writeFiles);
     void installSessionBuffers (std::vector<float> dry, std::vector<float> wet, double sampleRate);
+    bool startSessionImportJob (juce::File wav, std::vector<float> dry, double sampleRate);
+
+    struct SessionImportJob
+    {
+        std::atomic<bool> running { true };
+        std::vector<float> dry, wet;
+        double sampleRate = 0.0;
+        unsigned long long epoch = 0;
+        juce::String error;
+    };
+    std::shared_ptr<SessionImportJob> sessionImportJob;
 
     // Shared with the detached analysis thread; outlives the processor if a job is still finishing.
     struct AnalysisJob
@@ -334,6 +359,9 @@ private:
     std::shared_ptr<SessionSaveJob> sessionSaveJob;
 
     juce::AudioProcessorValueTreeState apvts;
+    micforge::Superstar superstar;
+    std::atomic<bool> superstarEnabled { false };
+    std::atomic<float> superstarMix { 0.55f };
     std::function<bool (bool)> localMonitorHandler;
     bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
@@ -394,6 +422,7 @@ private:
     std::vector<float> sessionRecordBuffer;
     int sessionRecordWritePos = 0;
     std::atomic<bool> sessionRequestStart { false };
+    std::atomic<double> sessionRequestedSeconds { maxSessionSeconds };
     std::atomic<bool> sessionRequestStop { false };
     std::atomic<bool> sessionRecording { false };
     std::atomic<int> sessionRecordedSamples { 0 };

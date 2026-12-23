@@ -32,7 +32,7 @@ For Discord and other Windows apps that select a microphone device, see
 ## Session
 
 - **Play** auditions the most recent successful calibration: the session is your stored takes joined in order (room noise, normal speech, then the optional loud take if captured), separated by 250 ms of silence. **Loop** repeats it. The playhead follows playback.
-- **Live Monitor**, called **Live mic output** in the standalone app, controls whether the live microphone reaches the selected output. Keep it on for Discord or Sound Recorder. Turn it off when auditioning on speakers or when you want to hear only the session. The standalone app also has an optional **Local monitor** switch that copies the virtual microphone to the Windows default playback device without changing the CABLE route. Use headphones to prevent feedback. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for the device settings and optional Windows rename.
+- In the standalone app, **Mute mic** under the logo stops the live feed to Discord, recorders and other apps. **Local monitor** in Session lets you hear the virtual microphone through the Windows playback device. In a plugin host, **Live Monitor** controls whether the live mic reaches the host output. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for device settings.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
 - **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
 
@@ -40,7 +40,7 @@ For Discord and other Windows apps that select a microphone device, see
 
 Reference Match suggests tonal and dynamics settings using a clean reference recording as a guide. Your microphone remains the audio source.
 
-1. Calibrate first. Press **Reference Match** and choose a clean mono WAV, FLAC or AIFF recording at the same sample rate as the session. Use clear speech without music, game sounds or clipping.
+1. Press **Reference Match** and choose a clean mono WAV, FLAC or AIFF at the same sample rate as your mic session. Use clear speech without music, game sounds or clipping. If your calibration is saved but the session is gone, Reference Match offers to record eight seconds of your voice or load a saved raw WAV. Both options keep the existing calibration.
 2. Open **Curve** to compare the reference and predicted EQ response. Select the EQ module to adjust the bands manually.
 3. Use **Match Amount** to blend the suggested settings with your calibrated settings. At 0% the reference adjustment is removed. At 100% the full suggested adjustment is applied.
 4. **Bypass** temporarily removes the reference adjustment so you can hear the calibrated chain. The Input Analyzer's Before/After comparison controls the whole chain independently.

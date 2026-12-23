@@ -19,8 +19,8 @@ same idea applies to session playback: one gain pair is computed from the whole 
 the same loudness.
 
 Use headphones in the Standalone app or on a second listen bus: toggling while monitoring
-through speakers can feed back, or turn **Live mic output** off (**Live Monitor** in the
-plugin). When Before is active, the
+through speakers can feed back. To mute the live feed, click **Mute mic** in the standalone
+app or turn **Live Monitor** off in the plugin. When Before is active, the
 output meter shows the dry level.
 
 Input Trim and Output Trim are dB parameters converted to linear gain (smoothed over 20 ms)
@@ -33,7 +33,7 @@ The **Session** card sits at the top of the window, so the flow reads top to bot
 
 - **Where the session comes from:** the guided calibration takes. There is no separate Record
   button — calibrating captures three independent raw mic takes (pre-processing, mono):
-  room noise (4 s target), normal speech (5-15 s), and an optional loud take (5 s). Once
+  room noise (4 s target), normal speech (until **Done** or 30 s), and an optional loud take (5 s). Once
   analysis succeeds, the stored takes are concatenated into the session as
   `noise + 250 ms silence + speech [+ 250 ms silence + loud]`, with 5 ms fades on each
   segment, and installed as the current session (raw + processed render through the same
@@ -64,11 +64,12 @@ The **Session** card sits at the top of the window, so the flow reads top to bot
   a background thread (button shows `Saving...`, status line reports the result).
   Calibration adoption never writes files on its own. `saveSessionWavs()` remains as the
   synchronous API for host/tests.
-- **Live Monitor** switch (shown as **Live mic output** in the standalone app): when on,
-  the live mic feeds the selected output. Turn it
-  off to mute live monitoring while auditioning a session (useful in the Standalone app or
-  on speakers to avoid feedback); session playback still plays at full level. Calibration
-  capture always uses the raw mic input regardless of this switch.
+- **Load WAV**: open a saved `-raw.wav` to restore the mic audio for A/B playback and
+  Reference Match. MicForge renders the After version with your current chain. Loading a
+  WAV keeps the existing calibration and does not recreate the separate wizard takes.
+- **Mute mic** in the standalone app stops the live feed to the selected output.
+  In a plugin host, use **Live Monitor** to control the live feed. Session playback
+  and raw calibration capture still work while the live feed is muted.
 
 Sessions live in memory only (not saved in plugin state); the WAV pair on disk is the
 durable copy. Recalibrating replaces the session.

@@ -2,6 +2,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <BinaryData.h>
+#include <array>
 #include <functional>
 #include "WindowsTray.h"
 #include "StandaloneRouting.h"
@@ -14,7 +15,7 @@ class MicForgeWindow final : public juce::StandaloneFilterWindow
 {
 public:
     MicForgeWindow (juce::PropertySet* settings, std::function<void()> hide)
-        : StandaloneFilterWindow ("MicForge", juce::Colour (0xff101820), settings, false),
+        : StandaloneFilterWindow ("MicForge", juce::Colour (0xff141517), settings, false),
           hideWindow (std::move (hide))
     {
         setIcon (juce::ImageFileFormat::loadFrom (BinaryData::MicForgeTray_png,
@@ -35,15 +36,114 @@ private:
 class MicForgeTray final : public WindowsTrayIcon
 {
 public:
-    std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit;
+    std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit, toggleMute, toggleSuperstar;
 
     MicForgeTray ()
     {
         onLeftClick = [this] { if (showWindow) showWindow(); };
         onRightClick = [this] { showMenu(); };
+        onHotkey = [this] (int id)
+        {
+            if (id == shortcuts[0].registration && toggleMute) toggleMute();
+            if (id == shortcuts[1].registration && showWindow)
+            {
+                focusForMenu();
+                showWindow();
+            }
+            if (id == shortcuts[2].registration && toggleSuperstar) toggleSuperstar();
+        };
+    }
+
+    ~MicForgeTray() override
+    {
+        for (const auto& shortcut : shortcuts) unregisterHotkey (shortcut.registration);
+    }
+
+    void initialiseShortcuts (juce::PropertySet* userSettings)
+    {
+        settings = userSettings;
+        for (size_t i = 0; i < shortcuts.size(); ++i)
+        {
+            auto& shortcut = shortcuts[i];
+            const auto saved = settings != nullptr ? settings->getIntValue (shortcut.property, (int) shortcut.key)
+                                                    : (int) shortcut.key;
+            if (saved == 0 || isShortcutKey ((UINT) saved)) shortcut.key = (UINT) saved;
+            setShortcut (i, shortcut.key);
+        }
     }
 
 private:
+    struct Shortcut
+    {
+        const char* name;
+        const char* property;
+        UINT key;
+        int registration = 0;
+    };
+
+    static bool isShortcutKey (UINT key)
+    {
+        return (key >= VK_F1 && key <= VK_F11) || (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9');
+    }
+
+    static juce::String keyName (UINT key)
+    {
+        if (key == 0) return "Off";
+        if (key >= VK_F1 && key <= VK_F11) return "Ctrl+Alt+F" + juce::String ((int) (key - VK_F1 + 1));
+        return "Ctrl+Alt+" + juce::String::charToString ((juce::juce_wchar) key);
+    }
+
+    bool setShortcut (size_t index, UINT key)
+    {
+        auto& shortcut = shortcuts[index];
+        if (key == shortcut.key && shortcut.registration != 0) return true;
+
+        const int firstId = 100 + (int) index;
+        const int newId = shortcut.registration == firstId ? firstId + 10 : firstId;
+        // Keep the existing binding if Windows rejects the replacement.
+        if (key != 0 && ! registerHotkey (newId, MOD_CONTROL | MOD_ALT, key)) return false;
+        unregisterHotkey (shortcut.registration);
+        shortcut.key = key;
+        shortcut.registration = key == 0 ? 0 : newId;
+        return true;
+    }
+
+    void editShortcut (size_t index)
+    {
+        juce::Array<UINT> keys { 0 };
+        for (UINT key = VK_F1; key <= VK_F11; ++key) keys.add (key);
+        for (UINT key = 'A'; key <= 'Z'; ++key) keys.add (key);
+        for (UINT key = '0'; key <= '9'; ++key) keys.add (key);
+        juce::StringArray labels;
+        for (UINT key : keys) labels.add (keyName (key));
+
+        if (showWindow) showWindow();
+        auto* dialog = new juce::AlertWindow ("Keyboard shortcut", shortcuts[index].name,
+                                              juce::MessageBoxIconType::NoIcon);
+        dialog->addComboBox ("key", labels, "Shortcut");
+        dialog->getComboBoxComponent ("key")->setSelectedItemIndex (keys.indexOf (shortcuts[index].key));
+        dialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::WeakReference<MicForgeTray> safe (this);
+        juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
+        dialog->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe, safeDialog, index, keys] (int result)
+            {
+                if (safe == nullptr || safeDialog == nullptr || result != 1) return;
+                const int selected = safeDialog->getComboBoxComponent ("key")->getSelectedItemIndex();
+                if (! juce::isPositiveAndBelow (selected, keys.size())) return;
+                const auto key = keys[selected];
+                if (safe->setShortcut (index, key))
+                {
+                    if (safe->settings != nullptr)
+                        safe->settings->setValue (safe->shortcuts[index].property, (int) key);
+                }
+                else
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                        "Keyboard shortcut unavailable", keyName (key) + " is already in use or reserved by Windows.");
+            }), true);
+    }
+
     void showMenu ()
     {
         focusForMenu ();
@@ -52,6 +152,15 @@ private:
         menu.addItem (2, "Virtual microphone setup...");
         menu.addItem (3, "Audio settings...");
         menu.addItem (5, "Rename virtual microphone...");
+        juce::PopupMenu shortcutMenu;
+        for (size_t i = 0; i < shortcuts.size(); ++i)
+        {
+            const auto& shortcut = shortcuts[i];
+            auto label = juce::String (shortcut.name) + "  (" + keyName (shortcut.key);
+            if (shortcut.key != 0 && shortcut.registration == 0) label += ", unavailable";
+            shortcutMenu.addItem (20 + (int) i, label + ")");
+        }
+        menu.addSubMenu ("Keyboard shortcuts", shortcutMenu);
         menu.addSeparator();
         menu.addItem (4, "Exit MicForge");
         menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int choice)
@@ -62,8 +171,17 @@ private:
             if (choice == 3 && audioSettings) audioSettings();
             if (choice == 5 && renameMicrophone) renameMicrophone();
             if (choice == 4 && quit) quit();
+            if (choice >= 20 && choice < 20 + (int) shortcuts.size()) editShortcut ((size_t) (choice - 20));
         });
     }
+
+    std::array<Shortcut, 3> shortcuts {{
+        { "Mute or unmute mic", "hotkeyMute", VK_F9 },
+        { "Show MicForge", "hotkeyShow", VK_F10 },
+        { "Toggle Superstar", "hotkeySuperstar", VK_F11 }
+    }};
+    juce::PropertySet* settings = nullptr;
+    JUCE_DECLARE_WEAK_REFERENCEABLE (MicForgeTray)
 };
 
 // Copies the VB-CABLE recording endpoint to the current Windows playback device.
@@ -229,6 +347,9 @@ public:
         tray->audioSettings = [this] { showAudioSettings(); };
         tray->renameMicrophone = [this] { renameVirtualMicrophone(); };
         tray->quit = [this] { systemRequestedQuit(); };
+        tray->toggleMute = [this] { toggleLiveMic(); };
+        tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
+        if (! smokeTest) tray->initialiseShortcuts (settings);
 
         // The installer requests setup after a newly installed driver is ready.
         // Otherwise only configure a fresh profile and preserve existing choices.
@@ -251,7 +372,7 @@ public:
                 juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon,
                     "Set up your virtual microphone",
                     "Select your physical microphone in Audio settings, route MicForge to CABLE Input, "
-                    "and turn on Live mic output. Select CABLE Output in Discord or Sound Recorder.",
+                    "and make sure the mic is unmuted. Select CABLE Output in Discord or Sound Recorder.",
                     "Set up", "Later", window.get(),
                     juce::ModalCallbackFunction::create ([this] (int result)
                     {
@@ -305,16 +426,46 @@ private:
             .getSiblingFile ("configure-virtual-mic.flag");
     }
 
-    void enableLiveMicOutput ()
+    juce::AudioProcessorParameterWithID* findLiveMicParameter ()
     {
-        if (window == nullptr || window->getAudioProcessor() == nullptr) return;
+        if (window == nullptr || window->getAudioProcessor() == nullptr) return nullptr;
         for (auto* parameter : window->getAudioProcessor()->getParameters())
             if (auto* identified = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
                 if (identified->paramID == micforge::pid::monitorEnabled)
-                {
-                    identified->setValueNotifyingHost (1.0f);
-                    return;
-                }
+                    return identified;
+        return nullptr;
+    }
+
+    void enableLiveMicOutput ()
+    {
+        if (auto* parameter = findLiveMicParameter())
+            parameter->setValueNotifyingHost (1.0f);
+    }
+
+    void toggleLiveMic ()
+    {
+        if (auto* parameter = findLiveMicParameter())
+        {
+            const bool mute = parameter->getValue() > 0.5f;
+            parameter->setValueNotifyingHost (mute ? 0.0f : 1.0f);
+            if (! window->isVisible())
+                tray->showInfoBubble ("MicForge", mute ? "Mic muted" : "Mic unmuted");
+        }
+    }
+
+    void toggleSuperstarMode ()
+    {
+        if (window == nullptr || window->getAudioProcessor() == nullptr) return;
+        auto* target = dynamic_cast<StandaloneShortcutTarget*> (window->getAudioProcessor()->getActiveEditor());
+        if (target == nullptr) return;
+        const auto result = target->toggleSuperstarFromShortcut();
+        using Result = StandaloneShortcutTarget::SuperstarResult;
+        if (result == Result::calibrationNeeded)
+            tray->showInfoBubble ("MicForge", "Complete mic calibration to unlock Superstar.");
+        else if (result == Result::busy)
+            tray->showInfoBubble ("MicForge", "Finish the current task before switching to Superstar.");
+        else if (! window->isVisible())
+            tray->showInfoBubble ("MicForge", result == Result::enabled ? "Superstar is on" : "Speaking mode restored");
     }
 
     void renameVirtualMicrophone ()
@@ -411,7 +562,7 @@ private:
                 virtualSetupFlag().deleteFile();
                 if (notify) juce::AlertWindow::showMessageBoxAsync (
                     juce::MessageBoxIconType::InfoIcon, "Virtual microphone",
-                    "Live mic output is enabled and routed to CABLE Input. Select CABLE Output as your microphone in Discord or Windows.");
+                    "The live mic is unmuted and routed to CABLE Input. Select CABLE Output as your microphone in Discord or Windows.");
                 return true;
             }
         }

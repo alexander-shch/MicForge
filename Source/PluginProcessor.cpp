@@ -337,6 +337,7 @@ bool MicForgeAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
 void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate.store (sampleRate);
+    if (supportsSuperstar()) superstar.prepare (sampleRate);
     // Processing channel count is max(in, out): mono->stereo duplicates the mono input, so the
     // whole chain, the dry ring and the meters run dual-mono on 2 channels.
     const int maxCh = std::max (1, std::min (2, std::max (getTotalNumInputChannels(), getTotalNumOutputChannels())));
@@ -436,6 +437,33 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     calTargetSamples = 0;
 
     updateReportedLatency();
+}
+
+bool MicForgeAudioProcessor::supportsSuperstar() const noexcept
+{
+   #if JUCE_WINDOWS
+    return wrapperType == wrapperType_Standalone;
+   #else
+    return false;
+   #endif
+}
+
+bool MicForgeAudioProcessor::canEnableSuperstar() const noexcept
+{
+    return supportsSuperstar() && hasCalibrationProfile;
+}
+
+void MicForgeAudioProcessor::setSuperstarEnabled (bool enabled)
+{
+    if (enabled && ! canEnableSuperstar()) return;
+    if (enabled) requestSessionStopPlayback();
+    superstarEnabled.store (enabled);
+}
+
+void MicForgeAudioProcessor::setSuperstarMix (float mix) noexcept
+{
+    if (std::isfinite (mix))
+        superstarMix.store (juce::jlimit (0.0f, 1.0f, mix));
 }
 
 void MicForgeAudioProcessor::releaseResources()
@@ -831,9 +859,11 @@ std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::getLatestResult
 //==============================================================================
 // Session recorder / audition
 //==============================================================================
-void MicForgeAudioProcessor::requestSessionStart()
+void MicForgeAudioProcessor::requestSessionStart (double seconds)
 {
     referenceEpoch->fetch_add (1);
+    sessionRequestedSeconds.store (std::isfinite (seconds) ? juce::jlimit (1.0, maxSessionSeconds, seconds)
+                                                            : maxSessionSeconds);
     sessionRequestStop.store (false);
     sessionRequestStart.store (true);
 }
@@ -871,6 +901,135 @@ bool MicForgeAudioProcessor::hasSession() const
 {
     auto s = std::atomic_load (&sessionBuffers);
     return s != nullptr && ! s->dry.empty();
+}
+
+bool MicForgeAudioProcessor::hasReferenceSource() const
+{
+    const auto session = std::atomic_load (&sessionBuffers);
+    return session != nullptr && session->sampleRate >= 24000.0
+        && (double) session->dry.size() >= session->sampleRate;
+}
+
+bool MicForgeAudioProcessor::startSessionImport (const juce::File& wav)
+{
+    return wav.existsAsFile() && wav.hasFileExtension ("wav") && startSessionImportJob (wav, {}, 0.0);
+}
+
+bool MicForgeAudioProcessor::startCapturedSessionImport()
+{
+    if (isSessionRecording() || isSessionStartPending()) return false;
+    const auto count = juce::jlimit (0, (int) sessionRecordBuffer.size(), sessionRecordedSamples.load());
+    if (count < getSessionSampleRate()) return false;
+    std::vector<float> raw (sessionRecordBuffer.begin(), sessionRecordBuffer.begin() + count);
+    return startSessionImportJob ({}, std::move (raw), getSessionSampleRate());
+}
+
+bool MicForgeAudioProcessor::isSessionImportBusy() const noexcept
+{
+    return sessionImportJob != nullptr;
+}
+
+bool MicForgeAudioProcessor::startSessionImportJob (juce::File wav, std::vector<float> dry, double sampleRate)
+{
+    if (sessionImportJob != nullptr || isCalRecording() || isCalibrationStartPending()
+        || isCalibrationAnalysisRunning() || hasPendingCalibrationResult() || isSessionRecording())
+        return false;
+
+    const auto params = readEffectiveParams();
+    const auto noise = savedNoisePsd;
+    const bool hasNoise = hasCalibrationProfile;
+    auto job = std::make_shared<SessionImportJob>();
+    job->epoch = referenceEpoch->load();
+    sessionImportJob = job;
+    const bool launched = juce::Thread::launch (
+        [job, wav = std::move (wav), dry = std::move (dry), sampleRate, params, noise, hasNoise]() mutable
+        {
+            try
+            {
+                if (wav != juce::File())
+                {
+                    juce::WavAudioFormat format;
+                    auto stream = wav.createInputStream();
+                    std::unique_ptr<juce::AudioFormatReader> reader (
+                        stream != nullptr ? format.createReaderFor (stream.release(), true) : nullptr);
+                    if (reader == nullptr)
+                        job->error = "Could not read the WAV. Choose a raw session WAV.";
+                    else
+                    {
+                        sampleRate = reader->sampleRate;
+                        if (! std::isfinite (sampleRate) || sampleRate < 8000 || sampleRate > 192000
+                            || reader->numChannels < 1 || reader->numChannels > 2)
+                            job->error = "Use a mono or stereo WAV at 8–192 kHz.";
+                        else if (reader->lengthInSamples < sampleRate || reader->lengthInSamples > sampleRate * maxSessionSeconds)
+                            job->error = "Choose a WAV between 1 and 60 seconds long.";
+                        else
+                        {
+                            const int length = (int) reader->lengthInSamples;
+                            juce::AudioBuffer<float> audio ((int) reader->numChannels, length);
+                            if (! reader->read (&audio, 0, length, 0, true, true))
+                                job->error = "Could not decode the WAV audio.";
+                            else
+                            {
+                                dry.assign (audio.getReadPointer (0), audio.getReadPointer (0) + length);
+                                if (reader->numChannels == 2)
+                                    for (int n = 0; n < length; ++n)
+                                        dry[(size_t) n] = 0.5f * dry[(size_t) n] + 0.5f * audio.getSample (1, n);
+                            }
+                        }
+                    }
+                }
+                else
+                    applyEdgeFades (dry, sampleRate);
+
+                if (job->error.isEmpty())
+                {
+                    float peak = 0.0f;
+                    for (float sample : dry)
+                    {
+                        if (! std::isfinite (sample) || std::abs (sample) > 1.0f)
+                        {
+                            job->error = "The audio contains invalid sample values.";
+                            break;
+                        }
+                        peak = std::max (peak, std::abs (sample));
+                    }
+                    if (job->error.isEmpty() && peak < 0.0001f)
+                        job->error = "The recording is silent. Check your mic input or choose another WAV.";
+                    if (job->error.isEmpty())
+                    {
+                        job->sampleRate = sampleRate;
+                        job->wet = renderWetOffline (dry, sampleRate, params, hasNoise, noise);
+                        applyEdgeFades (job->wet, sampleRate);
+                        job->dry = std::move (dry);
+                    }
+                }
+            }
+            catch (...)
+            {
+                job->error = "Could not load the session audio.";
+            }
+            job->running.store (false, std::memory_order_release);
+        });
+    if (! launched) sessionImportJob.reset();
+    return launched;
+}
+
+bool MicForgeAudioProcessor::collectSessionImport (juce::String& status, bool& ok)
+{
+    if (sessionImportJob == nullptr || sessionImportJob->running.load (std::memory_order_acquire))
+        return false;
+    auto job = std::move (sessionImportJob);
+    status = job->error;
+    if (status.isEmpty() && job->epoch != referenceEpoch->load())
+        status = "Settings changed while loading audio. Try again with the current settings.";
+    ok = status.isEmpty();
+    if (ok)
+    {
+        requestSessionStopPlayback();
+        installSessionBuffers (std::move (job->dry), std::move (job->wet), job->sampleRate);
+        status = "Raw session loaded";
+    }
+    return true;
 }
 
 void MicForgeAudioProcessor::requestSessionPlay()
@@ -1708,7 +1867,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         sessionPlaying.store (false);
         sessionRecordWritePos = 0;
         const int target = std::min ((int) sessionRecordBuffer.size(),
-                                     (int) std::round (sr * maxSessionSeconds));
+                                     (int) std::round (sr * sessionRequestedSeconds.load()));
         sessionTargetAtomic.store (target);
         sessionRecordedSamples.store (0);
         sessionSampleRate.store (sr);
@@ -1812,14 +1971,24 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         }
     }
 
-    // ---- limiter ----
+    // Apply the singing preset to the same After path the listener hears.
+    const bool singing = superstarEnabled.load();
     reverb.process (buffer, numSamples, base.reverbEnabled, base.reverbSize, base.reverbMix);
-    limiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
-    limiter.process (buffer, numSamples);
     if (referenceActive)
     {
         matchedReverb.process (matchedView, numSamples,
                                effective.reverbEnabled, effective.reverbSize, effective.reverbMix);
+    }
+
+    if (supportsSuperstar())
+        superstar.process (referenceActive ? matchedView : buffer, numSamples,
+                           singing ? superstarMix.load() : 0.0f);
+
+    // ---- limiter ----
+    limiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
+    limiter.process (buffer, numSamples);
+    if (referenceActive)
+    {
         matchedLimiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
         matchedLimiter.process (matchedView, numSamples);
     }
@@ -1827,8 +1996,8 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     // ---- A/B compare: blend live chain to latency-aligned raw input (optionally level-matched) ----
     auto processCompare = [&] (juce::AudioBuffer<float>& audio, CompareState& ab)
     {
-        const bool compareOn = rawValue (pid::compareDry) > 0.5f;
-        const bool matchOn = rawValue (pid::compareMatch) > 0.5f;
+        const bool compareOn = ! singing && rawValue (pid::compareDry) > 0.5f;
+        const bool matchOn = ! singing && rawValue (pid::compareMatch) > 0.5f;
         ab.mix.setTargetValue (compareOn ? 1.0f : 0.0f);
         const int ringSize = compareRing.empty() ? 0 : (int) compareRing[0].size();
         if (ringSize > 0 && compareChans > 0)
@@ -2178,6 +2347,7 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
     if (! state.isValid())
         return;
 
+    setSuperstarEnabled (false);
     const juce::String profileB64 = state.getProperty ("noiseProfile", "").toString();
     const juce::String summary = state.getProperty ("calSummary", "").toString();
 

@@ -12,6 +12,7 @@ class WindowsTrayIcon
 {
 public:
     std::function<void()> onLeftClick, onRightClick;
+    std::function<void(int)> onHotkey;
 
     WindowsTrayIcon ()
     {
@@ -52,6 +53,16 @@ public:
     void focusForMenu () { if (window != nullptr) SetForegroundWindow (window); }
     void finishMenu () { if (window != nullptr) PostMessageW (window, WM_NULL, 0, 0); }
 
+    bool registerHotkey (int id, UINT modifiers, UINT key)
+    {
+        return window != nullptr && RegisterHotKey (window, id, modifiers | MOD_NOREPEAT, key) != FALSE;
+    }
+
+    void unregisterHotkey (int id)
+    {
+        if (window != nullptr && id != 0) UnregisterHotKey (window, id);
+    }
+
     void showInfoBubble (const juce::String& title, const juce::String& content)
     {
         if (! available) return;
@@ -75,6 +86,11 @@ private:
         {
             if (lParam == WM_LBUTTONUP && self->onLeftClick) self->onLeftClick();
             if (lParam == WM_RBUTTONUP && self->onRightClick) self->onRightClick();
+            return 0;
+        }
+        if (self != nullptr && message == WM_HOTKEY && self->onHotkey)
+        {
+            self->onHotkey ((int) wParam);
             return 0;
         }
         if (self != nullptr && self->taskbarCreated != 0 && message == self->taskbarCreated)
