@@ -2927,14 +2927,22 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     addAndMakeVisible (meters);
     addAndMakeVisible (sessionBar);
     sessionBar.onLoadWav = [this] { chooseSessionWav (false); };
-    addAndMakeVisible (chain);
+    processorViewport.setScrollBarsShown (true, false);
+    processorViewport.setScrollBarThickness (12);
+    processorViewport.setSingleStepSizes (0, 36);
+    processorViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
+    processorViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, kAccent);
+    processorViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, kTrack);
+    processorViewport.setViewedComponent (&processorContent, false);
+    addAndMakeVisible (processorViewport);
+    processorContent.addAndMakeVisible (chain);
     chain.onSelect = [this] (int index) { selectModule (index); };
     addAndMakeVisible (footer);
 
     for (auto* g : chainGroups)
     {
         auto panel = std::make_unique<ModulePanel> (processor, g, descriptionForGroup (g));
-        addChildComponent (*panel);
+        processorContent.addChildComponent (*panel);
         modules.push_back (std::move (panel));
     }
     selectModule (0);
@@ -3884,10 +3892,8 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     analyzer.setVisible (! showingSuperstar);
     sessionBar.setVisible (! showingSuperstar);
     meters.setVisible (! showingSuperstar);
-    chain.setVisible (! showingSuperstar);
+    processorViewport.setVisible (! showingSuperstar);
     footer.setVisible (! showingSuperstar);
-    for (size_t i = 0; i < modules.size(); ++i)
-        modules[i]->setVisible (! showingSuperstar && (int) i == selectedModule);
     resized();
     repaint();
 }
@@ -4015,24 +4021,37 @@ void MicForgeAudioProcessorEditor::resized()
     // Flow, top to bottom: record (session bar) -> see (input analyzer + meters) -> adjust (chain).
     sessionBar.setBounds (area.removeFromTop (96));
     area.removeFromTop (10);
-    const int extraGraphHeight = juce::jlimit (0, 112, getHeight() - 1000);
-    analyzer.setBounds (area.removeFromTop (306 + extraGraphHeight));
-    area.removeFromTop (10);
-    meters.setBounds (area.removeFromTop (58));
-    area.removeFromTop (10);
+    constexpr int analyzerHeight = 306, meterHeight = 58, bannerHeight = 66;
+    constexpr int gap = 10, bottomPadding = 8, minProcessorHeight = 368;
+    const bool hasBanner = processor.supportsSuperstar();
+    const int spaceAfterGraph = meterHeight + 2 * gap + (hasBanner ? bannerHeight + gap : 0) + bottomPadding;
+    const int extraGraphHeight = juce::jlimit (0, 112,
+        area.getHeight() - analyzerHeight - spaceAfterGraph - minProcessorHeight);
+    analyzer.setBounds (area.removeFromTop (analyzerHeight + extraGraphHeight));
+    area.removeFromTop (gap);
+    meters.setBounds (area.removeFromTop (meterHeight));
+    area.removeFromTop (gap);
 
-    if (processor.supportsSuperstar())
+    if (hasBanner)
     {
-        constexpr int buttonHeight = 66;
-        const auto banner = area.removeFromTop (buttonHeight);
+        const auto banner = area.removeFromTop (bannerHeight);
         superstarButton.setBounds (showingSuperstar
             ? juce::Rectangle<int> (superstarCard.getCentreX() - 106, superstarCard.getBottom() + 18, 212, 43)
             : banner);
-        area.removeFromTop (10);
+        area.removeFromTop (gap);
     }
 
-    auto bottom = area;
-    bottom.removeFromBottom (8);
+    area.removeFromBottom (bottomPadding);
+    const int scrollY = processorViewport.getViewPositionY();
+    const int contentHeight = juce::jmax (minProcessorHeight, area.getHeight());
+    const bool needsScrollbar = contentHeight > area.getHeight();
+    const int scrollGutter = needsScrollbar ? processorViewport.getScrollBarThickness() : 0;
+    processorViewport.setBounds (area);
+    processorContent.setSize (juce::jmax (0, area.getWidth() - scrollGutter), contentHeight);
+    processorViewport.setViewPosition (0, juce::jlimit (0, contentHeight - area.getHeight(), scrollY));
+
+    auto bottom = processorContent.getLocalBounds();
+    if (needsScrollbar) bottom.removeFromRight (6);
     chain.setBounds (bottom.removeFromLeft (204));
     bottom.removeFromLeft (12);
     for (auto& m : modules)

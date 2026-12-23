@@ -470,6 +470,8 @@ private:
     AnalyzerCard analyzer;
     MeterCard meters;
     SessionBar sessionBar;
+    juce::Component processorContent;
+    juce::Viewport processorViewport { "Processing controls" };
     ChainCard chain;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;
