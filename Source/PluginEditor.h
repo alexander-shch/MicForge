@@ -162,6 +162,7 @@ public:
     /** Guided calibration action codes passed to onGuidedAction. */
     enum GuidedAction { retakeNoise = 0, retakeSpeech = 1, captureLoud = 2, skipLoud = 3 };
     std::function<void (int)> onGuidedAction;
+    std::function<void()> onClearReferenceMatch;
 
     void setResult (std::shared_ptr<const micforge::CalibrationResult> r);
     void setFailureText (const juce::String& text);
@@ -188,6 +189,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttach;
     juce::ToggleButton matchButton;
+    juce::Label matchInfo;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
     juce::ComboBox captureCombo;
     std::shared_ptr<const micforge::CalibrationResult> result;
@@ -211,7 +213,7 @@ private:
 
     MicForgeAudioProcessor& proc;
     ConsoleButton playButton, loopButton, saveButton;
-    juce::ToggleButton liveMonitorButton;
+    juce::ToggleButton liveMonitorButton, localMonitorButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monitorAttach;
 
     bool lastPlaying = false;
@@ -258,7 +260,7 @@ public:
 private:
     MicForgeAudioProcessor& proc;
     int selected = 0;
-    std::array<bool, 6> enabledCache { { true, true, true, true, true, true } };
+    std::array<bool, 7> enabledCache { { true, true, true, true, true, false, true } };
 };
 
 // Interactive EQ response and controls for the selected band.

@@ -43,6 +43,9 @@ inline constexpr const char* deessRatio = "deessRatio";
 inline constexpr const char* deessMaxReduction = "deessMaxReduction";
 inline constexpr const char* limiterEnabled = "limiterEnabled";
 inline constexpr const char* limiterCeiling = "limiterCeiling";
+inline constexpr const char* reverbEnabled = "reverbEnabled";
+inline constexpr const char* reverbSize = "reverbSize";
+inline constexpr const char* reverbMix = "reverbMix";
 inline constexpr const char* calSeconds = "calSeconds";
 inline constexpr const char* compareDry = "compareDry";
 inline constexpr const char* compareMatch = "compareMatch";
@@ -107,6 +110,8 @@ inline const std::vector<ParamInfo>& getParamTable()
         { pid::deessMaxReduction,"Max Reduction", 0.0f, 18.0f,  6.0f, 0.1f, "dB", "De-Esser" },
 
         { pid::limiterCeiling, "Ceiling",        -6.0f,  0.0f, -1.0f, 0.1f, "dB", "Limiter" },
+        { pid::reverbSize,     "Size",           0.0f,100.0f, 25.0f, 1.0f, "%",  "Reverb" },
+        { pid::reverbMix,      "Dry/Wet",        0.0f, 12.0f,  5.0f, 0.1f, "%",  "Reverb" },
         { pid::calSeconds,     "Cal Length",      5.0f, 15.0f,  8.0f, 1.0f, "s",  "Calibration" },
     };
     return table;
@@ -189,6 +194,12 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     addFloat (pid::extraEqFreq[1], "EQ 6 High Shelf Frequency", 6000, 16000, 10000, 1, "Hz");
     addFloat (pid::extraEqGain[1], "EQ 6 High Shelf Gain", -12, 12, 0, .1f, "dB");
     addFloat (pid::extraEqQ[1], "EQ 6 High Shelf Q", .5f, 1.2f, .707f, .001f, "");
+
+    addBool (pid::reverbEnabled, "Reverb Enabled", false);
+    for (const auto& info : getParamTable())
+        if (info.id == pid::reverbSize || info.id == pid::reverbMix)
+            addFloat (info.id, info.id == pid::reverbSize ? "Reverb Size" : "Reverb Dry/Wet",
+                      info.min, info.max, info.def, info.step, info.unit);
 
     return { params.begin(), params.end() };
 }

@@ -750,6 +750,59 @@ private:
 };
 
 //==============================================================================
+/** Short, damped room ambience for speech. */
+class RoomReverb
+{
+public:
+    static constexpr double tailSeconds = 2.0;
+
+    void prepare (double sampleRate)
+    {
+        reverb.setParameters (makeParameters (25.0f, 0.0f));
+        reverb.setSampleRate (sampleRate);
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        reverb.reset();
+        active = false;
+    }
+
+    void process (juce::AudioBuffer<float>& buffer, int numSamples,
+                  bool enabled, float size, float mix) noexcept
+    {
+        if (! enabled || mix <= 0.0f)
+        {
+            if (active) reset();
+            return;
+        }
+
+        active = true;
+        reverb.setParameters (makeParameters (size, mix * 0.01f));
+        if (buffer.getNumChannels() == 1)
+            reverb.processMono (buffer.getWritePointer (0), numSamples);
+        else
+            reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples);
+    }
+
+private:
+    static juce::Reverb::Parameters makeParameters (float size, float wet) noexcept
+    {
+        juce::Reverb::Parameters params;
+        params.roomSize = 0.05f + 0.004f * size;
+        params.damping = 0.85f;
+        params.width = 0.35f;
+        // JUCE scales the dry and wet gains internally by two and three respectively.
+        params.dryLevel = (1.0f - wet) * 0.5f;
+        params.wetLevel = wet / 3.0f;
+        return params;
+    }
+
+    juce::Reverb reverb;
+    bool active = false;
+};
+
 /** Lookahead brickwall-ish limiter, 5 ms latency, soft attack + safety clamp. */
 class Limiter
 {

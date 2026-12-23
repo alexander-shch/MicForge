@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -12,8 +13,10 @@
 #include "Calibration.h"
 #include "Pipeline.h"
 #include "ReferenceOverlay.h"
+#include "StandaloneMonitorControl.h"
 
 class MicForgeAudioProcessor : public juce::AudioProcessor,
+                               public StandaloneMonitorControl,
                                private juce::AudioProcessorValueTreeState::Listener,
                                private juce::AsyncUpdater
 {
@@ -34,7 +37,11 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override
+    {
+        return rawValue (micforge::pid::reverbEnabled) > 0.5f && rawValue (micforge::pid::reverbMix) > 0.0f
+            ? micforge::RoomReverb::tailSeconds : 0.0;
+    }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -51,6 +58,21 @@ public:
     void resetToDefaults(); // Message thread. Keeps the calibrated noise profile.
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
+
+    // Standalone-only local playback mirror. The callback is owned by StandaloneApp and
+    // only called from the message thread when the UI toggle changes.
+    void setLocalMonitorHandler (std::function<bool (bool)> handler) override
+    {
+        localMonitorHandler = std::move (handler);
+    }
+    bool setLocalMonitorEnabled (bool enabled) override
+    {
+        if (localMonitorEnabled == enabled) return true;
+        if (localMonitorHandler && ! localMonitorHandler (enabled)) return false;
+        localMonitorEnabled = enabled;
+        return true;
+    }
+    bool isLocalMonitorEnabled() const noexcept override { return localMonitorEnabled; }
 
     // ---- calibration API (message thread) ----
     // Guided calibration records independent takes: room noise (open mic), normal speech
@@ -101,6 +123,8 @@ public:
 
     bool startReferenceMatch (const juce::File& referenceFile);
     bool hasRetainedReference() const noexcept { return ! retainedReference.empty(); }
+    bool hasReferenceMatch() const noexcept;
+    void clearReferenceMatch();
     void clearRetainedReference();
     bool isReferenceMatchRunning() const noexcept;
     bool collectReferenceMatch (juce::String& status);
@@ -307,15 +331,19 @@ private:
     std::shared_ptr<SessionSaveJob> sessionSaveJob;
 
     juce::AudioProcessorValueTreeState apvts;
+    std::function<bool (bool)> localMonitorHandler;
+    bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
     micforge::SpectralDenoiser denoiser;
     micforge::AutoEq eq;
     micforge::Compressor compressor;
     micforge::DeEsser deEsser;
+    micforge::RoomReverb reverb;
     micforge::Limiter limiter;
     micforge::AutoEq matchedEq;
     micforge::Compressor matchedCompressor;
     micforge::DeEsser matchedDeEsser;
+    micforge::RoomReverb matchedReverb;
     micforge::Limiter matchedLimiter;
     juce::AudioBuffer<float> matchedBuffer;
     bool matchedWasActive = false;

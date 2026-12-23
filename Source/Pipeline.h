@@ -36,6 +36,9 @@ struct ChainParams
     bool deessEnabled = true;
     float deessFreq = 6500.0f, deessThresholdDb = -28.0f, deessRatio = 4.0f, deessMaxReductionDb = 6.0f;
 
+    bool reverbEnabled = false;
+    float reverbSize = 25.0f, reverbMix = 5.0f;
+
     bool limiterEnabled = true;
     float limiterCeilingDb = -1.0f;
 
@@ -109,6 +112,9 @@ struct ChainParams
         p.deessRatio = get (pid::deessRatio);
         p.deessMaxReductionDb = get (pid::deessMaxReduction);
 
+        p.reverbEnabled = get (pid::reverbEnabled) > 0.5f;
+        p.reverbSize = get (pid::reverbSize);
+        p.reverbMix = get (pid::reverbMix);
         p.limiterEnabled = get (pid::limiterEnabled) > 0.5f;
         p.limiterCeilingDb = get (pid::limiterCeiling);
 
@@ -159,6 +165,8 @@ inline ChainParams safeChainParams (ChainParams p)
     p.deessThresholdDb = safe (p.deessThresholdDb, d.deessThresholdDb, -60, -5);
     p.deessRatio = safe (p.deessRatio, d.deessRatio, 1, 10);
     p.deessMaxReductionDb = safe (p.deessMaxReductionDb, d.deessMaxReductionDb, 0, 18);
+    p.reverbSize = safe (p.reverbSize, d.reverbSize, 0, 100);
+    p.reverbMix = safe (p.reverbMix, d.reverbMix, 0, 12);
     p.limiterCeilingDb = safe (p.limiterCeilingDb, d.limiterCeilingDb, -6, 0);
     return p;
 }
@@ -186,6 +194,7 @@ struct Pipeline
     AutoEq eq;
     Compressor compressor;
     DeEsser deEsser;
+    RoomReverb reverb;
     Limiter limiter;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> inGain, outGain;
@@ -205,6 +214,7 @@ struct Pipeline
         eq.prepare (sr, chans);
         compressor.prepare (sr);
         deEsser.prepare (sr, chans);
+        reverb.prepare (sr);
         limiter.prepare (sr, chans);
         inGain.reset (sr, 0.02);
         outGain.reset (sr, 0.02);
@@ -227,6 +237,7 @@ struct Pipeline
         eq.reset();
         compressor.reset();
         deEsser.reset();
+        reverb.reset();
         limiter.reset();
         if (hasNoise)
             denoiser.setNoiseProfile (noisePsd);
@@ -292,6 +303,7 @@ struct Pipeline
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
 
+        reverb.process (buffer, numSamples, p.reverbEnabled, p.reverbSize, p.reverbMix);
         limiter.setParams (p.limiterEnabled, p.limiterCeilingDb);
         limiter.process (buffer, numSamples);
     }

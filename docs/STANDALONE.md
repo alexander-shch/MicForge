@@ -25,6 +25,7 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
 | MicForge input | Your physical microphone |
 | MicForge output | **CABLE Input (VB-Audio Virtual Cable)** |
 | MicForge **Live mic output** | **On** |
+| MicForge **Local monitor** | Optional; off by default |
 | Discord / Sound Recorder input | **CABLE Output (VB-Audio Virtual Cable)** |
 
 **Live mic output** sends the processed live microphone to the selected output
@@ -32,6 +33,13 @@ device. Earlier versions called this switch **Live Monitor**. If it is off, the
 input meter can still move while the virtual microphone receives silence. The
 separate **Mute audio input** checkbox in Audio/MIDI Settings must be off too.
 Calibrate and adjust the gate if speech is too quiet to open it.
+
+Turn on **Local monitor** in the standalone app to hear a copy through the current
+Windows default playback device while MicForge keeps sending the virtual microphone
+to CABLE Input. It reads the CABLE Output signal, so session playback is audible too.
+This setting is off by default. If you change the Windows default playback device
+while local monitoring is on, turn local monitoring off and on again to reconnect it.
+Use headphones to avoid feedback from speakers into your microphone.
 
 To configure the route again, right-click the MicForge tray icon and choose
 **Virtual microphone setup** → **Route to installed VB-CABLE**. MicForge also

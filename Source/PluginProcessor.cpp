@@ -303,7 +303,7 @@ MicForgeAudioProcessor::MicForgeAudioProcessor()
     for (const auto& info : getParamTable()) cache (info.id);
     for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
                       pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
-                      pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass }) cache (id);
+                      pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled }) cache (id);
     for (int i = 0; i < 2; ++i)
         for (auto* id : { pid::extraEqEnabled[i], pid::extraEqFreq[i], pid::extraEqGain[i], pid::extraEqQ[i] }) cache (id);
     for (auto* p : getParameters())
@@ -352,10 +352,12 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     eq.prepare (sampleRate, maxCh);
     compressor.prepare (sampleRate);
     deEsser.prepare (sampleRate, maxCh);
+    reverb.prepare (sampleRate);
     limiter.prepare (sampleRate, maxCh);
     matchedEq.prepare (sampleRate, maxCh);
     matchedCompressor.prepare (sampleRate);
     matchedDeEsser.prepare (sampleRate, maxCh);
+    matchedReverb.prepare (sampleRate);
     matchedLimiter.prepare (sampleRate, maxCh);
     matchedBuffer.setSize (maxCh, std::max (1, samplesPerBlock));
     matchedWasActive = false;
@@ -1056,6 +1058,25 @@ void MicForgeAudioProcessor::clearRetainedReference()
     retainedReferenceRate = 0.0;
 }
 
+bool MicForgeAudioProcessor::hasReferenceMatch() const noexcept
+{
+    ReferenceSettings settings;
+    return referenceJob->running.load (std::memory_order_acquire)
+        || ! retainedReference.empty()
+        || referenceSnapshot.read (settings);
+}
+
+void MicForgeAudioProcessor::clearReferenceMatch()
+{
+    // Invalidate any in-flight fit so it cannot restore the cleared overlay.
+    referenceEpoch->fetch_add (1, std::memory_order_acq_rel);
+    clearRetainedReference();
+    referenceSnapshot.publish (nullptr);
+    setReferencePlot ({});
+    setParam (pid::referenceAmount, 0.0f);
+    setParam (pid::referenceBypass, 0.0f);
+}
+
 bool MicForgeAudioProcessor::isReferenceMatchRunning() const noexcept
 {
     return referenceJob->running.load (std::memory_order_acquire);
@@ -1743,6 +1764,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             matchedEq = eq;
             matchedCompressor = compressor;
             matchedDeEsser = deEsser;
+            matchedReverb.reset();
             matchedLimiter.copyStateFrom (limiter);
             matchedCompare = baseCompare;
         }
@@ -1786,10 +1808,13 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     }
 
     // ---- limiter ----
+    reverb.process (buffer, numSamples, base.reverbEnabled, base.reverbSize, base.reverbMix);
     limiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
     limiter.process (buffer, numSamples);
     if (referenceActive)
     {
+        matchedReverb.process (matchedView, numSamples,
+                               effective.reverbEnabled, effective.reverbSize, effective.reverbMix);
         matchedLimiter.setParams (effective.limiterEnabled, effective.limiterCeilingDb);
         matchedLimiter.process (matchedView, numSamples);
     }

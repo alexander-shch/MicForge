@@ -19,7 +19,8 @@ same idea applies to session playback: one gain pair is computed from the whole 
 the same loudness.
 
 Use headphones in the Standalone app or on a second listen bus: toggling while monitoring
-through speakers can feed back, or turn **Live Monitor** off. When Before is active, the
+through speakers can feed back, or turn **Live mic output** off (**Live Monitor** in the
+plugin). When Before is active, the
 output meter shows the dry level.
 
 Input Trim and Output Trim are dB parameters converted to linear gain (smoothed over 20 ms)
@@ -63,7 +64,8 @@ The **Session** card sits at the top of the window, so the flow reads top to bot
   a background thread (button shows `Saving...`, status line reports the result).
   Calibration adoption never writes files on its own. `saveSessionWavs()` remains as the
   synchronous API for host/tests.
-- **Live Monitor** switch: when on, the live mic feeds the plugin output as usual. Turn it
+- **Live Monitor** switch (shown as **Live mic output** in the standalone app): when on,
+  the live mic feeds the selected output. Turn it
   off to mute live monitoring while auditioning a session (useful in the Standalone app or
   on speakers to avoid feedback); session playback still plays at full level. Calibration
   capture always uses the raw mic input regardless of this switch.

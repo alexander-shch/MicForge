@@ -30,6 +30,11 @@ after an interrupted run it continues from the missing take. The takes are store
 processor memory: they are not part of plugin state or presets, and they are cleared by a state
 load, a sample-rate change, **Reset**, or closing the plugin.
 
+Each guided step opens a centered modal with large step headings, prompts and controls.
+It expands with the editor and limits its height to the available space. Use **Ready** to
+begin the displayed take, **Stop & Use** to finish it early, and **Skip** to move past an
+optional take. The close button cancels guided calibration.
+
 ### Recalibrate
 
 **Recalibrate** (header, enabled once a room noise and a speech take exist) re-runs the analysis

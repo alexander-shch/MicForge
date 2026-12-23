@@ -5,6 +5,7 @@
 #include <functional>
 #include "WindowsTray.h"
 #include "StandaloneRouting.h"
+#include "StandaloneMonitorControl.h"
 #include "Parameters.h"
 
 namespace
@@ -65,6 +66,112 @@ private:
     }
 };
 
+// Copies the VB-CABLE recording endpoint to the current Windows playback device.
+// This gives the standalone app a local listen path without changing its primary
+// output, which remains CABLE Input for Discord and other recording apps.
+class CableLocalMonitor final : private juce::AudioIODeviceCallback
+{
+public:
+    bool open (const juce::String& preferredType, juce::String& error)
+    {
+        close();
+        auto& types = manager.getAvailableDeviceTypes();
+        juce::AudioIODeviceType* selectedType = nullptr;
+        juce::String inputName, outputName;
+
+        auto findDevices = [&] (juce::AudioIODeviceType& type)
+        {
+            type.scanForDevices();
+            const auto inputs = type.getDeviceNames (true);
+            const auto outputs = type.getDeviceNames (false);
+            juce::String cableInput;
+            for (const auto& name : inputs)
+                if (name.containsIgnoreCase ("CABLE Output")
+                    && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable")))
+                {
+                    cableInput = name;
+                    break;
+                }
+            if (cableInput.isEmpty() || outputs.isEmpty()) return false;
+
+            juce::String playback;
+            const int defaultIndex = type.getDefaultDeviceIndex (false);
+            if (juce::isPositiveAndBelow (defaultIndex, outputs.size())
+                && ! outputs[defaultIndex].containsIgnoreCase ("CABLE"))
+                playback = outputs[defaultIndex];
+            if (playback.isEmpty())
+                for (const auto& candidate : outputs)
+                    if (! candidate.containsIgnoreCase ("CABLE")
+                        && ! candidate.containsIgnoreCase ("VB-Audio"))
+                    {
+                        playback = candidate;
+                        break;
+                    }
+            if (playback.isEmpty()) return false;
+
+            selectedType = &type;
+            inputName = cableInput;
+            outputName = playback;
+            return true;
+        };
+
+        if (preferredType.isNotEmpty())
+            for (auto* type : types)
+                if (type->getTypeName() == preferredType && findDevices (*type)) break;
+        if (selectedType == nullptr)
+            for (auto* type : types)
+                if (findDevices (*type)) break;
+
+        if (selectedType == nullptr)
+        {
+            error = "MicForge could not find VB-CABLE's CABLE Output and a Windows playback device. Check the VB-CABLE installation and your Windows sound devices.";
+            return false;
+        }
+
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        setup.inputDeviceName = inputName;
+        setup.outputDeviceName = outputName;
+        setup.useDefaultInputChannels = true;
+        setup.useDefaultOutputChannels = true;
+        error = manager.initialise (1, 2, nullptr, false, selectedType->getTypeName(), &setup);
+        if (error.isNotEmpty())
+        {
+            manager.closeAudioDevice();
+            return false;
+        }
+        manager.addAudioCallback (this);
+        return true;
+    }
+
+    void close()
+    {
+        manager.removeAudioCallback (this);
+        manager.closeAudioDevice();
+    }
+
+private:
+    void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
+                                           float* const* outputs, int numOutputs, int numSamples,
+                                           const juce::AudioIODeviceCallbackContext&) override
+    {
+        if (outputs == nullptr) return;
+        for (int c = 0; c < numOutputs; ++c)
+        {
+            if (outputs[c] == nullptr) continue;
+            const int inputChannel = numInputs == 1 ? 0 : c;
+            if (inputs != nullptr && inputChannel < numInputs && inputs[inputChannel] != nullptr)
+                juce::FloatVectorOperations::copy (outputs[c], inputs[inputChannel], numSamples);
+            else
+                juce::FloatVectorOperations::clear (outputs[c], numSamples);
+        }
+    }
+
+    void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
+    void audioDeviceStopped() override {}
+
+    juce::AudioDeviceManager manager;
+};
+
 class MicForgeDesktopApp final : public juce::JUCEApplication
 {
 public:
@@ -82,6 +189,40 @@ public:
         appProperties.setStorageParameters (options);
         auto* settings = smokeTest ? nullptr : appProperties.getUserSettings();
         window = std::make_unique<MicForgeWindow> (settings, [this] { hideWindow(); });
+        processor = dynamic_cast<StandaloneMonitorControl*> (window->getAudioProcessor());
+        localMonitor = std::make_unique<CableLocalMonitor>();
+        if (processor != nullptr)
+        {
+            processor->setLocalMonitorHandler ([this] (bool enabled)
+            {
+                if (enabled)
+                {
+                    juce::String error;
+                    const auto type = window != nullptr ? window->getDeviceManager().getCurrentAudioDeviceType() : juce::String();
+                    if (! localMonitor->open (type, error))
+                    {
+                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                            "Local monitor", error);
+                        return false;
+                    }
+                }
+                else
+                    localMonitor->close();
+
+                if (auto* userSettings = appProperties.getUserSettings())
+                {
+                    userSettings->setValue ("localMonitorEnabled", enabled);
+                    appProperties.saveIfNeeded();
+                }
+                return true;
+            });
+            if (settings != nullptr && settings->getBoolValue ("localMonitorEnabled", false)
+                && ! processor->setLocalMonitorEnabled (true))
+            {
+                settings->setValue ("localMonitorEnabled", false);
+                appProperties.saveIfNeeded();
+            }
+        }
         tray = std::make_unique<MicForgeTray>();
         tray->showWindow = [this] { showWindow(); };
         tray->setup = [this] { showVirtualSetup(); };
@@ -143,6 +284,10 @@ public:
 
     void shutdown() override
     {
+        if (processor != nullptr)
+            processor->setLocalMonitorHandler ({});
+        if (localMonitor != nullptr)
+            localMonitor->close();
         if (window != nullptr && ! smokeTest)
         {
             window->pluginHolder->savePluginState();
@@ -292,6 +437,8 @@ private:
 
     juce::ApplicationProperties appProperties;
     bool smokeTest = false;
+    StandaloneMonitorControl* processor = nullptr;
+    std::unique_ptr<CableLocalMonitor> localMonitor;
     std::unique_ptr<MicForgeWindow> window;
     std::unique_ptr<MicForgeTray> tray;
 };

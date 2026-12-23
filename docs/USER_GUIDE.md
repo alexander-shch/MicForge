@@ -9,7 +9,7 @@ For Discord and other Windows apps that select a microphone device, see
 
 1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
 2. Set your microphone to a comfortable recording level. Watch the input meter and avoid clipping. In the standalone app, select your audio devices in Settings and use headphones to avoid feedback. Unmute input if the app displays the feedback protection banner.
-3. Press **Calibrate** to start the guided calibration. It records three separate takes on their own: first **room noise** (about 4 s, stay quiet, same interface gain as speech; keyboard and mouse clicks are fine), then **normal speech** (read the on-screen script at normal volume 15-30 cm from the mic; choose 5-15 s, default 8 s). Press **Stop & Use** to end a take early or let the timer finish. Then either capture the optional **loud take** (shout, cheer or laugh for about 5 s) or choose **Skip Loud**. In the loud-take step you can also **Retake Noise** or **Retake Speech** if a take went wrong.
+3. Press **Calibrate** to start the guided calibration. Each take appears in a centered modal with larger step text, prompts and controls. It records three separate takes on their own: first **room noise** (about 4 s, stay quiet, same interface gain as speech; keyboard and mouse clicks are fine), then **normal speech** (read the on-screen script at normal volume 15-30 cm from the mic; choose 5-15 s, default 8 s). Press **Stop & Use** to end a take early or let the timer finish. Then either capture the optional **loud take** (shout, cheer or laugh for about 5 s) or choose **Skip Loud**. In the loud-take step you can also **Retake Noise** or **Retake Speech** if a take went wrong.
 4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
 
 ## Header and meters
@@ -32,7 +32,7 @@ For Discord and other Windows apps that select a microphone device, see
 ## Session
 
 - **Play** auditions the most recent successful calibration: the session is your stored takes joined in order (room noise, normal speech, then the optional loud take if captured), separated by 250 ms of silence. **Loop** repeats it. The playhead follows playback.
-- **Live Monitor**, called **Live mic output** in the standalone app, controls whether the live microphone reaches the selected output. Keep it on for Discord or Sound Recorder. Turn it off when auditioning on speakers or when you want to hear only the session. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for the device settings and optional Windows rename.
+- **Live Monitor**, called **Live mic output** in the standalone app, controls whether the live microphone reaches the selected output. Keep it on for Discord or Sound Recorder. Turn it off when auditioning on speakers or when you want to hear only the session. The standalone app also has an optional **Local monitor** switch that copies the virtual microphone to the Windows default playback device without changing the CABLE route. Use headphones to prevent feedback. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for the device settings and optional Windows rename.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
 - **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
 
@@ -44,15 +44,15 @@ Reference Match suggests tonal and dynamics settings using a clean reference rec
 2. Open **Curve** to compare the reference and predicted EQ response. Select the EQ module to adjust the bands manually.
 3. Use **Match Amount** to blend the suggested settings with your calibrated settings. At 0% the reference adjustment is removed. At 100% the full suggested adjustment is applied.
 4. **Bypass** temporarily removes the reference adjustment so you can hear the calibrated chain. The Input Analyzer's Before/After comparison controls the whole chain independently.
-5. **Profile** loads or saves a versioned JSON reference profile. This stores only the Reference Match settings for reuse. Use **Presets** in the top bar to save or load the complete plugin settings. Check any warnings about invalid or corrected values.
+5. **Profile** loads or saves a versioned JSON reference profile, or choose **Clear Reference Match** to remove the active match and its retained source. Clearing restores your calibrated chain without recording or recalibrating. Use **Presets** in the top bar to save or load the complete plugin settings. Check any warnings about invalid or corrected values.
 
-If the reference is noisy, heavily compressed or clipped, the match may be unreliable or rejected. Try a cleaner recording. The match does not replace the noise profile captured from your microphone. The decoded reference sample is kept in memory while the plugin is open, so pressing **Recalibrate** re-applies the match to the freshly calibrated chain without picking the file again (starting a new Reference Match, loading state or pressing **Reset** clears it).
+If the reference is noisy, heavily compressed or clipped, the match may be unreliable or rejected. Try a cleaner recording. The match does not replace the noise profile captured from your microphone. The decoded reference sample is kept in memory while the plugin is open, so pressing **Recalibrate** re-applies the match to the freshly calibrated chain without picking the file again. Choose **Clear Reference Match** from **Profile** to return to the calibrated chain without recording again.
 
 ## Processing Chain
 
 Select a row to open its controls. Each processing module has an **Enabled** switch. Drag knobs vertically, use the arrow keys when a knob has focus, double-click a knob to reset it, or double-click its value to type a number.
 
-The signal passes through Input Trim, Gate, Denoise, EQ, Compressor, De-Esser, Output Trim and Limiter in that order.
+The signal passes through Input Trim, Gate, Denoise, EQ, Compressor, De-Esser, Output Trim, Reverb and Limiter in that order.
 
 ### Gate
 
@@ -79,6 +79,11 @@ The compressor reduces louder passages. **Threshold** sets the level where compr
 ### De-Esser
 
 The de-esser reduces harsh s and sh sounds. **Frequency** selects the high-frequency region to detect, **Threshold** sets when reduction starts, **Ratio** controls its strength, and **Max Reduction** limits how much it can reduce. Lower the reduction if speech starts to sound lispy.
+
+### Reverb
+
+Optional short room ambience, off by default. Enable it and start with **Dry/Wet** at 5%.
+Raise **Size** for a slightly longer decay. **Dry/Wet** ranges from 0% to 12% to keep the effect subtle.
 
 ### Limiter
 

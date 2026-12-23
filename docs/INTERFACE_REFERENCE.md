@@ -4,7 +4,7 @@
 
 - **Header:** logo, **Help** (opens the user guide on GitHub), **Presets**, **Reference Match**, **Reset** (restores parameter defaults and clears the active Reference Match while keeping the learned noise profile), **Recalibrate** (re-runs analysis from the stored takes and re-applies Reference Match if a reference sample is loaded; enabled once room noise + speech takes exist) and **Calibrate / Stop & Use / Analyzing...**.
 - **Session card:** Play/Stop, Loop, Save WAVs, session waveform with playhead and status
-  line, plus the Live Monitor switch.
+  line, plus **Live Monitor** in the plugin or **Live mic output** in the standalone app.
 - **Input Analyzer card:** Before/After switch, Level match toggle, live-input waveform before calibration /
   calibration capture waveform after it, with the gate threshold overlay, Noise Floor /
   Speech Level / SNR readouts, and the **Speech Len** selector (5-15 s, default 8 s). During
@@ -12,18 +12,22 @@
   loud take), its prompt, a progress bar and the live take waveform. After the speech take it
   shows the loud-take step with four buttons: **Retake Noise**, **Retake Speech**, **Capture
   Loud / Retake Loud**, and **Skip Loud / Analyze With Loud**.
+  The centered calibration modal uses larger text for prompts and controls and expands
+  to fit each step within the available editor space.
 - **Meter strip:** input level, output level and total gain reduction (compressor +
   de-esser + limiter), with the "Before" state forcing gain reduction to 0.
 - **Processing Chain:** module list with enable dots; click a row to open its processor.
 - **Processor panel:** module description, Enabled switch, rotary dials with typed value
   boxes. Drag vertically, use arrow keys when focused, double-click a dial to reset it to
   default, or double-click the value box to type.
+- **Profile menu:** load or save a reference profile and clear the active Reference Match.
+  Clearing the match restores the calibrated chain without recording or recalibrating.
 - **Footer:** sample rate / channel layout and chain state
   (`After · chain restored`, `Before · chain bypassed`, session playback, `No input signal`, etc.).
 
 ## Manual controls
 
-Tabs: Gate, Denoise, EQ, Compressor, De-Esser, Limiter, Global. Each module has an
+Tabs: Gate, Denoise, EQ, Compressor, De-Esser, Reverb, Limiter, Global. Each module has an
 Enabled toggle and standard controls. Recalibrating replaces the settings generated
 by calibration, including any Reference Match overlay (the overlay is re-applied
 automatically when a reference sample is loaded). The two optional EQ bands remain under
