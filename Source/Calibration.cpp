@@ -778,16 +778,15 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
             r.error = "No signal detected in the loud take - retake it or skip it.";
             return r;
         }
-        if (loudSig.clipped)
-        {
-            r.error = "Loud take is clipped - lower the interface gain and retake it, or skip the loud take.";
-            return r;
-        }
         if (loudCount < (int) std::round (sr * 0.5f))
         {
             r.error = "Loud take is too short - record 3-5 seconds or skip it.";
             return r;
         }
+        // Do NOT reject a loud take that hits 0 dBFS: shouting at normal interface gain
+        // (set for Steps 1 & 2) commonly peaks at full scale, and asking the user to lower
+        // hardware gain would invalidate the noise and speech takes they just recorded.
+        // We keep loudSig.clipped for diagnostics and still fit compressor/limiter headroom.
     }
 
     // ---- noise take: gate-band floor, click envelope, median PSD ----
@@ -965,16 +964,13 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     if (r.noiseTake.clickCount > 0)
     {
         const float clickGate = noiseClickPeakDb + 3.0f;
-        if (clickGate <= softSpeechGate - 3.0f)
-        {
-            gateThrRaw = std::max (gateThrRaw, clickGate);
-            gateThrRaw = std::min (gateThrRaw, softSpeechGate - 3.0f);
-            gateThrRaw = std::max (gateThrRaw, noiseSpeechFloorDb + 2.5f);
-        }
-        else
-        {
+        const float maxSafeGate = std::max (softSpeechGate - 3.0f, medianSpeechGate - 3.0f);
+        // Never discard click rejection just because mechanical keys exceed the softest 15%
+        // of speech frames: raise the gate up to clear the clicks, capped below median speech.
+        gateThrRaw = std::max (gateThrRaw, std::min (clickGate, maxSafeGate));
+        gateThrRaw = std::max (gateThrRaw, noiseSpeechFloorDb + 2.5f);
+        if (clickGate > maxSafeGate)
             clickAboveSpeech = true;
-        }
     }
     av.gateEnabled = true;
     av.gateThresholdDb = clampf (gateThrRaw + trim, -75.0f, -3.0f);
@@ -1170,6 +1166,8 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
                        av.deessEnabled ? "on" : "not needed", av.deessFreq, r.sibilanceRatioDb, av.deessRatio);
         r.notes.emplace_back (buf);
     }
+    if (haveLoudInput && loudSig.clipped)
+        r.notes.emplace_back ("Loud take hit 0 dBFS - compressor and limiter fitted for max headroom without changing Steps 1-2.");
     if (speechSig.clipped)
         r.notes.emplace_back ("WARNING: speech take peaked near 0 dBFS - clipping is not recoverable; lower interface gain.");
     if (noiseSig.clipped)

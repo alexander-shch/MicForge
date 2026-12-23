@@ -381,7 +381,7 @@ static int testGuidedCalibration()
         std::vector<float> clipped = loud;
         clipped[(size_t) (sr * 1.5)] = 0.995f;
         bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), clipped.data(), (int) clipped.size(), sr);
-        check (! bad.valid && bad.error.find ("clipped") != std::string::npos, "clipped loud take rejected");
+        check (bad.valid && bad.usedLoudTake && bad.loudTake.clipped, "clipped loud take accepted for dynamics fit");
         bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), loud.data(), (int) (0.2 * sr), sr);
         check (! bad.valid && bad.error.find ("too short") != std::string::npos, "short loud take rejected");
     }
@@ -409,6 +409,25 @@ static int testGuidedCalibration()
     check (noLoud.values.compRatio >= 1.0f && noLoud.values.compRatio <= 4.5f, "fallback compressor ratio in range");
     check (noLoud.values.hpfHz >= 60.0f && noLoud.values.hpfHz <= 140.0f, "HPF in range");
     check (noLoud.values.deessFreq >= 4000.0f && noLoud.values.deessFreq <= 9000.0f, "de-esser frequency in range");
+
+    // ---- loud mechanical keyboard clicks raise the gate instead of being ignored ----
+    {
+        std::vector<float> loudClicks = makeNoise (4.0, 999u, false, 0.002f);
+        for (double at : { 0.8, 1.5, 2.3, 3.1 })
+        {
+            const int c = (int) (at * sr);
+            for (int i = 0; i < (int) (0.006 * sr) && c + i < (int) loudClicks.size(); ++i)
+                loudClicks[(size_t) (c + i)] += 0.25f * std::exp (-(float) i / (0.0018f * (float) sr))
+                                                * std::sin (2.0f * 3.14159265f * 2200.0f * (float) i / (float) sr);
+        }
+        const auto clickRes = analyzeInstructedCalibration (loudClicks.data(), (int) loudClicks.size(),
+                                                            speech.data(), (int) speech.size(), nullptr, 0, sr);
+        std::printf ("GUIDED loud-clicks: valid=%d clicks=%d clickPeak=%.1f gate=%.1f (vs quiet-click gate=%.1f)\n",
+                     clickRes.valid ? 1 : 0, clickRes.noiseTake.clickCount, clickRes.noiseTake.clickPeakDb,
+                     clickRes.values.gateThresholdDb, noLoud.values.gateThresholdDb);
+        check (clickRes.valid && clickRes.values.gateThresholdDb > noLoud.values.gateThresholdDb + 3.0f,
+               "loud keyboard clicks raise gate threshold");
+    }
 
     // ---- with the loud take: dynamics fitted against real speech + loud takes ----
     const auto withLoud = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(),

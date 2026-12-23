@@ -563,8 +563,8 @@ bool MicForgeAudioProcessor::storeCalibrationTake (CalibrationTake take, juce::S
         return reject ("No signal detected in the noise take - check the microphone and interface gain.");
     if (take != CalibrationTake::noise && peak < 1.0e-4f)
         return reject ("No signal detected in the take - check the microphone and interface gain.");
-    if (take == CalibrationTake::loud && peak >= 0.985f)
-        return reject ("Loud take is clipped - lower the interface gain and retake it, or skip the loud take.");
+    // Accept loud takes that hit 0 dBFS: lowering hardware gain after Steps 1 & 2 would
+    // invalidate the noise and speech takes. Calibration uses it only for dynamics headroom.
     if (calTakesSampleRate > 0.0 && std::abs (calTakesSampleRate - sr) > 0.5)
         clearCalibrationTakes();
     calTakes[(size_t) index].assign (calRecordBuffer.begin(), calRecordBuffer.begin() + n);

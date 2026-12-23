@@ -1086,8 +1086,8 @@ int main()
                                     && silentErr.contains ("No signal");
         std::printf ("CAL silence: rejected=%d err=%s\n", silentRejected ? 1 : 0, silentErr.toRawUTF8());
 
-        // valid noise + speech takes, then a clipped loud take (peak 1.0) -> rejected, and
-        // analysis with the loud take skipped yields the 12.25 s session.
+        // valid noise + speech takes, then a clipped loud take (peak 1.0) -> accepted
+        // (never asks user to lower hardware gain after Steps 1 & 2) and fitted for dynamics.
         const auto noiseOk = rndNoise (4.0, 99u, 0.002f);
         const auto speechOk = toneSpeech (8.0, 0.2f);
         const bool storedNoise = feedTake (CalibrationTake::noise, noiseOk) && p->storeCalibrationTake (CalibrationTake::noise);
@@ -1099,11 +1099,11 @@ int main()
         clipped[(size_t) (2 * sr + 1)] = -1.0f;
         feedTake (CalibrationTake::loud, clipped);
         juce::String clipErr;
-        const bool clipRejected = p->isAnalysisReady()
-                                  && ! p->storeCalibrationTake (CalibrationTake::loud, &clipErr)
-                                  && ! p->hasCalibrationTake (CalibrationTake::loud)
-                                  && clipErr.contains ("clipped");
-        std::printf ("CAL clipped loud: rejected=%d err=%s\n", clipRejected ? 1 : 0, clipErr.toRawUTF8());
+        const bool clipAccepted = p->isAnalysisReady()
+                                  && p->storeCalibrationTake (CalibrationTake::loud, &clipErr)
+                                  && p->hasCalibrationTake (CalibrationTake::loud)
+                                  && clipErr.isEmpty();
+        std::printf ("CAL clipped loud: accepted=%d err=%s\n", clipAccepted ? 1 : 0, clipErr.toRawUTF8());
 
         // Blocking analysis path used by tests/tools; never started without both takes.
         auto noTakesProc = std::make_unique<MicForgeAudioProcessor>();
@@ -1112,12 +1112,14 @@ int main()
         const bool refusedNoTakes = ! noTakesProc->hasCalibrationTakesForAnalysis()
                                     && ! noTakesProc->startCalibrationAnalysis();
         const auto blocking = p->runCalibrationAnalysis();
-        const bool blockingOk = storedNoise && storedSpeech && blocking.valid && ! blocking.usedLoudTake
-                                && p->hasSession() && std::abs (p->getSessionDurationSeconds() - 12.25f) < 0.05f;
-        std::printf ("CAL blocking: noTakesRefused=%d stored=%d/%d valid=%d usedLoud=%d dur=%.2f\n",
+        const bool blockingOk = storedNoise && storedSpeech && blocking.valid && blocking.usedLoudTake
+                                && blocking.loudTake.clipped
+                                && p->hasSession() && std::abs (p->getSessionDurationSeconds() - 17.5f) < 0.05f;
+        std::printf ("CAL blocking: noTakesRefused=%d stored=%d/%d valid=%d usedLoud=%d clipped=%d dur=%.2f\n",
                      refusedNoTakes ? 1 : 0, storedNoise ? 1 : 0, storedSpeech ? 1 : 0,
-                     blocking.valid ? 1 : 0, blocking.usedLoudTake ? 1 : 0, p->getSessionDurationSeconds());
-        if (! cancelOk || ! shortRejected || ! silentRejected || ! clipRejected
+                     blocking.valid ? 1 : 0, blocking.usedLoudTake ? 1 : 0,
+                     blocking.loudTake.clipped ? 1 : 0, p->getSessionDurationSeconds());
+        if (! cancelOk || ! shortRejected || ! silentRejected || ! clipAccepted
             || ! refusedNoTakes || ! blockingOk)
         {
             std::printf ("FAIL: calibration cancel/failure handling\n");
