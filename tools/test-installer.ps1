@@ -62,8 +62,10 @@ finally {
     $runKey.Close()
     if (Test-Path -LiteralPath $testRoot) {
         $resolvedRoot = [IO.Path]::GetFullPath($testRoot)
-        if ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')
-            -or [IO.Path]::GetFileName($resolvedRoot) -notmatch '^micforge-installer-smoke-[0-9a-f]{32}$') {
+        if (
+            ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')) -or
+            ([IO.Path]::GetFileName($resolvedRoot) -notmatch '^micforge-installer-smoke-[0-9a-f]{32}$')
+        ) {
             throw 'Refusing to remove an unexpected installer smoke-test directory.'
         }
         Remove-Item -LiteralPath $resolvedRoot -Recurse -Force
