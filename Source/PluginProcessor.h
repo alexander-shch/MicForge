@@ -53,19 +53,44 @@ public:
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
     // ---- calibration API (message thread) ----
-    void requestCalibrationStart();
+    // Guided calibration records independent takes: room noise (open mic), normal speech
+    // (reading the on-screen script), and an optional loud/shout take. Each take can be
+    // re-recorded on its own; Recalibrate re-runs analysis from the stored takes only.
+    void requestCalibrationStart (micforge::CalibrationTake take = micforge::CalibrationTake::speech);
     void requestCalibrationStop();
     bool isCalRecording() const noexcept { return calRecording.load(); }
+    /** True between requestCalibrationStart() and the audio thread picking the request up. */
+    bool isCalibrationStartPending() const noexcept { return calRequestStart.load(); }
+    /** Take that is recording, or was recorded last. */
+    micforge::CalibrationTake getActiveCalibrationTake() const noexcept
+    {
+        return (micforge::CalibrationTake) calActiveTake.load();
+    }
     bool isAnalysisReady() const noexcept { return calAnalysisReady.load(); }
     float getCalibrationProgress() const noexcept;
+    /** Target auto-stop length in seconds for a take (speech follows the Cal Length parameter). */
+    float getCalibrationTargetSeconds (micforge::CalibrationTake take) const noexcept;
     std::vector<float> getLiveCalibrationSamples (int maxSamples) const;
     /** Returns 2*buckets interleaved min/max values, normalised to the current peak. */
     std::vector<float> getLiveWaveformMinMax (int buckets) const;
-    micforge::CalibrationResult runCalibrationAnalysis();      // blocking, message thread
+
+    /** Stores the finished capture as `take` and consumes the pending-capture flag.
+        Rejects too-short, silent or clipped (loud) takes with a user-facing reason. */
+    bool storeCalibrationTake (micforge::CalibrationTake take, juce::String* error = nullptr);
+    void clearCalibrationTake (micforge::CalibrationTake take);
+    void clearCalibrationTakes();
+    bool hasCalibrationTake (micforge::CalibrationTake take) const noexcept;
+    float getCalibrationTakeSeconds (micforge::CalibrationTake take) const noexcept;
+    /** True when the stored takes are complete enough to run (or re-run) calibration. */
+    bool hasCalibrationTakesForAnalysis() const noexcept;
+
+    micforge::CalibrationResult runCalibrationAnalysis (bool reapplyReference = false); // blocking, message thread
     /** Background calibration analysis used by the editor: the heavy STFT analysis and the
-        first wet render happen off the message thread. Call collectCalibrationAnalysis()
+        first wet render happen off the message thread. Uses the stored takes. When
+        reapplyReference is true and a reference match sample is retained, the reference
+        match is re-run against the freshly installed session. Call collectCalibrationAnalysis()
         from the message thread once isCalibrationAnalysisRunning() is false. */
-    bool startCalibrationAnalysis();                           // false if busy / nothing captured
+    bool startCalibrationAnalysis (bool reapplyReference = false);   // false if busy / takes missing
     bool isCalibrationAnalysisRunning() const noexcept;
     /** True when a finished background analysis is waiting to be collected on the message thread. */
     bool hasPendingCalibrationResult() const noexcept;
@@ -75,6 +100,8 @@ public:
     void setNoiseProfile (const std::array<float, 513>& psd);
 
     bool startReferenceMatch (const juce::File& referenceFile);
+    bool hasRetainedReference() const noexcept { return ! retainedReference.empty(); }
+    void clearRetainedReference();
     bool isReferenceMatchRunning() const noexcept;
     bool collectReferenceMatch (juce::String& status);
     micforge::ReferenceSettings getReferencePlot() const
@@ -159,6 +186,7 @@ public:
     double getCurrentSampleRate() const noexcept { return currentSampleRate.load(); }
 
 private:
+    struct SessionBuffers;
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
     void updateReportedLatency();
@@ -172,10 +200,28 @@ private:
         micforge::ReferenceSettings settings;
         unsigned long long epoch = 0;
         int sessionGeneration = 0;
+        bool fromFile = false;
+        juce::File file;
+        std::vector<float> referenceAudio;    // input for retained-sample jobs
+        double referenceRate = 0.0;
+        std::vector<float> decodedReference;  // output saved on success
+        double decodedRate = 0.0;
     };
     std::shared_ptr<ReferenceJob> referenceJob = std::make_shared<ReferenceJob>();
     std::shared_ptr<std::atomic<unsigned long long>> referenceEpoch = std::make_shared<std::atomic<unsigned long long>> (0);
     micforge::ReferenceSnapshot referenceSnapshot;
+    static void performReferenceMatch (const std::shared_ptr<ReferenceJob>& job,
+                                       std::shared_ptr<const SessionBuffers> session,
+                                       double sr, float gain,
+                                       std::shared_ptr<std::atomic<unsigned long long>> epoch,
+                                       unsigned long long expected);
+    bool launchReferenceMatch (std::shared_ptr<ReferenceJob> job,
+                               std::shared_ptr<const SessionBuffers> session, double sr,
+                               float gain, unsigned long long expected);
+    bool startRetainedReferenceMatch();
+    bool reapplyRetainedReference (double sessionRate);
+    std::vector<float> retainedReference;   // decoded mono sample kept for Recalibrate
+    double retainedReferenceRate = 0.0;
     micforge::ChainParams readEffectiveParams (bool* active = nullptr, micforge::ChainParams* base = nullptr) const;
     struct RawParameter
     {
@@ -230,9 +276,11 @@ private:
         std::vector<float> dry;
         std::vector<float> wet;
         double sampleRate = 48000.0;
+        bool reapplyReference = false;
     };
     void commitCalibrationResult (const micforge::CalibrationResult& result, std::vector<float> dry,
-                                  std::vector<float> wet, double sampleRate, bool sessionReady);
+                                  std::vector<float> wet, double sampleRate, bool sessionReady,
+                                  bool reapplyReference = false);
     std::shared_ptr<AnalysisJob> analysisJob;
 
     // Background session re-render (parameter edits) and WAV save; shared with detached threads.
@@ -278,6 +326,8 @@ private:
     std::vector<float> calRecordBuffer;
     int calWritePos = 0;
     int calTargetSamples = 0;
+    std::atomic<int> calPendingTake { (int) micforge::CalibrationTake::speech };
+    std::atomic<int> calActiveTake { (int) micforge::CalibrationTake::speech };
     std::atomic<bool> calRequestStart { false };
     std::atomic<bool> calRequestStop { false };
     std::atomic<bool> calRecording { false };
@@ -285,6 +335,9 @@ private:
     std::atomic<int> calNumSamples { 0 };
     std::atomic<int> calTargetAtomic { 0 };
     std::atomic<double> currentSampleRate { 48000.0 };
+    // Stored takes (message thread): noise, speech, loud; captured at calTakesSampleRate.
+    std::array<std::vector<float>, 3> calTakes;
+    double calTakesSampleRate = 0.0;
 
     mutable juce::SpinLock resultLock;
     std::shared_ptr<const micforge::CalibrationResult> latestResult;

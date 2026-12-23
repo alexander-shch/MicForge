@@ -47,6 +47,26 @@ struct AutoValues
     float limiterCeilingDb = -1.0f;
 };
 
+/** Guided calibration records three independent takes. */
+enum class CalibrationTake : int
+{
+    noise = 0,    // open mic, no speech: room noise + keyboard/mouse clicks
+    speech = 1,   // normal-pace script reading at the normal mic distance
+    loud = 2      // optional shout / cheer / laugh at the same distance
+};
+
+/** Per-take diagnostics exposed to the UI and the tests. */
+struct TakeMetrics
+{
+    float durationSec = 0.0f;
+    float levelDb = -120.0f;       // usable level (median noise / mean active speech / loud RMS)
+    float peakDb = -120.0f;
+    float noiseFloorDb = -120.0f;  // noise-take floor or speech-take pause floor
+    float clickPeakDb = -120.0f;   // loudest 10 ms gate-band envelope in the noise take
+    int clickCount = 0;            // distinct transient events in the noise take
+    bool clipped = false;
+};
+
 struct CalibrationResult
 {
     bool valid = false;
@@ -64,9 +84,34 @@ struct CalibrationResult
     std::array<float, 513> noisePsd {};
     std::vector<float> waveMin, waveMax;   // ~720 buckets, normalised -1..1
     std::vector<std::string> notes;
+
+    // guided multi-take diagnostics
+    TakeMetrics noiseTake, speechTake, loudTake;
+    float pauseFloorDb = -120.0f;    // quietest 10 % of the speech take
+    bool usedLoudTake = false;       // closed-loop compressor + limiter fit from the loud take
+    float normalSpeechGrDb = 0.0f;   // mean compressor gain reduction on the normal speech take
+    float loudLimiterGrDb = 0.0f;    // peak reduction the limiter applies to the loud take
 };
 
-/** Analyze a mono calibration recording (raw microphone input, before any gain). */
+/** Analyze a mono calibration recording (raw microphone input, before any gain). Legacy single-take path. */
 CalibrationResult analyzeCalibration (const float* samples, int numSamples, double sampleRate);
+
+/** Guided calibration: noise take -> room PSD/gate floor/click check, speech take -> trim/EQ/de-esser/gate,
+    optional loud take -> closed-loop compressor + limiter fit (speech-spread heuristic when skipped). */
+CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCount,
+                                                const float* speech, int speechCount,
+                                                const float* loud, int loudCount,
+                                                double sampleRate);
+
+/** Builds the audition session from the stored takes: noise, 250 ms gap, speech, 250 ms gap, loud. */
+std::vector<float> buildInstructedSession (const float* noise, int noiseCount,
+                                           const float* speech, int speechCount,
+                                           const float* loud, int loudCount,
+                                           double sampleRate);
+
+/** Target auto-stop length for a take (speech uses the calSeconds parameter). */
+float calibrationTakeTargetSeconds (CalibrationTake take, float speechSeconds);
+/** Shortest usable captured length for a take. */
+float calibrationTakeMinimumSeconds (CalibrationTake take);
 
 } // namespace micforge

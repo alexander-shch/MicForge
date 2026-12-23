@@ -30,12 +30,19 @@ before multiplication, in both the live processor and `Pipeline`.
 The **Session** card sits at the top of the window, so the flow reads top to bottom:
 **record (Calibrate) -> see -> adjust -> save**.
 
-- **Where the session comes from:** the calibration capture. There is no separate Record
-  button — calibrating records 5-15 s of raw mic (pre-processing, mono) and, once analysis
-  succeeds, installs it as the current session (raw + processed render through the same
-  `Pipeline` used by the live chain, aligned by the chain latency). 6 ms edge fades keep
-  both sides click-free. The processor's record API (`requestSessionStart/Stop` +
-  `finalizeSession`, up to 60 s) remains for host/automation use and tests.
+- **Where the session comes from:** the guided calibration takes. There is no separate Record
+  button — calibrating captures three independent raw mic takes (pre-processing, mono):
+  room noise (4 s target), normal speech (5-15 s), and an optional loud take (5 s). Once
+  analysis succeeds, the stored takes are concatenated into the session as
+  `noise + 250 ms silence + speech [+ 250 ms silence + loud]`, with 5 ms fades on each
+  segment, and installed as the current session (raw + processed render through the same
+  `Pipeline` used by the live chain, aligned by the chain latency); 6 ms edge fades keep
+  both sides click-free. The waveform envelope is computed from the same concatenated
+  session. **Recalibrate** rebuilds and reinstalls this session from the stored takes without
+  recording. The takes live in processor memory only (not in state/presets) and are cleared
+  by state load, sample-rate change, **Reset**, or a new full **Calibrate** run. The
+  processor's record API (`requestSessionStart/Stop` + `finalizeSession`, up to 60 s) remains
+  for host/automation use and tests.
 - **Play / Loop**: auditions the session instead of the live mic. Toggle **Before | After**
   while it plays to compare raw vs processed with a 15 ms equal-gain crossfade
   (click-free). **Before** plays the raw capture; **After** plays the processed render.

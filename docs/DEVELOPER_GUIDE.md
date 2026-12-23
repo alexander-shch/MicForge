@@ -29,9 +29,9 @@ Outputs:
 
 Tests:
 ```powershell
-.\build\Release\MicForgeTests.exe            # DSP: gate pre-open, STFT reconstruction, limiter, calibration analysis
-.\build\Release\MicForgeProcessorTest.exe    # processor flow, async calibration/refresh/save, state, A/B align + level match, mono<->stereo layout, live input diagnostics, session playback (loop, SR mismatch, mid-block end, monitor off), Live Monitor, calibration cancel/failure, UI snapshots
-.\build\Release\MicForgeIntegrationTest.exe  # real voice: clipper/voices/Recording (76).wav via calibration (= session) -> WAV export -> Before/After audition + level match
+.\build\Release\MicForgeTests.exe            # DSP: gate pre-open, STFT reconstruction, limiter, legacy + guided (3-take) calibration analysis, reference fixtures, standalone routing
+.\build\Release\MicForgeProcessorTest.exe    # processor flow, guided takes + per-take retake + Recalibrate, async calibration/refresh/save, retained-reference re-apply, state, A/B align + level match, mono<->stereo layout, live input diagnostics, session playback (loop, SR mismatch, mid-block end, monitor off), Live Monitor, per-take rejection/cancel/failure, UI snapshots + guided UI walk (JUCE_MODAL_LOOPS_PERMITTED=1 on this target only)
+.\build\Release\MicForgeIntegrationTest.exe  # real voice: clipper/voices/Recording (76).wav as three guided takes (noise slices + 21.5..29.5 s speech + loud 21.5..26.5 s) -> session -> WAV export -> Before/After audition + level match
 ```
 
 `MicForgeIntegrationTest` looks for `../clipper/voices/Recording (76).wav` relative to the

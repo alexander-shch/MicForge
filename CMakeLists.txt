@@ -88,7 +88,8 @@ add_executable(MicForgeProcessorTest
     Source/PluginEditor.cpp
     Source/Calibration.cpp)
 target_compile_definitions(MicForgeProcessorTest PRIVATE
-    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
+    JUCE_MODAL_LOOPS_PERMITTED=1) # lets the UI walk pump button clicks and the editor timer
 target_include_directories(MicForgeProcessorTest PRIVATE Source)
 target_link_libraries(MicForgeProcessorTest PRIVATE
     juce::juce_audio_utils juce::juce_dsp

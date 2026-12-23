@@ -114,13 +114,24 @@ public:
 };
 
 //==============================================================================
+/** Overlay state for the guided calibration captures shown in the Input Analyzer. */
+struct GuidedPrompt
+{
+    enum Stage { off = 0, noise, speech, loud, loudChoice, analyzing };
+    Stage stage = off;
+    float progress = 0.0f;
+    int seconds = 0;
+    juce::String step;     // e.g. "STEP 1 OF 3 · ROOM NOISE"
+    juce::String message;  // prompt / script / instructions
+};
+
 class WaveformView : public juce::Component
 {
 public:
     explicit WaveformView (MicForgeAudioProcessor& p) : proc (p) {}
 
     void setResult (std::shared_ptr<const micforge::CalibrationResult> r);
-    void setRecording (bool rec, float progress, int durationSeconds);
+    void setGuided (const GuidedPrompt& p);
     void setFailureText (const juce::String& text);
     void showReference (bool show) { referenceVisible = show; hoveredCurve = -1; repaint(); }
     void showDynamics (bool show) { dynamicsVisible = show; repaint(); }
@@ -134,12 +145,10 @@ private:
     MicForgeAudioProcessor& proc;
     std::shared_ptr<const micforge::CalibrationResult> result;
     juce::String failureText;
-    bool recording = false;
+    GuidedPrompt guided;
     bool referenceVisible = false;
     bool dynamicsVisible = true, compareBefore = false;
     int hoveredCurve = -1;
-    float progress = 0.0f;
-    int recordSeconds = 8;
 };
 
 class AnalyzerCard : public CardComponent
@@ -150,12 +159,16 @@ public:
     void resized() override;
     void paint (juce::Graphics& g) override;
 
+    /** Guided calibration action codes passed to onGuidedAction. */
+    enum GuidedAction { retakeNoise = 0, retakeSpeech = 1, captureLoud = 2, skipLoud = 3 };
+    std::function<void (int)> onGuidedAction;
+
     void setResult (std::shared_ptr<const micforge::CalibrationResult> r);
     void setFailureText (const juce::String& text);
-    void setRecording (bool rec, float progress);
+    void setGuided (const GuidedPrompt& p);
+    void setLoudButtonLabels (const juce::String& captureLabel, const juce::String& analyzeLabel);
     void setCompareBefore (bool before);
     bool isBefore() const noexcept { return beforeMode; }
-    void tickRecording();
     void tickLive();
     void refreshReference() { if (curveButton.getToggleState()) wave.repaint(); }
     void syncFromParameters();
@@ -167,6 +180,7 @@ private:
     WaveformView wave;
     void chooseProfile (bool save);
     ConsoleButton beforeBtn, afterBtn, curveButton, profileButton;
+    ConsoleButton retakeNoiseButton, retakeSpeechButton, loudButton, skipLoudButton;
     juce::ToggleButton dynamicsButton;
     juce::Slider amountSlider;
     juce::ToggleButton bypassMatch;
@@ -178,9 +192,8 @@ private:
     juce::ComboBox captureCombo;
     std::shared_ptr<const micforge::CalibrationResult> result;
     juce::String failureText;
+    GuidedPrompt guided;
     bool beforeMode = false;
-    bool recording = false;
-    float progress = 0.0f;
 };
 
 class SessionBar : public CardComponent
@@ -325,6 +338,53 @@ private:
 };
 
 //==============================================================================
+/** Full-editor modal overlay guiding the user through calibration:
+    step intro (Ready / Skip), 3-2-1 countdown, live recording with script,
+    and the "Making your microphone sound dreamy..." analyzing screen. */
+class CalibrationModal : public juce::Component
+{
+public:
+    enum class Mode { hidden, prep, countdown, recording, analyzing };
+
+    explicit CalibrationModal (MicForgeAudioProcessor& proc);
+
+    std::function<void()> onReady;
+    std::function<void()> onSkip;
+    std::function<void()> onStop;
+    std::function<void()> onCancel;
+
+    void setState (Mode mode,
+                   micforge::CalibrationTake take,
+                   int countdownRemaining,
+                   float recordProgress,
+                   int targetSeconds,
+                   const juce::String& errorText,
+                   bool canSkip,
+                   bool isRecalibrate);
+
+    Mode getMode() const noexcept { return mode; }
+    micforge::CalibrationTake getTake() const noexcept { return take; }
+
+    void resized() override;
+    void paint (juce::Graphics& g) override;
+
+private:
+    MicForgeAudioProcessor& proc;
+    Mode mode = Mode::hidden;
+    micforge::CalibrationTake take = micforge::CalibrationTake::noise;
+    int countdown = 0;
+    float progress = 0.0f;
+    int targetSecs = 4;
+    juce::String error;
+    bool skipAllowed = true;
+    bool recalibrate = false;
+    double animStartMs = 0.0;
+
+    ConsoleButton readyButton, skipButton, stopButton, cancelButton, closeButton;
+    juce::Rectangle<int> cardBounds;
+};
+
+//==============================================================================
 class MicForgeAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      private juce::Timer
 {
@@ -339,17 +399,33 @@ public:
     void selectModule (int index);
 
 private:
+    enum class CalPhase { idle, prep, countdown, recording, loudChoice, analyzing };
+
     void timerCallback() override;
     void startStopCalibration();
     void resetAllParameters();
     void choosePreset (bool save);
+    void startGuidedCalibration();
+    void enterStepPrep (micforge::CalibrationTake take, const juce::String& errorMessage = {});
+    void startStepCountdown();
+    void skipCurrentStep();
+    void cancelGuidedCalibration();
+    void beginCalibrationTake (micforge::CalibrationTake take);
+    void enterLoudChoice();
+    void handleGuidedAction (int action);
+    void beginGuidedAnalysis (bool reapplyReference);
+    void finishGuidedAnalysis();
+    void failCalibrationTake (const juce::String& message, bool toLoudChoice);
+    void showGuidedRecording();
+    void updateCalibrationModal();
     void setCalibrateIdle();
     void setCalibrateRecording();
+    void setCalibrateLoudChoice();
     void setCalibrateAnalyzing();
 
     MicForgeAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
-    ConsoleButton helpButton, presetButton, resetButton, calibrateButton, referenceButton;
+    ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
     std::unique_ptr<juce::FileChooser> presetChooser;
     double presetFlashUntil = 0.0;
     std::unique_ptr<juce::FileChooser> referenceChooser;
@@ -361,10 +437,16 @@ private:
     ChainCard chain;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;
+    CalibrationModal calModal;
     int selectedModule = 0;
 
-    bool waitingForCal = false;
-    bool analysisStarted = false;
+    CalPhase calPhase = CalPhase::idle;
+    micforge::CalibrationTake calTake = micforge::CalibrationTake::speech;
+    int calWaitTicks = 0;
+    double calCountdownEndMs = 0.0;
+    int calLastCountdownSec = 0;
+    bool calIsRecalibrate = false;
+    juce::String calModalError;
     double resetFlashUntilMs = 0.0;
     bool beforeState = false;
     juce::uint64 paramSignature = 0;

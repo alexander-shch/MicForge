@@ -116,26 +116,91 @@ int main()
     std::printf ("PROC latency=%d samples (%.1f ms) at 48 kHz\n", proc->getLatencySamples(),
                  proc->getLatencySamples() / sr * 1000.0);
 
-    // calibration start + feed 8 s in 512-sample blocks
+    // ---- guided calibration: three independent takes (noise, speech, loud) ----
     const juce::File calDir ("build/cal_session_test");
     calDir.deleteRecursively();
     calDir.createDirectory();
 #ifdef _WIN32
     _putenv_s ("MICFORGE_SESSION_DIR", calDir.getFullPathName().toRawUTF8());
 #endif
-    proc->requestCalibrationStart();
-    bool ok = true;
     const int block = 512;
-    int pos = 0;
-    while (pos + block <= (int) speech.size())
+    auto makeNoiseTake = [&] (double seconds, uint32_t seed, bool withClick)
     {
-        ok = ok && feedBlock (*proc, speech.data(), pos, block);
-        pos += block;
-    }
-    ok = ok && proc->isAnalysisReady();
-    if (! ok) { std::printf ("FAIL: processing or calibration capture failed\n"); ++fails; }
+        const int total = (int) (seconds * sr);
+        std::vector<float> x ((size_t) total, 0.0f);
+        auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return ((float) (seed >> 8) / 16777216.0f) * 2.0f - 1.0f; };
+        for (int n = 0; n < total; ++n) x[(size_t) n] = rnd() * 0.0012f;
+        if (withClick)
+        {
+            const int c = (int) (1.5 * sr);
+            const int clickLen = (int) (0.002 * sr);
+            for (int i = 0; i < clickLen && c + i < total; ++i)
+                x[(size_t) (c + i)] += 0.03f * std::exp (-(float) i / (0.0004f * (float) sr));
+        }
+        return x;
+    };
+    auto makeLoudTake = [&] (double seconds)
+    {
+        const int total = (int) (seconds * sr);
+        std::vector<float> x ((size_t) total, 0.0f);
+        float peak = 0.0f;
+        for (int n = 0; n < total; ++n)
+        {
+            const double t = (double) n / sr;
+            const float phase = (float) std::fmod (t, 0.8) / 0.8f;
+            const float env = std::min (1.0f, phase * 12.0f) * std::min (1.0f, (1.0f - phase) * 10.0f);
+            float s = 0.0f;
+            for (int h = 1; h <= 20; ++h)
+                s += std::sin (2.0f * juce::MathConstants<float>::pi * 160.0f * (float) h * (float) t + (float) h) / (float) h;
+            x[(size_t) n] = s * env;
+            peak = std::max (peak, std::abs (x[(size_t) n]));
+        }
+        const float gain = 0.78f / std::max (peak, 1.0e-6f);
+        for (auto& v : x) v *= gain;
+        return x;
+    };
+    auto captureTake = [&] (MicForgeAudioProcessor& p, CalibrationTake take, const std::vector<float>& audio,
+                             juce::String* err = nullptr)
+    {
+        p.requestCalibrationStart (take);
+        int pos = 0;
+        bool started = false, feedOk = true;
+        while (pos < (int) audio.size())
+        {
+            const int n = std::min (block, (int) audio.size() - pos);
+            feedOk = feedOk && feedBlock (p, audio.data(), pos, n);
+            pos += n;
+            if (p.isCalRecording()) started = true;
+            else if (started) break;
+        }
+        if (! feedOk || ! started || ! p.isAnalysisReady()) return false;
+        return p.storeCalibrationTake (take, err);
+    };
 
-    // Background analysis (the editor's path): start, wait, collect on the message thread.
+    const auto noiseA = makeNoiseTake (4.0, 777u, true);
+    const auto noiseB = makeNoiseTake (4.0, 4242u, true);
+    const auto loudTake = makeLoudTake (5.0);
+
+    bool ok = true;
+    juce::String takeErr;
+    const bool tookNoise = captureTake (*proc, CalibrationTake::noise, noiseA, &takeErr);
+    const bool tookSpeech = captureTake (*proc, CalibrationTake::speech, speech, &takeErr);
+    const bool noLoudYet = ! proc->hasCalibrationTake (CalibrationTake::loud);
+    std::printf ("PROC takes: noise=%d(%.2fs) speech=%d(%.2fs) loud=%d ready=%d\n",
+                 proc->hasCalibrationTake (CalibrationTake::noise) ? 1 : 0,
+                 proc->getCalibrationTakeSeconds (CalibrationTake::noise),
+                 proc->hasCalibrationTake (CalibrationTake::speech) ? 1 : 0,
+                 proc->getCalibrationTakeSeconds (CalibrationTake::speech),
+                 proc->hasCalibrationTake (CalibrationTake::loud) ? 1 : 0,
+                 proc->hasCalibrationTakesForAnalysis() ? 1 : 0);
+    ok = ok && tookNoise && tookSpeech && noLoudYet && proc->hasCalibrationTakesForAnalysis()
+         && std::abs (proc->getCalibrationTakeSeconds (CalibrationTake::noise) - 4.0f) < 0.01f
+         && std::abs (proc->getCalibrationTakeSeconds (CalibrationTake::speech) - 8.0f) < 0.01f
+         && takeErr.isEmpty();
+    if (! ok) { std::printf ("FAIL: processing or guided take capture failed (%s)\n", takeErr.toRawUTF8()); ++fails; }
+
+    // Background analysis (the editor's path) without the optional loud take:
+    // noise 4 s + 250 ms gap + speech 8 s = 12.25 s session.
     const bool analysisStarted = proc->startCalibrationAnalysis();
     if (! analysisStarted)
     {
@@ -159,12 +224,19 @@ int main()
         std::printf ("FAIL: async calibration result handoff\n");
         ++fails;
     }
-    const CalibrationResult res = collected != nullptr ? *collected : CalibrationResult {};
-    std::printf ("PROC calibration valid=%d notes=%zu\n", res.valid ? 1 : 0, res.notes.size());
+    CalibrationResult res = collected != nullptr ? *collected : CalibrationResult {};
+    std::printf ("PROC calibration valid=%d usedLoud=%d notes=%zu\n", res.valid ? 1 : 0,
+                 res.usedLoudTake ? 1 : 0, res.notes.size());
     if (! res.valid) { std::printf ("FAIL: calibration invalid: %s\n", res.error.c_str()); ++fails; }
+    if (res.valid && (res.usedLoudTake || std::abs (res.noiseTake.durationSec - 4.0f) > 0.01f
+                      || std::abs (res.speechTake.durationSec - 8.0f) > 0.01f))
+    {
+        std::printf ("FAIL: skip-loud calibration summary mismatch\n");
+        ++fails;
+    }
     for (auto& n : res.notes) std::printf ("  %s\n", n.c_str());
 
-    // The calibration capture doubles as the initial A/B session (no auto-save).
+    // The guided takes double as the initial A/B session (no auto-save).
     {
         const bool hasSess = proc->hasSession();
         const float dur = proc->getSessionDurationSeconds();
@@ -174,12 +246,50 @@ int main()
         const int autoSaved = calDir.findChildFiles (juce::File::findFiles, false, "*.wav").size();
         std::printf ("PROC calibration session: has=%d dur=%.2fs waveBuckets=%d wavePeak=%.2f autoSaved=%d\n",
                      hasSess ? 1 : 0, dur, (int) wave.size() / 2, wavePeak, autoSaved);
-        if (! hasSess || std::abs (dur - 8.0f) > 0.05f || wave.size() != 128 || wavePeak < 0.5f
+        if (! hasSess || std::abs (dur - 12.25f) > 0.05f || wave.size() != 64 * 2 || wavePeak < 0.5f
             || autoSaved != 0)
         {
-            std::printf ("FAIL: calibration did not adopt the capture as the session\n");
+            std::printf ("FAIL: calibration did not adopt the concatenated takes as the session\n");
             ++fails;
         }
+    }
+
+    // Re-record a single take (noise) without touching speech/loud takes, then add the
+    // optional loud take and Recalibrate from the stored takes only (no new capture of
+    // noise/speech). Session = 4 + 0.25 + 8 + 0.25 + 5 = 17.5 s.
+    {
+        const auto prevLatest = proc->getLatestResult();
+        const float speechBefore = proc->getCalibrationTakeSeconds (CalibrationTake::speech);
+        const bool noiseRetaken = captureTake (*proc, CalibrationTake::noise, noiseB, &takeErr);
+        const bool loudTaken = captureTake (*proc, CalibrationTake::loud, loudTake, &takeErr);
+        const bool speechKept = std::abs (proc->getCalibrationTakeSeconds (CalibrationTake::speech) - speechBefore) < 0.001f;
+        const bool recalcStarted = proc->startCalibrationAnalysis (true);
+        int w2 = 0;
+        while (proc->isCalibrationAnalysisRunning() && w2 < 60000) { juce::Thread::sleep (2); w2 += 2; }
+        auto recalc = proc->collectCalibrationAnalysis();
+        std::printf ("PROC retake: noise=%d loud=%d speechKept=%d recalStarted=%d waited=%d ms\n",
+                     noiseRetaken ? 1 : 0, loudTaken ? 1 : 0, speechKept ? 1 : 0,
+                     recalcStarted ? 1 : 0, w2);
+        if (! noiseRetaken || ! loudTaken || ! speechKept || ! recalcStarted || recalc == nullptr
+            || ! recalc->valid || ! recalc->usedLoudTake || prevLatest == nullptr)
+        {
+            std::printf ("FAIL: per-take retake / loud take / Recalibrate\n");
+            ++fails;
+        }
+        else
+        {
+            res = *recalc;
+            const float dur = proc->getSessionDurationSeconds();
+            std::printf ("PROC recalibrated: dur=%.2fs normalGR=%.2f loudLimGR=%.2f comp=%.2f:1 @ %.1f dB makeup %.1f\n",
+                         dur, res.normalSpeechGrDb, res.loudLimiterGrDb, res.values.compRatio,
+                         res.values.compThresholdDb, res.values.compMakeupDb);
+            if (std::abs (dur - 17.5f) > 0.05f)
+            {
+                std::printf ("FAIL: recalibrated session duration\n");
+                ++fails;
+            }
+        }
+        for (auto& n : res.notes) std::printf ("  %s\n", n.c_str());
     }
 
     const float thr = proc->getAPVTS().getRawParameterValue (pid::gateThreshold)->load();
@@ -899,56 +1009,116 @@ int main()
         }
     }
 
-    // ---- calibration cancel / failure paths ----
+    // ---- calibration cancel / failure paths (per-take API) ----
     {
         auto p = std::make_unique<MicForgeAudioProcessor>();
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
-        std::vector<float> zeros ((size_t) 8 * sr, 0.0f);
-        // request start + stop before either is processed -> net no-op, nothing to analyse
-        p->requestCalibrationStart();
+        auto feedTake = [&] (CalibrationTake take, const std::vector<float>& audio)
+        {
+            p->requestCalibrationStart (take);
+            int pos = 0;
+            bool started = false;
+            const int stopAt = std::min ((int) audio.size(), (int) (20 * sr));
+            while (pos < stopAt)
+            {
+                const int n = std::min (block, stopAt - pos);
+                feedBlock (*p, audio.data(), pos, n);
+                pos += n;
+                if (p->isCalRecording()) started = true;
+                else if (started) break;
+            }
+            if (p->isCalRecording())
+            {
+                p->requestCalibrationStop();
+                feedBlock (*p, audio.data(), 0, block);
+            }
+            return started;
+        };
+        auto rndNoise = [&] (double seconds, uint32_t seed, float amp)
+        {
+            const int total = (int) (seconds * sr);
+            std::vector<float> x ((size_t) total, 0.0f);
+            auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return ((float) (seed >> 8) / 16777216.0f) * 2.0f - 1.0f; };
+            for (int n = 0; n < total; ++n) x[(size_t) n] = rnd() * amp;
+            return x;
+        };
+        auto toneSpeech = [&] (double seconds, float amp)
+        {
+            const int total = (int) (seconds * sr);
+            std::vector<float> x ((size_t) total, 0.0f);
+            for (int n = 0; n < total; ++n)
+                x[(size_t) n] = amp * (0.6f + 0.4f * std::sin (2.0f * 3.14159265f * 3.0f * (float) n / (float) sr))
+                                * std::sin (2.0f * 3.14159265f * 220.0f * (float) n / (float) sr);
+            return x;
+        };
+
+        // request start + stop before either is processed -> no samples stored, nothing to analyse
+        const std::vector<float> zeros ((size_t) block, 0.0f);
+        p->requestCalibrationStart (CalibrationTake::noise);
         p->requestCalibrationStop();
         feedBlock (*p, zeros.data(), 0, block);
-        const bool cancelOk = ! p->isCalRecording() && ! p->isAnalysisReady() && ! p->startCalibrationAnalysis();
+        juce::String err;
+        const bool cancelOk = ! p->isCalRecording() && ! p->isAnalysisReady()
+                              && ! p->storeCalibrationTake (CalibrationTake::noise, &err)
+                              && ! p->hasCalibrationTake (CalibrationTake::noise)
+                              && ! p->startCalibrationAnalysis();
         std::printf ("CAL cancel: recording=%d ready=%d startRefused=%d\n", p->isCalRecording() ? 1 : 0,
                      p->isAnalysisReady() ? 1 : 0, cancelOk ? 1 : 0);
 
-        // short capture (< 1 s) -> analysis fails and installs no session
-        p->requestCalibrationStart();
-        for (int b = 0; b < 8; ++b)
-            feedBlock (*p, zeros.data(), b * block, block);
-        p->requestCalibrationStop();
-        feedBlock (*p, zeros.data(), 0, block);
-        const bool shortReady = p->isAnalysisReady();
-        const bool shortStarted = p->startCalibrationAnalysis();
-        int waited = 0;
-        while (p->isCalibrationAnalysisRunning() && waited < 10000) { juce::Thread::sleep (2); waited += 2; }
-        auto shortRes = p->collectCalibrationAnalysis();
-        const bool shortInvalid = shortRes != nullptr && ! shortRes->valid && ! p->hasSession();
-        std::printf ("CAL short: ready=%d started=%d invalid=%d err=%s\n", shortReady ? 1 : 0, shortStarted ? 1 : 0,
-                     shortInvalid ? 1 : 0, shortRes != nullptr ? shortRes->error.c_str() : "(null)");
+        // short capture (< 1 s) -> store rejects it as too short
+        const auto shortSpeech = toneSpeech (0.08, 0.2f);
+        feedTake (CalibrationTake::speech, shortSpeech);
+        juce::String shortErr;
+        const bool shortRejected = p->isAnalysisReady()
+                                   && ! p->storeCalibrationTake (CalibrationTake::speech, &shortErr)
+                                   && ! p->hasCalibrationTake (CalibrationTake::speech)
+                                   && shortErr.contains ("too short");
+        std::printf ("CAL short: rejected=%d err=%s\n", shortRejected ? 1 : 0, shortErr.toRawUTF8());
 
-        // full-length silence -> "No signal detected", no session, latest result invalid
-        p->requestCalibrationStart();
-        int blocksFed = 0;
-        while (! p->isAnalysisReady() && blocksFed < 2000)
-        {
-            feedBlock (*p, zeros.data(), (blocksFed * block) % (int) zeros.size(), block);
-            ++blocksFed;
-        }
-        const bool silentReady = p->isAnalysisReady();
-        const bool silentStarted = p->startCalibrationAnalysis();
-        waited = 0;
-        while (p->isCalibrationAnalysisRunning() && waited < 10000) { juce::Thread::sleep (2); waited += 2; }
-        auto silentRes = p->collectCalibrationAnalysis();
-        auto latest = p->getLatestResult();
-        const bool silentInvalid = silentRes != nullptr && ! silentRes->valid && ! p->hasSession()
-                                   && latest != nullptr && ! latest->valid && latest->error == silentRes->error;
-        std::printf ("CAL silence: ready=%d started=%d blocks=%d invalid=%d err=%s\n", silentReady ? 1 : 0,
-                     silentStarted ? 1 : 0, blocksFed, silentInvalid ? 1 : 0,
-                     silentRes != nullptr ? silentRes->error.c_str() : "(null)");
-        if (! cancelOk || ! shortReady || ! shortStarted || ! shortInvalid
-            || ! silentReady || ! silentStarted || ! silentInvalid)
+        // full-length silence for the noise take -> rejected as "No signal"
+        const std::vector<float> fullSilence ((size_t) (5 * sr), 0.0f);
+        feedTake (CalibrationTake::noise, fullSilence);
+        juce::String silentErr;
+        const bool silentRejected = p->isAnalysisReady()
+                                    && ! p->storeCalibrationTake (CalibrationTake::noise, &silentErr)
+                                    && ! p->hasCalibrationTake (CalibrationTake::noise)
+                                    && silentErr.contains ("No signal");
+        std::printf ("CAL silence: rejected=%d err=%s\n", silentRejected ? 1 : 0, silentErr.toRawUTF8());
+
+        // valid noise + speech takes, then a clipped loud take (peak 1.0) -> rejected, and
+        // analysis with the loud take skipped yields the 12.25 s session.
+        const auto noiseOk = rndNoise (4.0, 99u, 0.002f);
+        const auto speechOk = toneSpeech (8.0, 0.2f);
+        const bool storedNoise = feedTake (CalibrationTake::noise, noiseOk) && p->storeCalibrationTake (CalibrationTake::noise);
+        const bool storedSpeech = feedTake (CalibrationTake::speech, speechOk) && p->storeCalibrationTake (CalibrationTake::speech);
+        std::vector<float> clipped ((size_t) (5 * sr), 0.0f);
+        for (int n = 0; n < (int) clipped.size(); ++n)
+            clipped[(size_t) n] = 0.12f * std::sin (2.0f * 3.14159265f * 220.0f * (float) n / (float) sr);
+        clipped[(size_t) (2 * sr)] = 1.0f;
+        clipped[(size_t) (2 * sr + 1)] = -1.0f;
+        feedTake (CalibrationTake::loud, clipped);
+        juce::String clipErr;
+        const bool clipRejected = p->isAnalysisReady()
+                                  && ! p->storeCalibrationTake (CalibrationTake::loud, &clipErr)
+                                  && ! p->hasCalibrationTake (CalibrationTake::loud)
+                                  && clipErr.contains ("clipped");
+        std::printf ("CAL clipped loud: rejected=%d err=%s\n", clipRejected ? 1 : 0, clipErr.toRawUTF8());
+
+        // Blocking analysis path used by tests/tools; never started without both takes.
+        auto noTakesProc = std::make_unique<MicForgeAudioProcessor>();
+        noTakesProc->setPlayConfigDetails (2, 2, sr, block);
+        noTakesProc->prepareToPlay (sr, block);
+        const bool refusedNoTakes = ! noTakesProc->hasCalibrationTakesForAnalysis()
+                                    && ! noTakesProc->startCalibrationAnalysis();
+        const auto blocking = p->runCalibrationAnalysis();
+        const bool blockingOk = storedNoise && storedSpeech && blocking.valid && ! blocking.usedLoudTake
+                                && p->hasSession() && std::abs (p->getSessionDurationSeconds() - 12.25f) < 0.05f;
+        std::printf ("CAL blocking: noTakesRefused=%d stored=%d/%d valid=%d usedLoud=%d dur=%.2f\n",
+                     refusedNoTakes ? 1 : 0, storedNoise ? 1 : 0, storedSpeech ? 1 : 0,
+                     blocking.valid ? 1 : 0, blocking.usedLoudTake ? 1 : 0, p->getSessionDurationSeconds());
+        if (! cancelOk || ! shortRejected || ! silentRejected || ! clipRejected
+            || ! refusedNoTakes || ! blockingOk)
         {
             std::printf ("FAIL: calibration cancel/failure handling\n");
             ++fails;
@@ -1002,17 +1172,18 @@ int main()
                     walk (*child);
             };
             walk (*ed);
-            bool hasRecord = false, hasCalibrate = false;
+            bool hasRecord = false, hasCalibrate = false, hasRecalibrate = false;
             for (const auto& t : buttonTexts)
             {
                 if (t.containsIgnoreCase ("record")) hasRecord = true;
                 if (t.equalsIgnoreCase ("Calibrate")) hasCalibrate = true;
+                if (t.equalsIgnoreCase ("Recalibrate")) hasRecalibrate = true;
             }
             std::printf ("UI buttons (%d): %s\n", buttonTexts.size(),
                          buttonTexts.joinIntoString (" | ").toRawUTF8());
-            if (hasRecord || ! hasCalibrate)
+            if (hasRecord || ! hasCalibrate || ! hasRecalibrate)
             {
-                std::printf ("FAIL: editor exposes a Record button or misses Calibrate\n");
+                std::printf ("FAIL: editor exposes a Record button or misses Calibrate/Recalibrate\n");
                 ++fails;
             }
         }
@@ -1034,6 +1205,147 @@ int main()
         if (auto* cp = proc->getAPVTS().getParameter (pid::compareDry)) cp->setValueNotifyingHost (0.0f);
     }
     std::printf ("UI snapshots saved to build/ui_*.png\n");
+
+    // Guided calibration UI walk: Calibrate -> noise -> speech -> loud choice -> loud -> analyze
+    // -> Recalibrate, driven through the real buttons and the editor's 30 Hz timer.
+    {
+        auto uiProc = std::make_unique<MicForgeAudioProcessor>();
+        uiProc->setPlayConfigDetails (2, 2, sr, block);
+        uiProc->prepareToPlay (sr, block);
+        std::unique_ptr<MicForgeAudioProcessorEditor> uiEd (dynamic_cast<MicForgeAudioProcessorEditor*> (uiProc->createEditor()));
+        if (uiEd == nullptr) { std::printf ("FAIL: no editor for guided walk\n"); ++fails; }
+        else
+        {
+            uiEd->setSize (880, 1040);
+            // Dispatch posted button clicks and the editor's 30 Hz timer for a while.
+            auto pump = [&] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+            auto findButton = [&] (const juce::String& text) -> juce::Button*
+            {
+                juce::Button* found = nullptr;
+                std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+                {
+                    if (found != nullptr) return;
+                    if (auto* b = dynamic_cast<juce::Button*> (&c))
+                        if (b->getButtonText().equalsIgnoreCase (text)) { found = b; return; }
+                    for (auto* child : c.getChildren()) walk (*child);
+                };
+                walk (*uiEd);
+                return found;
+            };
+            auto snap = [&] (const juce::String& name)
+            {
+                auto img = uiEd->createComponentSnapshot (uiEd->getLocalBounds(), true);
+                auto outFile = juce::File ("build/" + name);
+                outFile.deleteFile();
+                juce::FileOutputStream stream (outFile);
+                if (stream.openedOk()) { juce::PNGImageFormat png; png.writeImageToStream (img, stream); }
+            };
+            auto feed = [&] (const std::vector<float>& data, int fromSample, int toSample)
+            {
+                for (int pos = fromSample; pos < toSample; pos += block)
+                {
+                    const int n = std::min (block, toSample - pos);
+                    juce::AudioBuffer<float> buf (2, n);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        buf.setSample (0, i, data[(size_t) (pos + i)]);
+                        buf.setSample (1, i, data[(size_t) (pos + i)]);
+                    }
+                    juce::MidiBuffer midi;
+                    uiProc->processBlock (buf, midi);
+                }
+            };
+            auto click = [&] (const juce::String& text) -> bool
+            {
+                auto* b = findButton (text);
+                if (b == nullptr || ! b->isVisible() || ! b->isEnabled()) return false;
+                b->triggerClick();
+                pump (90);
+                return true;
+            };
+            auto waitForRecording = [&] (int maxMs) -> bool
+            {
+                for (int ms = 0; ms < maxMs; ms += 50)
+                {
+                    pump (50);
+                    if (uiProc->isCalRecording() || uiProc->isCalibrationStartPending())
+                        return true;
+                }
+                return false;
+            };
+            // Step 1: Calibrate opens Step 1 prep modal -> Ready -> countdown -> recording.
+            bool okUi = click ("Calibrate");
+            okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr
+                        && findButton ("Cancel") != nullptr;
+            snap ("ui_guided_step1_prep.png");
+            okUi = okUi && click ("Ready");
+            pump (200);
+            snap ("ui_guided_countdown.png");
+            okUi = okUi && waitForRecording (4000);
+            feed (noiseA, 0, (int) noiseA.size() / 2);
+            pump (80);
+            snap ("ui_guided_noise.png");
+            feed (noiseA, (int) noiseA.size() / 2, (int) noiseA.size());
+            pump (120);
+
+            // Step 2: Prep modal with the plosive/sibilant script -> Ready -> countdown -> recording.
+            okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr;
+            snap ("ui_guided_step2_prep.png");
+            okUi = okUi && click ("Ready");
+            okUi = okUi && waitForRecording (4000);
+            feed (speech, 0, (int) speech.size() / 2);
+            pump (80);
+            snap ("ui_guided_speech.png");
+            feed (speech, (int) speech.size() / 2, (int) speech.size());
+            pump (120);
+
+            // Step 3: Optional loud take prep modal -> Ready -> countdown -> recording.
+            okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr
+                        && findButton ("Skip")->isEnabled();
+            snap ("ui_guided_step3_prep.png");
+            okUi = okUi && click ("Ready");
+            okUi = okUi && waitForRecording (4000);
+            feed (loudTake, 0, (int) loudTake.size());
+            pump (80);
+            snap ("ui_guided_analyzing.png");
+
+            for (int ms = 0; ms < 20000; ms += 25)
+            {
+                pump (25);
+                if (! uiProc->isCalibrationAnalysisRunning() && uiProc->hasSession()
+                    && findButton ("Calibrate") != nullptr)
+                    break;
+            }
+            pump (100);
+            snap ("ui_guided_done.png");
+            const bool analyzed = uiProc->hasSession()
+                                  && std::abs (uiProc->getSessionDurationSeconds() - 17.5f) < 0.05f
+                                  && findButton ("Calibrate") != nullptr;
+            // Recalibrate from the stored takes only (no capture), through the header button.
+            auto* recalBtn = findButton ("Recalibrate");
+            const bool recalEnabled = recalBtn != nullptr && recalBtn->isEnabled();
+            const bool recalClicked = click ("Recalibrate");
+            for (int ms = 0; ms < 20000; ms += 25)
+            {
+                pump (25);
+                if (! uiProc->isCalibrationAnalysisRunning() && uiProc->hasSession()
+                    && findButton ("Calibrate") != nullptr)
+                    break;
+            }
+            pump (80);
+            const bool recalDone = uiProc->hasSession()
+                                   && std::abs (uiProc->getSessionDurationSeconds() - 17.5f) < 0.05f
+                                   && findButton ("Calibrate") != nullptr;
+            std::printf ("UI guided walk: clicks=%d analyzed=%d recalEnabled=%d recalClicked=%d recalDone=%d\n",
+                         okUi ? 1 : 0, analyzed ? 1 : 0, recalEnabled ? 1 : 0, recalClicked ? 1 : 0,
+                         recalDone ? 1 : 0);
+            if (! okUi || ! analyzed || ! recalEnabled || ! recalClicked || ! recalDone)
+            {
+                std::printf ("FAIL: guided calibration UI walk\n");
+                ++fails;
+            }
+        }
+    }
 
     // A reference overlay at zero or bypass must leave the calibrated DSP unchanged.
     {
@@ -1207,6 +1519,39 @@ int main()
         const auto second = proc->getDisplayedChainParams().eqGain;
         for (int i = 0; i < 4; ++i) ok = ok && std::abs (first[i] - second[i]) < .001f;
         if (! ok) { std::printf ("FAIL: re-matching did not replace manual EQ\n"); ++fails; }
+
+        // Recalibrate re-runs calibration from the stored takes only and re-applies the
+        // retained reference sample to the freshly installed session.
+        // Recalibration installs the session built from the stored takes; match the reference
+        // against that same session first so the re-applied fit is directly comparable.
+        auto base = proc->runCalibrationAnalysis (false);
+        ok = ok && base.valid && runMatch();
+        const auto matchedEq = proc->getDisplayedChainParams().eqGain;
+        const bool hadRetained = proc->hasRetainedReference();
+        auto recalced = proc->runCalibrationAnalysis (true);
+        for (int ms = 0; proc->isReferenceMatchRunning() && ms < 60000; ms += 10)
+            juce::Thread::sleep (10);
+        juce::String status;
+        const bool refCollected = proc->collectReferenceMatch (status);
+        const auto reappliedEq = proc->getDisplayedChainParams().eqGain;
+        bool same = true;
+        for (int i = 0; i < 4; ++i) same = same && std::abs (matchedEq[i] - reappliedEq[i]) < .001f;
+        std::printf ("RECALIBRATE reference: retained=%d valid=%d refCollected=%d sameEq=%d dur=%.2fs status=%s\n",
+                     hadRetained ? 1 : 0, recalced.valid ? 1 : 0, refCollected ? 1 : 0, same ? 1 : 0,
+                     proc->getSessionDurationSeconds(), status.toRawUTF8());
+        if (! ok || ! hadRetained || ! recalced.valid || ! refCollected || ! same
+            || ! status.startsWith ("Reference matched:"))
+        {
+            std::printf ("FAIL: Recalibrate did not re-apply the retained reference match\n");
+            ++fails;
+        }
+        // Recalibrating without re-apply clears the reference overlay but keeps the sample.
+        auto recalced2 = proc->runCalibrationAnalysis (false);
+        if (! recalced2.valid || proc->getReferencePlot().hasPlot || ! proc->hasRetainedReference())
+        {
+            std::printf ("FAIL: recalibration without re-apply kept a stale reference overlay\n");
+            ++fails;
+        }
     }
 
     {

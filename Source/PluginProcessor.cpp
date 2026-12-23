@@ -361,6 +361,14 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     matchedWasActive = false;
 
     calRecordBuffer.assign ((size_t) std::ceil (sampleRate * 16.0) + 16, 0.0f);
+    // Stored calibration takes survive a device re-open at the same sample rate; at a
+    // different rate they cannot be analysed together, so drop them.
+    if ((! calTakes[0].empty() || ! calTakes[1].empty() || ! calTakes[2].empty())
+        && std::abs (calTakesSampleRate - sampleRate) > 0.5)
+    {
+        for (auto& t : calTakes) t.clear();
+        calTakesSampleRate = 0.0;
+    }
 
     // dry comparison ring: long enough for max gate lookahead (50 ms) + STFT + limiter
     maxProcessBlock = std::max (1, samplesPerBlock);
@@ -421,6 +429,7 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     calNumSamples.store (0);
     calRequestStart.store (false);
     calRequestStop.store (false);
+    calPendingTake.store ((int) CalibrationTake::speech);
     calTargetSamples = 0;
 
     updateReportedLatency();
@@ -478,6 +487,7 @@ void MicForgeAudioProcessor::resetToDefaults()
     referenceEpoch->fetch_add (1);
     referenceSnapshot.publish (nullptr);
     setReferencePlot ({});
+    clearRetainedReference();
     sessionGeneration.fetch_add (1); // Discard any session render using the old settings.
     for (auto* parameter : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
@@ -500,9 +510,11 @@ void MicForgeAudioProcessor::setNoiseProfile (const std::array<float, 513>& psd)
     denoiser.setNoiseProfile (psd);
 }
 
-void MicForgeAudioProcessor::requestCalibrationStart()
+void MicForgeAudioProcessor::requestCalibrationStart (CalibrationTake take)
 {
     referenceEpoch->fetch_add (1);
+    calPendingTake.store ((int) take);
+    calActiveTake.store ((int) take);
     calRequestStop.store (false);
     calRequestStart.store (true);
 }
@@ -510,6 +522,87 @@ void MicForgeAudioProcessor::requestCalibrationStart()
 void MicForgeAudioProcessor::requestCalibrationStop()
 {
     calRequestStop.store (true);
+}
+
+float MicForgeAudioProcessor::getCalibrationTargetSeconds (CalibrationTake take) const noexcept
+{
+    return calibrationTakeTargetSeconds (take, rawValue (pid::calSeconds));
+}
+
+bool MicForgeAudioProcessor::storeCalibrationTake (CalibrationTake take, juce::String* error)
+{
+    if (error != nullptr) error->clear();
+    const int n = std::max (0, std::min (calNumSamples.load(), (int) calRecordBuffer.size()));
+    calAnalysisReady.store (false);
+    const double sr = currentSampleRate.load();
+    const int index = (int) take;
+    if (index < 0 || index > 2) return false;
+    auto reject = [error] (const juce::String& message)
+    {
+        if (error != nullptr) *error = message;
+        return false;
+    };
+    if (n <= 0)
+        return reject ("No audio was captured - check the input and try again.");
+    const double minSec = (double) calibrationTakeMinimumSeconds (take);
+    if ((double) n < minSec * sr - 2.0)
+    {
+        const char* what = take == CalibrationTake::noise ? "Noise take"
+                            : take == CalibrationTake::speech ? "Speech take" : "Loud take";
+        return reject (juce::String (what) + " is too short ("
+                       + juce::String ((double) n / sr, 1) + " s) - record at least "
+                       + juce::String (minSec, 1) + " s.");
+    }
+    double mean = 0.0;
+    for (int i = 0; i < n; ++i) mean += calRecordBuffer[(size_t) i];
+    mean /= (double) n;
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i)
+        peak = std::max (peak, std::abs ((float) (calRecordBuffer[(size_t) i] - mean)));
+    if (take == CalibrationTake::noise && peak < 1.0e-5f)
+        return reject ("No signal detected in the noise take - check the microphone and interface gain.");
+    if (take != CalibrationTake::noise && peak < 1.0e-4f)
+        return reject ("No signal detected in the take - check the microphone and interface gain.");
+    if (take == CalibrationTake::loud && peak >= 0.985f)
+        return reject ("Loud take is clipped - lower the interface gain and retake it, or skip the loud take.");
+    if (calTakesSampleRate > 0.0 && std::abs (calTakesSampleRate - sr) > 0.5)
+        clearCalibrationTakes();
+    calTakes[(size_t) index].assign (calRecordBuffer.begin(), calRecordBuffer.begin() + n);
+    if (calTakesSampleRate <= 0.0) calTakesSampleRate = sr;
+    return true;
+}
+
+void MicForgeAudioProcessor::clearCalibrationTake (CalibrationTake take)
+{
+    const int index = (int) take;
+    if (index < 0 || index > 2) return;
+    calTakes[(size_t) index].clear();
+    if (calTakes[0].empty() && calTakes[1].empty() && calTakes[2].empty())
+        calTakesSampleRate = 0.0;
+}
+
+void MicForgeAudioProcessor::clearCalibrationTakes()
+{
+    for (auto& t : calTakes) t.clear();
+    calTakesSampleRate = 0.0;
+}
+
+bool MicForgeAudioProcessor::hasCalibrationTake (CalibrationTake take) const noexcept
+{
+    const int index = (int) take;
+    return index >= 0 && index <= 2 && ! calTakes[(size_t) index].empty();
+}
+
+float MicForgeAudioProcessor::getCalibrationTakeSeconds (CalibrationTake take) const noexcept
+{
+    const int index = (int) take;
+    if (index < 0 || index > 2 || calTakesSampleRate <= 0.0) return 0.0f;
+    return (float) ((double) calTakes[(size_t) index].size() / calTakesSampleRate);
+}
+
+bool MicForgeAudioProcessor::hasCalibrationTakesForAnalysis() const noexcept
+{
+    return calTakesSampleRate >= 16000.0 && ! calTakes[0].empty() && ! calTakes[1].empty();
 }
 
 float MicForgeAudioProcessor::getCalibrationProgress() const noexcept
@@ -554,7 +647,8 @@ std::vector<float> MicForgeAudioProcessor::getLiveWaveformMinMax (int buckets) c
 }
 
 void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& result, std::vector<float> dry,
-                                                      std::vector<float> wet, double sampleRate, bool sessionReady)
+                                                      std::vector<float> wet, double sampleRate, bool sessionReady,
+                                                      bool reapplyReference)
 {
     if (result.valid)
     {
@@ -568,10 +662,14 @@ void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& r
         applyAutoValues (result.values);
         denoiser.setNoiseProfile (result.noisePsd);
 
-        // The calibration capture doubles as the first A/B session: the same raw voice
-        // rendered through the freshly calibrated chain, ready to audition.
+        // The calibration takes double as the first A/B session: the raw noise + speech
+        // (+ loud) sequence rendered through the freshly calibrated chain, ready to audition.
         if (sessionReady)
+        {
             installSessionBuffers (std::move (dry), std::move (wet), sampleRate);
+            if (reapplyReference)
+                reapplyRetainedReference (sampleRate);
+        }
     }
     {
         const juce::SpinLock::ScopedLockType lock (resultLock);
@@ -580,60 +678,83 @@ void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& r
     calAnalysisReady.store (false);
 }
 
-CalibrationResult MicForgeAudioProcessor::runCalibrationAnalysis()
+CalibrationResult MicForgeAudioProcessor::runCalibrationAnalysis (bool reapplyReference)
 {
-    const double sr = currentSampleRate.load();
-    const int n = std::max (0, std::min (calNumSamples.load(), (int) calRecordBuffer.size()));
-    std::vector<float> samples (calRecordBuffer.begin(), calRecordBuffer.begin() + n);
-    auto result = analyzeCalibration (samples.data(), (int) samples.size(), sr);
-
+    const double sr = calTakesSampleRate > 0.0 ? calTakesSampleRate : currentSampleRate.load();
+    CalibrationResult result;
     std::vector<float> dry, wet;
     bool sessionReady = false;
-    if (result.valid)
+    const bool haveTakes = hasCalibrationTakesForAnalysis();
+    if (haveTakes)
     {
-        dry = samples;
-        applyEdgeFades (dry, sr);
-        // Render with the auto values before they are written to the APVTS, so the first
-        // session already reflects the calibrated chain.
-        const auto params = paramsWithAutoValues (ChainParams::read (apvts), result.values);
-        wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
-        applyEdgeFades (wet, sr);
-        sessionReady = true;
+        const auto& noise = calTakes[0];
+        const auto& speech = calTakes[1];
+        const auto& loud = calTakes[2];
+        const float* loudPtr = loud.empty() ? nullptr : loud.data();
+        const int loudCount = loud.empty() ? 0 : (int) loud.size();
+        result = analyzeInstructedCalibration (noise.data(), (int) noise.size(),
+                                               speech.data(), (int) speech.size(),
+                                               loudPtr, loudCount, sr);
+        if (result.valid)
+        {
+            dry = buildInstructedSession (noise.data(), (int) noise.size(),
+                                          speech.data(), (int) speech.size(),
+                                          loudPtr, loudCount, sr);
+            applyEdgeFades (dry, sr);
+            // Render with the auto values before they are written to the APVTS, so the first
+            // session already reflects the calibrated chain.
+            const auto params = paramsWithAutoValues (ChainParams::read (apvts), result.values);
+            wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
+            applyEdgeFades (wet, sr);
+            sessionReady = true;
+        }
     }
-    commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady);
+    else
+    {
+        result.error = "Record the room noise and normal speech takes first.";
+    }
+    commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady, reapplyReference);
     return result;
 }
 
-bool MicForgeAudioProcessor::startCalibrationAnalysis()
+bool MicForgeAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
 {
     if (analysisJob == nullptr)
         analysisJob = std::make_shared<AnalysisJob>();
     if (analysisJob->running.load())
         return false;
-
-    const double sr = currentSampleRate.load();
-    const int n = std::max (0, std::min (calNumSamples.load(), (int) calRecordBuffer.size()));
-    if (n <= 0)
+    if (! hasCalibrationTakesForAnalysis())
         return false;
 
-    std::vector<float> samples (calRecordBuffer.begin(), calRecordBuffer.begin() + n);
+    const double sr = calTakesSampleRate;
+    const auto noise = calTakes[0];
+    const auto speech = calTakes[1];
+    const auto loud = calTakes[2];
     const ChainParams baseParams = ChainParams::read (apvts);
 
     // The background thread only touches its own copies and the shared job state; it never
     // dereferences the processor, so it is safe even if the plugin is destroyed meanwhile.
     auto job = analysisJob;
     job->hasResult.store (false, std::memory_order_relaxed);   // previous job is finished (running == false)
+    job->reapplyReference = reapplyReference;
     job->running.store (true, std::memory_order_release);
     calAnalysisReady.store (false);
 
     const bool launched = juce::Thread::launch (
-        [job, samples = std::move (samples), sr, baseParams]() mutable
+        [job, noise = std::move (noise), speech = std::move (speech), loud = std::move (loud),
+         sr, baseParams]() mutable
         {
-            auto result = analyzeCalibration (samples.data(), (int) samples.size(), sr);
+            const float* loudPtr = loud.empty() ? nullptr : loud.data();
+            const int loudCount = loud.empty() ? 0 : (int) loud.size();
+            auto result = analyzeInstructedCalibration (noise.data(), (int) noise.size(),
+                                                        speech.data(), (int) speech.size(),
+                                                        loudPtr, loudCount, sr);
             std::vector<float> dry, wet;
             if (result.valid)
             {
-                dry = samples;
+                dry = buildInstructedSession (noise.data(), (int) noise.size(),
+                                              speech.data(), (int) speech.size(),
+                                              loudPtr, loudCount, sr);
                 applyEdgeFades (dry, sr);
                 const auto params = paramsWithAutoValues (baseParams, result.values);
                 wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
@@ -678,6 +799,7 @@ std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::collectCalibrat
     CalibrationResult result;
     std::vector<float> dry, wet;
     double sr = 48000.0;
+    bool reapply = false;
     {
         const std::lock_guard<std::mutex> lock (analysisJob->mutex);
         if (! analysisJob->hasResult.exchange (false, std::memory_order_acq_rel))
@@ -686,9 +808,10 @@ std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::collectCalibrat
         dry = std::move (analysisJob->dry);
         wet = std::move (analysisJob->wet);
         sr = analysisJob->sampleRate;
+        reapply = analysisJob->reapplyReference;
     }
     const bool sessionReady = result.valid && ! dry.empty() && wet.size() == dry.size();
-    commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady);
+    commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady, reapply);
     return getLatestResult();
 }
 
@@ -783,30 +906,25 @@ void MicForgeAudioProcessor::requestSessionStopPlayback()
     sessionStopRequest.store (true);
 }
 
-bool MicForgeAudioProcessor::startReferenceMatch (const juce::File& file)
+void MicForgeAudioProcessor::performReferenceMatch (const std::shared_ptr<ReferenceJob>& job,
+                                                    std::shared_ptr<const SessionBuffers> session,
+                                                    double sr, float gain,
+                                                    std::shared_ptr<std::atomic<unsigned long long>> epoch,
+                                                    unsigned long long expected)
 {
-    auto session = std::atomic_load (&sessionBuffers);
-    auto job = referenceJob;
-    if (! session || session->dry.empty() || job->running.load() || ! file.existsAsFile())
-        return false;
-    const double sr = session->sampleRate;
-    if (sr < 24000 || session->dry.size() < (size_t) sr) return false;
-    const float gain = dbToGain (rawValue (pid::inputGain));
-    job->epoch = referenceEpoch->load();
-    job->sessionGeneration = sessionGeneration.load();
-    auto epoch = referenceEpoch;
-    const auto expected = job->epoch;
-    job->ready.store (false);
-    job->running.store (true);
-    const bool launched = juce::Thread::launch ([job, session, file, sr, gain, epoch, expected]()
+    job->ok = false;
+    job->status = "Could not read reference audio";
+    job->decodedReference.clear();
+    job->decodedRate = 0.0;
+    try
     {
-        job->ok = false;
-        job->status = "Could not read reference audio";
-        try
+        std::vector<float> ref;
+        bool haveRef = false;
+        if (job->fromFile)
         {
             juce::AudioFormatManager formats;
             formats.registerBasicFormats();
-            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (job->file));
             if (! reader) job->status = "Unsupported or unreadable reference file";
             else if (! std::isfinite (reader->sampleRate) || reader->sampleRate < 24000 || reader->sampleRate > 192000)
                 job->status = "Invalid reference sample rate";
@@ -824,35 +942,118 @@ bool MicForgeAudioProcessor::startReferenceMatch (const juce::File& file)
                     job->status = "Could not decode reference audio";
                 else
                 {
-                    std::vector<float> ref (audio.getReadPointer (0), audio.getReadPointer (0) + frames);
-                    auto source = session->dry;
-                    source.resize (std::min (source.size(), (size_t) (sr * 8)));
-                    const auto refQuality = reference::checkAudio (ref, sr);
-                    const auto srcQuality = reference::checkAudio (source, sr);
-                    if (! refQuality.valid) job->status = "Reference: " + refQuality.message;
-                    else if (! srcQuality.valid) job->status = "Capture: " + srcQuality.message;
-                    else if (epoch->load() != expected) job->status = "Reference match cancelled";
-                    else
-                    {
-                        for (auto& v : source) v *= gain;
-                        job->settings = reference::match (source, ref, sr, epoch.get(), expected);
-                        if (epoch->load() != expected) job->status = "Reference match cancelled";
-                        else
-                        {
-                            job->ok = true;
-                            job->status = refQuality.lowConfidence ? refQuality.message
-                                        : srcQuality.lowConfidence ? "Capture: " + srcQuality.message : juce::String();
-                        }
-                    }
+                    ref.assign (audio.getReadPointer (0), audio.getReadPointer (0) + frames);
+                    haveRef = true;
                 }
             }
         }
-        catch (...) { job->status = "Reference analysis failed"; }
-        job->ready.store (true, std::memory_order_release);
-        job->running.store (false, std::memory_order_release);
+        else
+        {
+            ref = job->referenceAudio;
+            if (std::abs (job->referenceRate - sr) > .5)
+                job->status = "Reference sample rate differs from capture.";
+            else if ((double) ref.size() < sr)
+                job->status = "Reference must contain at least one second of audio";
+            else
+                haveRef = true;
+        }
+
+        if (haveRef)
+        {
+            auto source = session->dry;
+            source.resize (std::min (source.size(), (size_t) (sr * 8)));
+            const auto refQuality = reference::checkAudio (ref, sr);
+            const auto srcQuality = reference::checkAudio (source, sr);
+            if (! refQuality.valid) job->status = "Reference: " + refQuality.message;
+            else if (! srcQuality.valid) job->status = "Capture: " + srcQuality.message;
+            else if (epoch->load() != expected) job->status = "Reference match cancelled";
+            else
+            {
+                for (auto& v : source) v *= gain;
+                job->settings = reference::match (source, ref, sr, epoch.get(), expected);
+                if (epoch->load() != expected) job->status = "Reference match cancelled";
+                else
+                {
+                    job->ok = true;
+                    job->decodedReference = ref;
+                    job->decodedRate = sr;
+                    job->status = refQuality.lowConfidence ? refQuality.message
+                                : srcQuality.lowConfidence ? "Capture: " + srcQuality.message : juce::String();
+                }
+            }
+        }
+    }
+    catch (...) { job->ok = false; job->status = "Reference analysis failed"; }
+    job->ready.store (true, std::memory_order_release);
+    job->running.store (false, std::memory_order_release);
+}
+
+bool MicForgeAudioProcessor::launchReferenceMatch (std::shared_ptr<ReferenceJob> job,
+                                                   std::shared_ptr<const SessionBuffers> session, double sr,
+                                                   float gain, unsigned long long expected)
+{
+    auto epoch = referenceEpoch;
+    job->ready.store (false);
+    job->running.store (true);
+    const bool launched = juce::Thread::launch ([job, session, sr, gain, epoch, expected]()
+    {
+        MicForgeAudioProcessor::performReferenceMatch (job, session, sr, gain, epoch, expected);
     });
     if (! launched) job->running.store (false);
     return launched;
+}
+
+bool MicForgeAudioProcessor::startReferenceMatch (const juce::File& file)
+{
+    auto session = std::atomic_load (&sessionBuffers);
+    auto job = referenceJob;
+    if (! session || session->dry.empty() || job->running.load() || ! file.existsAsFile())
+        return false;
+    const double sr = session->sampleRate;
+    if (sr < 24000 || session->dry.size() < (size_t) sr) return false;
+    const float gain = dbToGain (rawValue (pid::inputGain));
+    clearRetainedReference();
+    job->fromFile = true;
+    job->file = file;
+    job->referenceAudio.clear();
+    job->referenceRate = 0.0;
+    job->epoch = referenceEpoch->load();
+    job->sessionGeneration = sessionGeneration.load();
+    const auto expected = job->epoch;
+    return launchReferenceMatch (job, session, sr, gain, expected);
+}
+
+bool MicForgeAudioProcessor::startRetainedReferenceMatch()
+{
+    if (retainedReference.empty() || retainedReferenceRate <= 0.0) return false;
+    auto session = std::atomic_load (&sessionBuffers);
+    auto job = referenceJob;
+    if (! session || session->dry.empty() || job->running.load()) return false;
+    const double sr = session->sampleRate;
+    if (sr < 24000 || session->dry.size() < (size_t) sr) return false;
+    if (std::abs (retainedReferenceRate - sr) > .5) return false;
+    const float gain = dbToGain (rawValue (pid::inputGain));
+    job->fromFile = false;
+    job->file = juce::File();
+    job->referenceAudio = retainedReference;
+    job->referenceRate = retainedReferenceRate;
+    job->epoch = referenceEpoch->load();
+    job->sessionGeneration = sessionGeneration.load();
+    const auto expected = job->epoch;
+    return launchReferenceMatch (job, session, sr, gain, expected);
+}
+
+bool MicForgeAudioProcessor::reapplyRetainedReference (double sessionRate)
+{
+    if (retainedReference.empty() || retainedReferenceRate <= 0.0) return false;
+    if (std::abs (retainedReferenceRate - sessionRate) > 0.5) return false;
+    return startRetainedReferenceMatch();
+}
+
+void MicForgeAudioProcessor::clearRetainedReference()
+{
+    retainedReference.clear();
+    retainedReferenceRate = 0.0;
 }
 
 bool MicForgeAudioProcessor::isReferenceMatchRunning() const noexcept
@@ -871,6 +1072,14 @@ bool MicForgeAudioProcessor::collectReferenceMatch (juce::String& status)
     }
     status = job->status;
     if (! job->ok) return true;
+    if (! job->decodedReference.empty())
+    {
+        // Keep the decoded mono reference so Recalibrate can re-apply the match to the
+        // freshly calibrated session without asking for the file again.
+        retainedReference = std::move (job->decodedReference);
+        retainedReferenceRate = job->decodedRate;
+        job->decodedRate = 0.0;
+    }
     const auto& r = job->settings;
     setReferencePlot (r);
     referenceSnapshot.publish (&r);
@@ -1434,7 +1643,9 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     if (calRequestStart.exchange (false))
     {
         calWritePos = 0;
-        const float secs = rawValue (pid::calSeconds);
+        const auto take = (CalibrationTake) calPendingTake.load (std::memory_order_relaxed);
+        calActiveTake.store ((int) take, std::memory_order_relaxed);
+        const float secs = calibrationTakeTargetSeconds (take, rawValue (pid::calSeconds));
         calTargetSamples = std::min ((int) calRecordBuffer.size(), (int) std::round (secs * sr));
         calNumSamples.store (0);
         calTargetAtomic.store (calTargetSamples);
@@ -1917,6 +2128,8 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
     referenceEpoch->fetch_add (1);
     referenceSnapshot.publish (nullptr);
     setReferencePlot ({});
+    clearRetainedReference();
+    clearCalibrationTakes();
     juce::String profileWarning;
     const auto referenceJson = state.getProperty ("referenceProfile").toString();
     if (referenceJson.isNotEmpty()) importReferenceProfile (referenceJson, profileWarning);

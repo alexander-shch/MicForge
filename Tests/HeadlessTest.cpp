@@ -303,6 +303,161 @@ static int testCalibration()
     return sane ? 0 : 1;
 }
 
+static int testGuidedCalibration()
+{
+    const double sr = 48000.0;
+    int failures = 0;
+    auto check = [&] (bool ok, const char* what)
+    {
+        if (! ok) { std::printf ("  GUIDED FAIL: %s\n", what); ++failures; }
+    };
+
+    // Target / minimum lengths: noise 4 s, loud 5 s, speech follows the 5..15 s parameter.
+    check (std::abs (calibrationTakeTargetSeconds (CalibrationTake::noise, 8.0f) - 4.0f) < 1e-4f, "noise target 4 s");
+    check (std::abs (calibrationTakeTargetSeconds (CalibrationTake::loud, 8.0f) - 5.0f) < 1e-4f, "loud target 5 s");
+    check (std::abs (calibrationTakeTargetSeconds (CalibrationTake::speech, 8.0f) - 8.0f) < 1e-4f, "speech target 8 s");
+    check (std::abs (calibrationTakeTargetSeconds (CalibrationTake::speech, 2.0f) - 5.0f) < 1e-4f, "speech target min 5 s");
+    check (std::abs (calibrationTakeTargetSeconds (CalibrationTake::speech, 30.0f) - 15.0f) < 1e-4f, "speech target max 15 s");
+    check (std::abs (calibrationTakeMinimumSeconds (CalibrationTake::noise) - 1.0f) < 1e-4f, "noise min 1 s");
+    check (std::abs (calibrationTakeMinimumSeconds (CalibrationTake::speech) - 1.0f) < 1e-4f, "speech min 1 s");
+    check (std::abs (calibrationTakeMinimumSeconds (CalibrationTake::loud) - 0.5f) < 1e-4f, "loud min 0.5 s");
+
+    // Room noise take: deterministic noise around -60 dBFS with DC offset and two clicks.
+    auto makeNoise = [&] (double seconds, uint32_t seed, bool clicks, float amp)
+    {
+        const int total = (int) (seconds * sr);
+        std::vector<float> x ((size_t) total, 0.0f);
+        auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return ((float) (seed >> 8) / 16777216.0f) * 2.0f - 1.0f; };
+        for (int n = 0; n < total; ++n) x[(size_t) n] = 0.004f + rnd() * amp;
+        if (clicks)
+        {
+            for (double at : { 1.2, 2.9 })
+            {
+                const int c = (int) (at * sr);
+                for (int i = 0; i < (int) (0.002 * sr) && c + i < total; ++i)
+                    x[(size_t) (c + i)] += 0.05f * std::exp (-(float) i / (0.0005f * (float) sr))
+                                            * std::sin (2.0f * 3.14159265f * 2500.0f * (float) i / (float) sr);
+            }
+        }
+        return x;
+    };
+    const auto noise = makeNoise (4.0, 1234u, true, 0.002f);
+    const auto speech = makeSyntheticSpeech (sr);   // 8 s, noise floor + voiced bursts + sibilance
+    // Loud take: louder, denser "shouted" bursts, peak-normalised to 0.85 (not clipped).
+    std::vector<float> loud ((size_t) (5.0 * sr), 0.0f);
+    {
+        uint32_t seed = 555u;
+        auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return ((float) (seed >> 8) / 16777216.0f) * 2.0f - 1.0f; };
+        float peak = 0.0f;
+        for (int n = 0; n < (int) loud.size(); ++n)
+        {
+            const double t = (double) n / sr;
+            const float phase = (float) std::fmod (t, 0.7) / 0.7f;
+            const float env = std::min (1.0f, phase * 15.0f) * std::min (1.0f, (1.0f - phase) * 12.0f);
+            float s = 0.0f;
+            for (int h = 1; h <= 18; ++h)
+                s += std::sin (2.0f * 3.14159265f * 150.0f * (float) h * (float) t + (float) h) / (float) h;
+            float v = s * env * 0.35f + rnd() * 0.0015f;
+            loud[(size_t) n] = v;
+            peak = std::max (peak, std::abs (v));
+        }
+        const float g = peak > 1.0e-5f ? 0.85f / peak : 1.0f;
+        for (auto& v : loud) v *= g;
+    }
+
+    // ---- input validation ----
+    {
+        auto bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), nullptr, 0, nullptr, 0, sr);
+        check (! bad.valid && bad.error.find ("speech") != std::string::npos, "missing speech take rejected");
+        bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) (0.5 * sr), nullptr, 0, sr);
+        check (! bad.valid && bad.error.find ("too short") != std::string::npos, "short speech take rejected");
+        bad = analyzeInstructedCalibration (nullptr, 0, speech.data(), (int) speech.size(), nullptr, 0, sr);
+        check (! bad.valid && bad.error.find ("noise") != std::string::npos, "missing noise take rejected");
+        const std::vector<float> silence ((size_t) (4 * sr), 0.0f);
+        bad = analyzeInstructedCalibration (silence.data(), (int) silence.size(), speech.data(), (int) speech.size(), nullptr, 0, sr);
+        check (! bad.valid && bad.error.find ("No signal") != std::string::npos, "silent noise take rejected");
+        bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), silence.data(), (int) silence.size(), sr);
+        check (! bad.valid && bad.error.find ("loud take") != std::string::npos, "silent loud take rejected");
+        std::vector<float> clipped = loud;
+        clipped[(size_t) (sr * 1.5)] = 0.995f;
+        bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), clipped.data(), (int) clipped.size(), sr);
+        check (! bad.valid && bad.error.find ("clipped") != std::string::npos, "clipped loud take rejected");
+        bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), loud.data(), (int) (0.2 * sr), sr);
+        check (! bad.valid && bad.error.find ("too short") != std::string::npos, "short loud take rejected");
+    }
+
+    // ---- without the loud take (skipped): heuristic dynamics fallback ----
+    const auto noLoud = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), nullptr, 0, sr);
+    std::printf ("GUIDED no-loud: valid=%d noise=%.1f (clicks=%d peak=%.1f) speech=%.1f snr=%.1f spread=%.1f gate=%.1f comp=%.2f:1 @ %.1f mk %.1f\n",
+                 noLoud.valid ? 1 : 0, noLoud.noiseFloorDb, noLoud.noiseTake.clickCount, noLoud.noiseTake.clickPeakDb,
+                 noLoud.speechLevelDb, noLoud.snrDb, noLoud.dynamicSpreadDb, noLoud.values.gateThresholdDb,
+                 noLoud.values.compRatio, noLoud.values.compThresholdDb, noLoud.values.compMakeupDb);
+    for (const auto& n : noLoud.notes) std::printf ("  - %s\n", n.c_str());
+    check (noLoud.valid, "valid without loud take");
+    check (! noLoud.usedLoudTake, "usedLoudTake false when loud skipped");
+    check (std::abs (noLoud.noiseTake.durationSec - 4.0f) < 0.01f, "noise take duration 4 s");
+    check (std::abs (noLoud.speechTake.durationSec - 8.0f) < 0.01f, "speech take duration 8 s");
+    check (noLoud.noiseFloorDb < -50.0f && noLoud.noiseFloorDb > -70.0f, "noise floor near -60 dBFS");
+    check (noLoud.noiseTake.clickCount >= 2 && noLoud.noiseTake.clickPeakDb > noLoud.noiseFloorDb + 10.0f,
+           "keyboard-style clicks detected in the noise take");
+    check (noLoud.pauseFloorDb < noLoud.speechLevelDb - 20.0f, "speech pauses sit well below speech");
+    check (noLoud.snrDb > 25.0f, "SNR healthy");
+    check (noLoud.dynamicSpreadDb > 1.0f, "speech dynamic spread measured");
+    check (noLoud.noisePsd[5] > 0.0f && noLoud.noisePsd[512] > 0.0f, "median noise PSD populated");
+    check (noLoud.values.gateThresholdDb > noLoud.noiseFloorDb + 2.0f
+           && noLoud.values.gateThresholdDb < noLoud.speechLevelDb, "gate threshold between noise and speech");
+    check (noLoud.values.compRatio >= 1.0f && noLoud.values.compRatio <= 4.5f, "fallback compressor ratio in range");
+    check (noLoud.values.hpfHz >= 60.0f && noLoud.values.hpfHz <= 140.0f, "HPF in range");
+    check (noLoud.values.deessFreq >= 4000.0f && noLoud.values.deessFreq <= 9000.0f, "de-esser frequency in range");
+
+    // ---- with the loud take: dynamics fitted against real speech + loud takes ----
+    const auto withLoud = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(),
+                                                        loud.data(), (int) loud.size(), sr);
+    std::printf ("GUIDED with-loud: valid=%d usedLoud=%d speechGR=%.2f dB loudLimGR=%.2f dB comp=%.2f:1 @ %.1f att %.0f ms mk %.1f lim %.1f dB\n",
+                 withLoud.valid ? 1 : 0, withLoud.usedLoudTake ? 1 : 0, withLoud.normalSpeechGrDb,
+                 withLoud.loudLimiterGrDb, withLoud.values.compRatio, withLoud.values.compThresholdDb,
+                 withLoud.values.compAttackMs, withLoud.values.compMakeupDb, withLoud.values.limiterCeilingDb);
+    check (withLoud.valid && withLoud.usedLoudTake, "loud take used when provided");
+    check (std::abs (withLoud.loudTake.durationSec - 5.0f) < 0.01f, "loud take duration 5 s");
+    check (withLoud.normalSpeechGrDb > 0.3f && withLoud.normalSpeechGrDb < 12.0f, "normal speech gets gentle compression");
+    check (withLoud.loudLimiterGrDb >= 0.0f && withLoud.loudLimiterGrDb < 8.0f, "limiter reduction on loud take in range");
+    check (withLoud.values.limiterCeilingDb <= -0.2f && withLoud.values.limiterCeilingDb >= -6.0f, "limiter ceiling in range");
+    // The loud take fits dynamics only: EQ, HPF and de-esser must match the speech-only fit.
+    bool sameSpectral = std::abs (withLoud.values.hpfHz - noLoud.values.hpfHz) < 0.01f
+                        && withLoud.values.deessFreq == noLoud.values.deessFreq
+                        && withLoud.values.eqGain == noLoud.values.eqGain
+                        && withLoud.values.eqFreq == noLoud.values.eqFreq;
+    check (sameSpectral, "loud take does not change EQ / HPF / de-esser");
+
+    // ---- concatenated session layout ----
+    {
+        const int gap = (int) std::round (0.25 * sr);
+        auto s2 = buildInstructedSession (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), nullptr, 0, sr);
+        const size_t expect2 = noise.size() + (size_t) gap + speech.size();
+        check (s2.size() == expect2, "no-loud session length = noise + gap + speech");
+        bool gapZero = true;
+        for (int i = 0; i < gap; ++i)
+            if (s2[noise.size() + (size_t) i] != 0.0f) { gapZero = false; break; }
+        check (gapZero, "silent gap between noise and speech takes");
+        check (std::abs (s2[0]) < 1.0e-4f && std::abs (s2[noise.size() - 1]) < 1.0e-3f, "noise take edges faded");
+        check (s2.back() == 0.0f, "session ends at zero");
+
+        auto s3 = buildInstructedSession (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(),
+                                          loud.data(), (int) loud.size(), sr);
+        const size_t expect3 = noise.size() + (size_t) gap + speech.size() + (size_t) gap + loud.size();
+        check (s3.size() == expect3, "loud session length = noise + gap + speech + gap + loud");
+        // The speech take lands unmodified (apart from its 5 ms fades) at the expected offset.
+        const size_t speechOff = noise.size() + (size_t) gap;
+        const int fade = (int) std::round (0.005 * sr) + 4;
+        float maxDiff = 0.0f;
+        for (int i = fade; i < (int) speech.size() - fade; ++i)
+            maxDiff = std::max (maxDiff, std::abs (s3[speechOff + (size_t) i] - speech[(size_t) i]));
+        check (maxDiff < 1.0e-6f, "speech take copied unmodified into the session");
+    }
+
+    return failures;
+}
+
 static int testStandaloneRouting()
 {
     using namespace micforge::routing;
@@ -331,6 +486,7 @@ int main()
     fails += testLimiter();
     fails += testExtraEqBands();
     fails += testCalibration();
+    fails += testGuidedCalibration();
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", fails);
     return fails;
 }

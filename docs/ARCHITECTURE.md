@@ -32,8 +32,12 @@ so EQ cuts and boosts influence its detector and gain reduction.
   keep quiet word tails from being cut off.
 - The sidechain has a 100 Hz high-pass so rumble and desk thumps do not falsely open it.
 
-Calibration sets the threshold between the measured noise floor and the softest speech
-frames, sets range from measured SNR, and picks hold/release defaults.
+Guided calibration measures the room noise in its own take (median STFT power, click-aware
+gate detector: the threshold is kept above click level so keyboard/mouse clicks do not open
+the gate), sets the threshold between the measured noise floor and the softest speech frames,
+sets range from measured SNR, and picks hold/release defaults. The optional loud take is used
+only to fit compressor and limiter (closed loop over the real `Compressor` + `Limiter`); EQ,
+HPF, de-esser and noise statistics always come from the noise and speech takes.
 
 ## Latency
 
@@ -57,8 +61,9 @@ lookahead in Gate settings if needed.
 - Calibration only sees audio while the plugin is processing. In a host that suspends
   the plugin when idle, keep a signal or use the Standalone app to calibrate offline.
 - **Presets** saves and loads `.micforge` files. There is no built-in preset library.
-  One session is held in memory at a time, using the calibration capture (5-15 s)
-  in the UI or up to 60 s via the processor record API.
+  One session is held in memory at a time: in the UI it is the concatenation of the stored
+  guided-calibration takes (room noise 4 s + 250 ms gap + speech 5-15 s [+ 250 ms gap +
+  loud 5 s]), or up to 60 s via the processor record API.
 - Live tweaking while a session is loaded updates the processed side after a short debounce
   (~180 ms), on a background thread; during the render the previous processed render keeps
   playing.

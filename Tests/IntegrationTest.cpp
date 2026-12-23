@@ -227,17 +227,94 @@ int main (int argc, char** argv)
         return ok;
     };
 
-    // ---- 1. Calibration from real speech ----
-    std::printf ("\n[1] Calibration on real speech (21.5..29.5 s)\n");
-    proc->requestCalibrationStart();
-    check (feedRange (calStart, calLen), "live processing stays finite during calibration capture");
-    check (proc->isAnalysisReady(), "calibration capture completed");
+    // ---- 1. Guided calibration from real speech ----
+    // The guided flow records three independent takes: room noise (open mic, real pauses from
+    // the same recording), normal speech (real speech 21.5..29.5 s), and an optional loud take
+    // (real speech 21.5..26.5 s amplified to a loud, unclipped level).
+    std::printf ("\n[1] Guided calibration on real speech (noise + 21.5..29.5 s + loud)\n");
+    auto grab = [&] (double from, double to)
+    {
+        std::vector<float> out;
+        const int a = (int) (from * kSampleRate);
+        const int b = std::min ((int) rec.mono.size(), (int) (to * kSampleRate));
+        for (int i = a; i < b; ++i) out.push_back (rec.mono[(size_t) i]);
+        return out;
+    };
+    std::vector<float> noiseTake;
+    {
+        static const std::pair<double, double> quiet[] = {
+            { 48.04, 49.60 }, { 25.20, 26.18 }, { 50.14, 50.84 }, { 64.26, 64.86 }, { 0.00, 0.48 }
+        };
+        const int fade = (int) (0.005 * kSampleRate);
+        for (const auto& q : quiet)
+        {
+            auto seg = grab (q.first, q.second);
+            for (int i = 0; i < fade && i < (int) seg.size(); ++i)
+            {
+                const float g = (float) i / (float) fade;
+                seg[(size_t) i] *= g;
+                seg[(size_t) (seg.size() - 1 - (size_t) i)] *= g;
+            }
+            noiseTake.insert (noiseTake.end(), seg.begin(), seg.end());
+        }
+        noiseTake.resize ((size_t) (4.0 * kSampleRate));
+    }
+    std::vector<float> speechTake;
+    for (int i = 0; i < calLen; ++i) speechTake.push_back (rec.mono[(size_t) (calStart + i)]);
+    std::vector<float> loudTake = grab (21.5, 26.5);
+    {
+        float pk = 0.0f;
+        for (float v : loudTake) pk = std::max (pk, std::abs (v));
+        const float g = pk > 1.0e-5f ? 0.8f / pk : 1.0f;
+        for (auto& v : loudTake) v *= g;
+    }
+
+    auto feedBuffer = [&] (const std::vector<float>& data) -> bool
+    {
+        bool ok = true;
+        juce::MidiBuffer midi;
+        for (int pos = 0; pos < (int) data.size(); pos += kBlock)
+        {
+            const int n = std::min (kBlock, (int) data.size() - pos);
+            juce::AudioBuffer<float> buf (2, n);
+            for (int i = 0; i < n; ++i)
+            {
+                buf.setSample (0, i, data[(size_t) (pos + i)]);
+                buf.setSample (1, i, data[(size_t) (pos + i)]);
+            }
+            proc->processBlock (buf, midi);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float y = buf.getSample (c, i);
+                    if (! std::isfinite (y) || std::abs (y) > 4.0f) ok = false;
+                }
+        }
+        return ok;
+    };
+    auto captureTake = [&] (CalibrationTake take, const std::vector<float>& data)
+    {
+        proc->requestCalibrationStart (take);
+        const bool okFeed = feedBuffer (data);
+        return okFeed && ! proc->isCalRecording() && proc->isAnalysisReady()
+               && proc->storeCalibrationTake (take);
+    };
+    const bool tookNoise = captureTake (CalibrationTake::noise, noiseTake);
+    const bool tookSpeech = captureTake (CalibrationTake::speech, speechTake);
+    const bool tookLoud = captureTake (CalibrationTake::loud, loudTake);
+    std::printf ("  takes: noise=%d(%.2fs) speech=%d(%.2fs) loud=%d(%.2fs)\n",
+                 tookNoise ? 1 : 0, proc->getCalibrationTakeSeconds (CalibrationTake::noise),
+                 tookSpeech ? 1 : 0, proc->getCalibrationTakeSeconds (CalibrationTake::speech),
+                 tookLoud ? 1 : 0, proc->getCalibrationTakeSeconds (CalibrationTake::loud));
+    check (tookNoise && tookSpeech && tookLoud, "all three guided takes captured and stored");
     const auto result = proc->runCalibrationAnalysis();
     for (const auto& note : result.notes)
         std::printf ("  note: %s\n", note.c_str());
     std::printf ("  measured: noise=%.1f dBFS speech=%.1f dBFS SNR=%.1f dB peak=%.1f dBFS spread=%.1f dB sibilance=%.1f dB\n",
                  result.noiseFloorDb, result.speechLevelDb, result.snrDb, result.peakDb,
                  result.dynamicSpreadDb, result.sibilanceRatioDb);
+    std::printf ("  loud fit: usedLoud=%d normalGR=%.2f dB loudLimiterGR=%.2f dB\n",
+                 result.usedLoudTake ? 1 : 0, result.normalSpeechGrDb, result.loudLimiterGrDb);
     std::printf ("  auto: inputTrim=%+.1f dB gate=%.1f dB (range %.0f, lookahead %.0f ms, attack %.0f ms) "
                  "comp=%.1f:1 @ %.1f dB makeup %+.1f dB de-ess %.0f Hz @ %.1f dB (ratio %.1f) limiter %.1f dB\n",
                  result.values.inputGainDb, result.values.gateThresholdDb, result.values.gateRangeDb,
@@ -247,6 +324,7 @@ int main (int argc, char** argv)
                  result.values.limiterCeilingDb);
 
     check (result.valid, "calibration result is valid");
+    check (result.usedLoudTake, "loud take was used to fit compressor and limiter");
     check (result.noiseFloorDb < -40.0f && result.noiseFloorDb > -80.0f, "noise floor is a plausible microphone noise level");
     check (result.speechLevelDb > -40.0f && result.speechLevelDb < -10.0f, "speech level is plausible");
     check (result.snrDb > 15.0f, "SNR is healthy (real speech well above noise)");
@@ -259,8 +337,9 @@ int main (int argc, char** argv)
     check (std::abs (proc->getAPVTS().getRawParameterValue (pid::gateThreshold)->load() - av.gateThresholdDb) < 0.2f,
            "calibration values were applied to the live parameters");
     check (proc->getLatestResult() != nullptr, "calibration result is queryable for the UI");
-    check (proc->hasSession() && std::abs (proc->getSessionDurationSeconds() - 8.0f) < 0.05f,
-           "calibration capture becomes the audition session right away");
+    // Session = noise 4 s + 250 ms gap + speech 8 s + 250 ms gap + loud 5 s.
+    check (proc->hasSession() && std::abs (proc->getSessionDurationSeconds() - 17.5f) < 0.05f,
+           "guided takes become the concatenated audition session right away");
     {
         const auto wf = proc->getSessionWaveformMinMax (64, false);
         float pk = 0.0f;

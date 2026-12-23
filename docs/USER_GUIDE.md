@@ -9,15 +9,16 @@ For Discord and other Windows apps that select a microphone device, see
 
 1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
 2. Set your microphone to a comfortable recording level. Watch the input meter and avoid clipping. In the standalone app, select your audio devices in Settings and use headphones to avoid feedback. Unmute input if the app displays the feedback protection banner.
-3. Choose a capture length in Input Analyzer, then press **Calibrate**. Speak at your normal distance and volume, with a few seconds of natural pauses so MicForge can measure the room noise. Press **Stop & Analyze** to finish early or let the capture complete.
-4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. Recalibrate when your microphone or room conditions change.
+3. Press **Calibrate** to start the guided calibration. It records three separate takes on their own: first **room noise** (about 4 s, stay quiet, same interface gain as speech; keyboard and mouse clicks are fine), then **normal speech** (read the on-screen script at normal volume 15-30 cm from the mic; choose 5-15 s, default 8 s). Press **Stop & Use** to end a take early or let the timer finish. Then either capture the optional **loud take** (shout, cheer or laugh for about 5 s) or choose **Skip Loud**. In the loud-take step you can also **Retake Noise** or **Retake Speech** if a take went wrong.
+4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
 
 ## Header and meters
 
 - **Help** opens this guide on GitHub in your default browser.
 - **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
-- **Calibrate** captures the raw microphone and analyzes speech and pauses. The resulting settings and noise profile are saved with the host's plugin state. A failed calibration leaves the previous result in place.
+- **Calibrate** runs the guided three-take calibration (room noise, normal speech, optional loud take). While a take is running it reads **Stop & Use**. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.
+- **Recalibrate** re-runs calibration from the takes already stored in memory, without recording again. It is enabled once the room noise and speech takes exist. If a Reference Match sample is loaded it is re-applied to the new calibration; otherwise the calibrated values stand alone.
 - The input and output meters show signal level. Gain reduction shows attenuation from the dynamics processors. The footer shows the sample rate and processing state.
 
 ## Input Analyzer and listening
@@ -30,7 +31,7 @@ For Discord and other Windows apps that select a microphone device, see
 
 ## Session
 
-- **Play** auditions the most recent successful calibration. **Loop** repeats it. The playhead follows playback.
+- **Play** auditions the most recent successful calibration: the session is your stored takes joined in order (room noise, normal speech, then the optional loud take if captured), separated by 250 ms of silence. **Loop** repeats it. The playhead follows playback.
 - **Live Monitor**, called **Live mic output** in the standalone app, controls whether the live microphone reaches the selected output. Keep it on for Discord or Sound Recorder. Turn it off when auditioning on speakers or when you want to hear only the session. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for the device settings and optional Windows rename.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
 - **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
@@ -45,7 +46,7 @@ Reference Match suggests tonal and dynamics settings using a clean reference rec
 4. **Bypass** temporarily removes the reference adjustment so you can hear the calibrated chain. The Input Analyzer's Before/After comparison controls the whole chain independently.
 5. **Profile** loads or saves a versioned JSON reference profile. This stores only the Reference Match settings for reuse. Use **Presets** in the top bar to save or load the complete plugin settings. Check any warnings about invalid or corrected values.
 
-If the reference is noisy, heavily compressed or clipped, the match may be unreliable or rejected. Try a cleaner recording. The match does not replace the noise profile captured from your microphone.
+If the reference is noisy, heavily compressed or clipped, the match may be unreliable or rejected. Try a cleaner recording. The match does not replace the noise profile captured from your microphone. The decoded reference sample is kept in memory while the plugin is open, so pressing **Recalibrate** re-applies the match to the freshly calibrated chain without picking the file again (starting a new Reference Match, loading state or pressing **Reset** clears it).
 
 ## Processing Chain
 
@@ -89,7 +90,8 @@ The lookahead limiter controls final peaks. **Ceiling** sets the maximum output 
 
 ## Troubleshooting
 
-- **No sound or calibration fails** Check the host's input routing, whether the host is processing the plugin, and the standalone input mute setting. Include both speech and pauses in the capture.
+- **No sound or calibration fails** Check the host's input routing, whether the host is processing the plugin, and the standalone input mute setting. The room noise take needs signal above digital silence at the same gain as the speech take; the speech take needs at least 1 s of normal speech; a loud take is rejected if it clips - lower the interface gain and retake it, or skip it. If a take went wrong, use **Retake Noise / Retake Speech / Retake Loud** in the loud-take step and analyze again.
+- **Recalibrate is greyed out** It needs both the room noise and the normal speech takes in memory. Capture them with **Calibrate** (stored takes are cleared by loading a project/state, changing the sample rate, or **Reset**).
 - **The reference curve or settings seem unchanged** Confirm that matching completed, Reference Match Bypass is off and Match Amount is above 0%. Enable EQ to see its contribution to the predicted curve.
 - **Speech sounds chopped** Lower the gate threshold or lengthen hold and release. Check the detector in Dynamics.
 - **The sound is louder after processing** Turn on Level match for an unbiased comparison, then adjust Output Trim for the level you need.
