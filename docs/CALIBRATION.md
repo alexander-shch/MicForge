@@ -87,13 +87,10 @@ the takes themselves are not stored - only the noise PSD and the parameter value
 
 Waveform view overlays the recorded gate threshold (amber lines) relative to peak level.
 
-**Standalone app:** JUCE mutes the audio input by default when the app both reads and writes the
-same device, to avoid feedback loops. On first launch a yellow bar above the editor says *"Audio
-input is muted to avoid feedback loop"* with an **Unmute Input** button; click it (or untick
-**Mute input** in **Settings…**). The setting is saved as `shouldMuteInput` in
-`%APPDATA%\MicForge\MicForge.settings`. If the input is digital silence for ~2 s, the Input
-Analyzer shows a "No input signal" hint and the footer shows
-`No input signal · Standalone: "Unmute Input"`. This does not affect the VST3 build.
+**Windows standalone app.** Wait for **Live** under the MicForge logo before calibrating.
+If you see **Choose microphone**, select the mic you speak into. If you see **Muted**,
+click it to unmute. The Input Analyzer shows **No input signal** if it receives about
+two seconds of digital silence.
 
 ## Reference-guided tuning
 

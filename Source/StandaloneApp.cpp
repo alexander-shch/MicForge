@@ -14,11 +14,34 @@
 
 namespace
 {
+class MicForgePluginHolder final : public juce::StandalonePluginHolder
+{
+public:
+    MicForgePluginHolder (juce::PropertySet* settings, std::function<void()> onPluginReset)
+        : StandalonePluginHolder (settings, false), pluginReset (std::move (onPluginReset))
+    {
+        // This flag controls JUCE's banner and checkbox. Its audio callback
+        // still checks the separate input mute.
+        processorHasPotentialFeedbackLoop = false;
+    }
+
+    void createPlugin() override
+    {
+        StandalonePluginHolder::createPlugin();
+        processorHasPotentialFeedbackLoop = false;
+        if (pluginReset) pluginReset();
+    }
+
+private:
+    std::function<void()> pluginReset;
+};
+
 class MicForgeWindow final : public juce::StandaloneFilterWindow
 {
 public:
-    MicForgeWindow (juce::PropertySet* settings, std::function<void()> hide)
-        : StandaloneFilterWindow ("MicForge", juce::Colour (0xff141517), settings, false),
+    MicForgeWindow (juce::PropertySet* settings, std::function<void()> hide, std::function<void()> pluginReset)
+        : StandaloneFilterWindow ("MicForge", juce::Colour (0xff141517),
+                                  std::make_unique<MicForgePluginHolder> (settings, std::move (pluginReset))),
           hideWindow (std::move (hide))
     {
         setIcon (juce::ImageFileFormat::loadFrom (BinaryData::MicForgeTray_png,
@@ -90,7 +113,7 @@ public:
 
         const auto inputStatusColour = snapshot.audioInputMuted ? amber
             : snapshot.inputDb > -70.0f ? green : dim;
-        const auto inputStatus = snapshot.audioInputMuted ? "Input muted in Audio/MIDI Settings"
+        const auto inputStatus = snapshot.audioInputMuted ? "Microphone input is muted"
             : snapshot.inputDb > -70.0f ? "Microphone signal detected" : "Speak to check the input";
         drawMeterCard (g, { 20, 82, getWidth() - 40, 100 }, card, border, white, secondary, dim,
                        "1  MICFORGE INPUT", deviceLabel (snapshot.inputDevice, "No input selected"),
@@ -511,47 +534,15 @@ public:
                                                         : juce::String();
         preferredMic = savedDevices != nullptr ? savedDevices->getStringAttribute ("audioInputDeviceName")
                                               : juce::String();
-        window = std::make_unique<MicForgeWindow> (settings, [this] { hideWindow(); });
+        window = std::make_unique<MicForgeWindow> (settings, [this] { hideWindow(); },
+                                                   [this] { attachProcessorHandlers(); });
         if (settings != nullptr
             && (savedDevices == nullptr || virtualSetupFlag().existsAsFile()
                 || settings->getBoolValue ("virtualMicSetupPending", false)
                 || (micforge::routing::isVbCablePlayback (savedOutput) && ! hasWorkingCableRoute())))
             routeToCable();
 
-        processor = dynamic_cast<StandaloneMonitorControl*> (window->getAudioProcessor());
         localMonitor = std::make_unique<CableLocalMonitor>();
-        if (processor != nullptr)
-        {
-            processor->setLocalMonitorHandler ([this] (bool enabled)
-            {
-                if (enabled)
-                {
-                    juce::String error;
-                    const auto type = window != nullptr ? window->getDeviceManager().getCurrentAudioDeviceType() : juce::String();
-                    if (! localMonitor->open (type, error))
-                    {
-                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                            "Local monitor", error);
-                        return false;
-                    }
-                }
-                else
-                    localMonitor->close();
-
-                if (auto* userSettings = appProperties.getUserSettings())
-                {
-                    userSettings->setValue ("localMonitorEnabled", enabled);
-                    appProperties.saveIfNeeded();
-                }
-                return true;
-            });
-            if (settings != nullptr && settings->getBoolValue ("localMonitorEnabled", false)
-                && ! processor->setLocalMonitorEnabled (true))
-            {
-                settings->setValue ("localMonitorEnabled", false);
-                appProperties.saveIfNeeded();
-            }
-        }
         tray = std::make_unique<MicForgeTray>();
         tray->showWindow = [this] { showWindow(); };
         tray->setup = [this] { showVirtualSetup(); };
@@ -561,13 +552,7 @@ public:
         tray->toggleMute = [this] { toggleLiveMic(); };
         tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
         if (! smokeTest) tray->initialiseShortcuts (settings);
-        if (processor != nullptr)
-        {
-            processor->setShortcutMenuHandler ([this] (juce::Component& anchor) { tray->showShortcutMenu (anchor); });
-            processor->setSignalCheckHandler ([this] (juce::Component& anchor) { showSignalCheck (anchor); });
-            processor->setMicStatusHandlers ([this] { return readMicStatus(); },
-                                             [this] (juce::Component& anchor) { recoverMic (anchor); });
-        }
+        attachProcessorHandlers();
 
         if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
         if (smokeTest)
@@ -617,6 +602,48 @@ public:
 
 private:
     enum class MicSetup { ready, missingCable, noMic, chooseMic, retry };
+
+    void attachProcessorHandlers()
+    {
+        processor = dynamic_cast<StandaloneMonitorControl*> (window->getAudioProcessor());
+        if (processor == nullptr) return;
+
+        processor->setShortcutMenuHandler ([this] (juce::Component& anchor) { tray->showShortcutMenu (anchor); });
+        processor->setSignalCheckHandler ([this] (juce::Component& anchor) { showSignalCheck (anchor); });
+        processor->setMicStatusHandlers ([this] { return readMicStatus(); },
+                                         [this] (juce::Component& anchor) { recoverMic (anchor); });
+        processor->setLocalMonitorHandler ([this] (bool enabled)
+        {
+            if (enabled)
+            {
+                juce::String error;
+                const auto type = window->getDeviceManager().getCurrentAudioDeviceType();
+                if (! localMonitor->open (type, error))
+                {
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                        "Local monitor", error);
+                    return false;
+                }
+            }
+            else
+                localMonitor->close();
+
+            if (auto* settings = window->pluginHolder->settings.get())
+            {
+                settings->setValue ("localMonitorEnabled", enabled);
+                appProperties.saveIfNeeded();
+            }
+            return true;
+        });
+
+        if (auto* settings = window->pluginHolder->settings.get();
+            settings != nullptr && settings->getBoolValue ("localMonitorEnabled", false)
+            && ! processor->setLocalMonitorEnabled (true))
+        {
+            settings->setValue ("localMonitorEnabled", false);
+            appProperties.saveIfNeeded();
+        }
+    }
 
     bool hasWorkingAudio() const
     {
