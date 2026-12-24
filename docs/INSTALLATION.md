@@ -13,6 +13,10 @@ for device settings, optional rename and licensing details.
 
 ## Install VST3 on Windows
 
+Select **Install MicForge VST3 for compatible audio apps** in the Windows installer and approve the Windows administrator prompt. Rescan plugins in your audio app if needed. Windows lists **MicForge VST3** separately under Installed apps, so you can keep or uninstall it independently of the standalone app.
+
+To install from the VST3 ZIP:
+
 1. Extract the ZIP and copy the entire `MicForge.vst3` bundle to
    `C:\Program Files\Common Files\VST3\MicForge.vst3`. Windows may require administrator access.
 2. Rescan plugins in your VST3 host if MicForge does not appear automatically.

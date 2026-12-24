@@ -854,8 +854,13 @@ void WaveformView::paint (juce::Graphics& g)
         };
         label ("Raw input peak", 122, kAccent);
         if (gateOn) label ("Gate detector", 126, gateColour);
-        if (compOn) label ("Compressor  " + juce::String (params.compThresholdDb, 1) + " dB", 169, compColour);
-        if (compOn) label ("GR " + juce::String (proc.getCompGrDb(), 1) + " dB", 103, compColour);
+        if (compOn)
+        {
+            label ("Compressor input", 110, compColour);
+            label ("Threshold " + juce::String (params.compThresholdDb, 1) + " dB", 116, compColour);
+            label ("Ratio " + juce::String (params.compRatio, 1) + ":1", 87, compColour);
+            label (juce::String (proc.getCompGrDb(), 1) + " dB reduction", 108, compColour);
+        }
 
         const float closeDb = params.gateThresholdDb - params.gateCloseOffsetDb;
         if (gateOn)
@@ -2794,11 +2799,11 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
                 muteMicAttachment->setValueAsCompleteGesture (muteMicButton.getToggleState() ? 1.0f : 0.0f);
             updateMicStatus();
         };
-        addAndMakeVisible (muteMicButton);
+        consolePage.addAndMakeVisible (muteMicButton);
         micStatusLabel.setFont (uiFont (12.0f));
         micStatusLabel.setColour (juce::Label::textColourId, kTextSoft);
         micStatusLabel.setInterceptsMouseClicks (false, false);
-        addAndMakeVisible (micStatusLabel);
+        consolePage.addAndMakeVisible (micStatusLabel);
         muteMicAttachment->sendInitialUpdate();
     }
 
@@ -2837,7 +2842,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
             });
     };
     if (p.supportsSuperstar()) helpButton.setTooltip ("Open the user guide or Signal Check.");
-    addAndMakeVisible (helpButton);
+    consolePage.addAndMakeVisible (helpButton);
 
     presetButton.setButtonText ("Presets");
     presetButton.border = kCardBorder;
@@ -2855,7 +2860,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
                 if (safe != nullptr && choice != 0) safe->choosePreset (choice == 1);
             });
     };
-    addAndMakeVisible (presetButton);
+    consolePage.addAndMakeVisible (presetButton);
 
     resetButton.setButtonText ("Reset");
     resetButton.fill = kControl;
@@ -2865,14 +2870,14 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     resetButton.fontSize = 13.0f;
     resetButton.setTooltip ("Restore default settings and clear Reference Match. Keep the learned noise profile.");
     resetButton.onClick = [this] { resetAllParameters(); };
-    addAndMakeVisible (resetButton);
+    consolePage.addAndMakeVisible (resetButton);
 
     calibrateButton.radius = 9.0f;
     calibrateButton.fontSize = 13.5f;
     calibrateButton.bold = true;
     setCalibrateIdle();
     calibrateButton.onClick = [this] { startStopCalibration(); };
-    addAndMakeVisible (calibrateButton);
+    consolePage.addAndMakeVisible (calibrateButton);
 
     recalibrateButton.setButtonText ("Recalibrate");
     recalibrateButton.fill = kControl;
@@ -2886,7 +2891,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
                                   "Re-applies Reference Match when a reference sample is loaded.");
     recalibrateButton.onClick = [this] { beginGuidedAnalysis (true); };
     recalibrateButton.setEnabled (false);
-    addAndMakeVisible (recalibrateButton);
+    consolePage.addAndMakeVisible (recalibrateButton);
 
     analyzer.onGuidedAction = [this] (int action) { handleGuidedAction (action); };
     analyzer.onClearReferenceMatch = [this]
@@ -2917,32 +2922,32 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
                 if (choice == 2) safe->chooseSessionWav (true);
             });
     };
-    addAndMakeVisible (referenceButton);
+    consolePage.addAndMakeVisible (referenceButton);
     // Keep an enabled tooltip target over the disabled button.
     referenceUnavailable.setInterceptsMouseClicks (true, false);
     referenceUnavailable.setAccessible (false);
-    addChildComponent (referenceUnavailable);
+    consolePage.addChildComponent (referenceUnavailable);
 
-    addAndMakeVisible (analyzer);
-    addAndMakeVisible (meters);
-    addAndMakeVisible (sessionBar);
+    consolePage.addAndMakeVisible (analyzer);
+    consolePage.addAndMakeVisible (meters);
+    consolePage.addAndMakeVisible (sessionBar);
     sessionBar.onLoadWav = [this] { chooseSessionWav (false); };
-    processorViewport.setScrollBarsShown (true, false);
-    processorViewport.setScrollBarThickness (12);
-    processorViewport.setSingleStepSizes (0, 36);
-    processorViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
-    processorViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, kAccent);
-    processorViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, kTrack);
-    processorViewport.setViewedComponent (&processorContent, false);
-    addAndMakeVisible (processorViewport);
-    processorContent.addAndMakeVisible (chain);
+    consoleViewport.setScrollBarsShown (true, false);
+    consoleViewport.setScrollBarThickness (12);
+    consoleViewport.setSingleStepSizes (0, 36);
+    consoleViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
+    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, kAccent);
+    consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, kTrack);
+    consoleViewport.setViewedComponent (&consolePage, false);
+    addAndMakeVisible (consoleViewport);
+    consolePage.addAndMakeVisible (chain);
     chain.onSelect = [this] (int index) { selectModule (index); };
-    addAndMakeVisible (footer);
+    consolePage.addAndMakeVisible (footer);
 
     for (auto* g : chainGroups)
     {
         auto panel = std::make_unique<ModulePanel> (processor, g, descriptionForGroup (g));
-        processorContent.addChildComponent (*panel);
+        consolePage.addChildComponent (*panel);
         modules.push_back (std::move (panel));
     }
     selectModule (0);
@@ -2956,7 +2961,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         shortcutsButton.border = kCardBorder;
         shortcutsButton.fontSize = 11.5f;
         shortcutsButton.onClick = [this] { processor.showShortcutMenu (shortcutsButton); };
-        addAndMakeVisible (shortcutsButton);
+        consolePage.addAndMakeVisible (shortcutsButton);
 
         superstarButton.setButtonText ("I'm a Superstar");
         superstarButton.setClickingTogglesState (true);
@@ -2967,7 +2972,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
             updateSuperstarView();
         };
         superstarButton.setEnabled (false);
-        addAndMakeVisible (superstarButton);
+        consolePage.addAndMakeVisible (superstarButton);
 
         superstarMix.setTitle ("Superstar Dry/Wet");
         superstarMix.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -2992,7 +2997,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     calModal.onStop   = [this] { startStopCalibration(); };
     calModal.onCancel = [this] { cancelGuidedCalibration(); };
     addChildComponent (calModal);
-    calModal.toFront (false);
+    calModal.setAlwaysOnTop (true);
 
     if (auto r = processor.getLatestResult())
         if (r->valid)
@@ -3027,7 +3032,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
 
     setLookAndFeel (&lnf);
     setResizable (true, true);
-    setResizeLimits (800, 1000, 1400, 1300);
+    setResizeLimits (800, 720, 1400, 1300);
     setSize (880, 1128);
     timerCallback();
     startTimerHz (30);
@@ -3883,6 +3888,16 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     superstarButton.setToggleState (showingSuperstar, juce::dontSendNotification);
     superstarButton.setButtonText (showingSuperstar ? "Back to speaking" : "I'm a Superstar");
     superstarMix.setVisible (showingSuperstar);
+    juce::Component& controls = showingSuperstar ? static_cast<juce::Component&> (*this) : consolePage;
+    if (superstarButton.getParentComponent() != &controls)
+    {
+        controls.addAndMakeVisible (superstarButton);
+        if (muteMicAttachment != nullptr)
+        {
+            controls.addAndMakeVisible (muteMicButton);
+            controls.addAndMakeVisible (micStatusLabel);
+        }
+    }
     muteMicButton.setVisible (muteMicAttachment != nullptr);
     shortcutsButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
     referenceUnavailable.setVisible (! showingSuperstar && ! referenceButton.isEnabled());
@@ -3892,7 +3907,7 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     analyzer.setVisible (! showingSuperstar);
     sessionBar.setVisible (! showingSuperstar);
     meters.setVisible (! showingSuperstar);
-    processorViewport.setVisible (! showingSuperstar);
+    consoleViewport.setVisible (! showingSuperstar);
     footer.setVisible (! showingSuperstar);
     resized();
     repaint();
@@ -3950,8 +3965,12 @@ void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
     }
 
     g.fillAll (kBg);
+}
+
+void MicForgeAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
+{
     const auto header = juce::Rectangle<float> (14.0f, 10.0f, (float) getWidth() - 28.0f,
-                                               muteMicAttachment != nullptr ? 98.0f : 76.0f);
+                                               owner.muteMicAttachment != nullptr ? 98.0f : 76.0f);
     g.setColour (kCard);
     g.fillRoundedRectangle (header, kCardRadius);
     const auto logoGlow = juce::Point<float> (46.0f, 37.0f);
@@ -3987,17 +4006,47 @@ void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
 
 void MicForgeAudioProcessorEditor::resized()
 {
-    auto area = getLocalBounds();
+    const auto window = getLocalBounds();
+    calModal.setBounds (window);
+
+    constexpr int sessionHeight = 96, analyzerHeight = 370, meterHeight = 58, bannerHeight = 66;
+    constexpr int gap = 10, bottomPadding = 8, minProcessorHeight = 368, footerHeight = 34;
+    const int headerHeight = muteMicAttachment != nullptr ? 120 : 98;
+    const bool hasBanner = processor.supportsSuperstar();
+    const int fixedHeight = headerHeight + sessionHeight + meterHeight + 3 * gap
+                            + (hasBanner ? bannerHeight + gap : 0) + bottomPadding + footerHeight;
+    const int minimumHeight = fixedHeight + analyzerHeight + minProcessorHeight;
+    const int pageHeight = juce::jmax (minimumHeight, window.getHeight());
+
+    if (! showingSuperstar)
+    {
+        const int scrollY = consoleViewport.getViewPositionY();
+        const int gutter = pageHeight > window.getHeight() ? consoleViewport.getScrollBarThickness() : 0;
+        consoleViewport.setBounds (window);
+        consolePage.setSize (juce::jmax (0, window.getWidth() - gutter), pageHeight);
+        consoleViewport.setViewPosition (0, juce::jlimit (0, pageHeight - window.getHeight(), scrollY));
+    }
+
+    auto area = showingSuperstar ? window : consolePage.getLocalBounds();
+    const int width = area.getWidth();
 
     // header buttons
     const int topY = 21, btnH = 39;
     const int micRowY = showingSuperstar ? 24 : 70;
     muteMicButton.setBounds (24, micRowY, micStatus.action.isEmpty() ? 104 : 180, 28);
-    shortcutsButton.setBounds (getWidth() - 180, micRowY, 156, 28);
-    const int statusRight = showingSuperstar ? getWidth() - 24 : shortcutsButton.getX() - 10;
+    shortcutsButton.setBounds (width - 180, micRowY, 156, 28);
+    const int statusRight = showingSuperstar ? width - 24 : shortcutsButton.getX() - 10;
     micStatusLabel.setBounds (muteMicButton.getRight() + 12, micRowY,
                               juce::jmax (0, statusRight - muteMicButton.getRight() - 12), 28);
-    int right = getWidth() - 24;
+    if (showingSuperstar)
+    {
+        const auto card = superstarCardBounds (window);
+        superstarMix.setBounds (card.reduced (48, 0).withY (card.getY() + 310).withHeight (38));
+        superstarButton.setBounds (card.getCentreX() - 106, card.getBottom() + 18, 212, 43);
+        return;
+    }
+
+    int right = width - 24;
     calibrateButton.setBounds (right - 112, topY, 112, btnH);
     right -= 112 + 8;
     recalibrateButton.setBounds (right - 96, topY, 96, btnH);
@@ -4010,23 +4059,14 @@ void MicForgeAudioProcessorEditor::resized()
     helpButton.setBounds (right - 52, topY, 52, btnH);
     right -= 52 + 8;
     presetButton.setBounds (right - 76, topY, 76, btnH);
-    const auto superstarCard = superstarCardBounds (area);
-    superstarMix.setBounds (superstarCard.reduced (48, 0).withY (superstarCard.getY() + 310).withHeight (38));
-
-    area.removeFromTop (muteMicAttachment != nullptr ? 114 : 92);
-    footer.setBounds (area.removeFromBottom (34));
+    area.removeFromTop (headerHeight);
+    footer.setBounds (area.removeFromBottom (footerHeight));
     area.reduce (14, 0);
-    area.removeFromTop (6);
 
     // Flow, top to bottom: record (session bar) -> see (input analyzer + meters) -> adjust (chain).
-    sessionBar.setBounds (area.removeFromTop (96));
-    area.removeFromTop (10);
-    constexpr int analyzerHeight = 306, meterHeight = 58, bannerHeight = 66;
-    constexpr int gap = 10, bottomPadding = 8, minProcessorHeight = 368;
-    const bool hasBanner = processor.supportsSuperstar();
-    const int spaceAfterGraph = meterHeight + 2 * gap + (hasBanner ? bannerHeight + gap : 0) + bottomPadding;
-    const int extraGraphHeight = juce::jlimit (0, 112,
-        area.getHeight() - analyzerHeight - spaceAfterGraph - minProcessorHeight);
+    sessionBar.setBounds (area.removeFromTop (sessionHeight));
+    area.removeFromTop (gap);
+    const int extraGraphHeight = juce::jmin (112, pageHeight - minimumHeight);
     analyzer.setBounds (area.removeFromTop (analyzerHeight + extraGraphHeight));
     area.removeFromTop (gap);
     meters.setBounds (area.removeFromTop (meterHeight));
@@ -4034,29 +4074,14 @@ void MicForgeAudioProcessorEditor::resized()
 
     if (hasBanner)
     {
-        const auto banner = area.removeFromTop (bannerHeight);
-        superstarButton.setBounds (showingSuperstar
-            ? juce::Rectangle<int> (superstarCard.getCentreX() - 106, superstarCard.getBottom() + 18, 212, 43)
-            : banner);
+        superstarButton.setBounds (area.removeFromTop (bannerHeight));
         area.removeFromTop (gap);
     }
 
     area.removeFromBottom (bottomPadding);
-    const int scrollY = processorViewport.getViewPositionY();
-    const int contentHeight = juce::jmax (minProcessorHeight, area.getHeight());
-    const bool needsScrollbar = contentHeight > area.getHeight();
-    const int scrollGutter = needsScrollbar ? processorViewport.getScrollBarThickness() : 0;
-    processorViewport.setBounds (area);
-    processorContent.setSize (juce::jmax (0, area.getWidth() - scrollGutter), contentHeight);
-    processorViewport.setViewPosition (0, juce::jlimit (0, contentHeight - area.getHeight(), scrollY));
-
-    auto bottom = processorContent.getLocalBounds();
-    if (needsScrollbar) bottom.removeFromRight (6);
-    chain.setBounds (bottom.removeFromLeft (204));
-    bottom.removeFromLeft (12);
+    chain.setBounds (area.removeFromLeft (204));
+    area.removeFromLeft (12);
     for (auto& m : modules)
-        m->setBounds (bottom);
-
-    calModal.setBounds (getLocalBounds());
+        m->setBounds (area);
 }
 

@@ -444,9 +444,21 @@ private:
     void captureReferenceSource();
     void showReferenceStatus (juce::String text, double durationMs = 8000.0);
 
+    class ConsolePage : public juce::Component
+    {
+    public:
+        explicit ConsolePage (MicForgeAudioProcessorEditor& editor) : owner (editor) {}
+        void paint (juce::Graphics&) override;
+
+    private:
+        MicForgeAudioProcessorEditor& owner;
+    };
+
     MicForgeAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
     juce::TooltipWindow tooltips;
+    ConsolePage consolePage { *this };
+    juce::Viewport consoleViewport { "MicForge controls" };
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
     ConsoleButton muteMicButton, shortcutsButton;
     juce::Label micStatusLabel;
@@ -470,8 +482,6 @@ private:
     AnalyzerCard analyzer;
     MeterCard meters;
     SessionBar sessionBar;
-    juce::Component processorContent;
-    juce::Viewport processorViewport { "Processing controls" };
     ChainCard chain;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;

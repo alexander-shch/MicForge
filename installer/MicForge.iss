@@ -10,6 +10,9 @@
 #ifndef CableDir
   #error CableDir is required
 #endif
+#ifndef Vst3Setup
+  #error Vst3Setup is required
+#endif
 
 [Setup]
 AppId={{9747C7EC-706D-4D2F-8384-49572CF19728}
@@ -34,10 +37,12 @@ InfoBeforeFile=VBCableNotice.txt
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "startup"; Description: "Start MicForge in the notification area when I sign in"
+Name: "vst3"; Description: "Install MicForge VST3 for compatible audio apps (requires administrator approval)"; Flags: unchecked
 Name: "vbcable"; Description: "Install VB-CABLE by VB-Audio (requires administrator approval)"; Check: NeedsCable
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "MicForge.exe"; Flags: ignoreversion
+Source: "{#Vst3Setup}"; DestDir: "{tmp}"; DestName: "MicForgeVST3Setup.exe"; Tasks: vst3; Flags: deleteafterinstall
 Source: "{#CableDir}\*"; DestDir: "{tmp}\MicForgeVBCable"; Tasks: vbcable; Flags: recursesubdirs createallsubdirs deleteafterinstall
 
 [Icons]
@@ -116,7 +121,26 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('vbcable') and NeedsCable then
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  if WizardIsTaskSelected('vst3') then
+  begin
+    if not ShellExec('runas', ExpandConstant('{tmp}\MicForgeVST3Setup.exe'),
+         '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', ExpandConstant('{tmp}'),
+         SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      Log('Could not start VST3 setup: ' + IntToStr(ResultCode));
+      SuppressibleMsgBox('VST3 setup could not start or administrator approval was cancelled. Run MicForge Setup again to install the VST3.', mbInformation, MB_OK, IDOK);
+    end
+    else if ResultCode <> 0 then
+    begin
+      Log('VST3 setup exited with code ' + IntToStr(ResultCode));
+      SuppressibleMsgBox('The VST3 could not be installed. Close any audio apps using MicForge and run Setup again.', mbInformation, MB_OK, IDOK);
+    end;
+  end;
+
+  if WizardIsTaskSelected('vbcable') and NeedsCable then
   begin
     if ShellExec('runas', ExpandConstant('{tmp}\MicForgeVBCable\VBCABLE_Setup_x64.exe'),
                  '-i -h', ExpandConstant('{tmp}\MicForgeVBCable'), SW_SHOWNORMAL,
