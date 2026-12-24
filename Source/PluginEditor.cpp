@@ -132,8 +132,8 @@ float textW (const juce::Font& f, const juce::String& s)
 
 juce::String formatMeterDb (float db)
 {
-    if (db <= -90.0f) return "-inf dB";
-    return juce::String (db, 1) + " dB";
+    if (db <= -90.0f) return "< -90 dBFS";
+    return juce::String (db, 1) + " dBFS";
 }
 
 juce::String formatSeconds (double seconds)
@@ -547,6 +547,54 @@ void CardComponent::paint (juce::Graphics& g)
     g.fillRoundedRectangle (b, kCardRadius);
     g.setColour (kCardBorder);
     g.drawRoundedRectangle (b, kCardRadius, 1.0f);
+}
+
+DisclosureButton::DisclosureButton (const juce::String& title, const juce::String& summary)
+    : juce::TextButton (title), collapsedSummary (summary)
+{
+    setClickingTogglesState (true);
+    setWantsKeyboardFocus (true);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setDescription (summary);
+}
+
+void DisclosureButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto box = getLocalBounds().toFloat().reduced (0.5f);
+    const bool expanded = getToggleState();
+    const bool focused = hasKeyboardFocus (false);
+    g.setColour (down ? kInset : (highlighted || expanded ? kControl : kCard));
+    g.fillRoundedRectangle (box, 13.0f);
+    g.setColour (focused ? kAccent : kCardBorder);
+    g.drawRoundedRectangle (box, 13.0f, focused ? 1.5f : 1.0f);
+
+    auto content = getLocalBounds().reduced (15, 0);
+    const auto icon = content.removeFromLeft (24).toFloat().withSizeKeepingCentre (9.0f, 9.0f);
+    juce::Path chevron;
+    if (expanded)
+    {
+        chevron.startNewSubPath (icon.getX(), icon.getCentreY() - 2.0f);
+        chevron.lineTo (icon.getCentreX(), icon.getCentreY() + 2.0f);
+        chevron.lineTo (icon.getRight(), icon.getCentreY() - 2.0f);
+    }
+    else
+    {
+        chevron.startNewSubPath (icon.getCentreX() - 2.0f, icon.getY());
+        chevron.lineTo (icon.getCentreX() + 2.0f, icon.getCentreY());
+        chevron.lineTo (icon.getCentreX() - 2.0f, icon.getBottom());
+    }
+    g.setColour (expanded ? kAccentLight : kTextDim);
+    g.strokePath (chevron, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
+    g.setColour (kText);
+    g.setFont (uiFont (15.0f, true));
+    g.drawText (getButtonText(), content.removeFromLeft (184), juce::Justification::centredLeft);
+    if (! expanded)
+    {
+        g.setColour (kTextDim);
+        g.setFont (uiFont (12.0f));
+        g.drawFittedText (collapsedSummary, content, juce::Justification::centredRight, 1);
+    }
 }
 
 //==============================================================================
@@ -1294,19 +1342,12 @@ void AnalyzerCard::paint (juce::Graphics& g)
         g.drawFittedText (guided.message, regionX, statsTop + 16, regionR - regionX, 38,
                           juce::Justification::topLeft, 2);
     }
-    else
+    else if (result != nullptr && result->valid && result->hasMeasuredLevels)
     {
-        juce::String noise = "-", speech = "-", snr = "-";
-        if (result != nullptr && result->valid)
-        {
-            noise = juce::String (result->noiseFloorDb, 1);
-            speech = juce::String (result->speechLevelDb, 1);
-            snr = juce::String (result->snrDb, 1);
-        }
         struct Stat { const char* label; juce::String value; const char* unit; };
-        const Stat stats[3] = { { "NOISE FLOOR", noise, "dBFS" },
-                                { "SPEECH LEVEL", speech, "dBFS" },
-                                { "SNR", snr, "dB" } };
+        const Stat stats[3] = { { "CAPTURED ROOM NOISE", juce::String (result->noiseFloorDb, 1), "dBFS" },
+                                { "CAPTURED SPEECH", juce::String (result->speechLevelDb, 1), "dBFS" },
+                                { "CALIBRATION SNR", juce::String (result->snrDb, 1), "dB" } };
 
         const auto lblFont = capsFont (9.5f);
         const auto valFont = numFont (19.0f, true);
@@ -1333,6 +1374,15 @@ void AnalyzerCard::paint (juce::Graphics& g)
                 g.fillRect (x + colW - 12, statsTop + 4, 1, 42);
             }
         }
+    }
+    else
+    {
+        g.setFont (uiFont (12.0f));
+        g.setColour (kTextDim);
+        const auto hint = result != nullptr && result->valid
+            ? "This saved calibration has no room noise or speech readings."
+            : "Calibrate to measure room noise and speech.";
+        g.drawText (hint, regionX, statsTop, regionR - regionX, statsH, juce::Justification::centredLeft);
     }
 
 }
@@ -1638,12 +1688,13 @@ void SessionBar::paint (juce::Graphics& g)
     }
     else if (hasSession)
     {
-        status = "Session ready (" + formatSeconds (proc.getSessionDurationSeconds()) + " s)" + kDash + "press Play, then toggle Before/After to compare.";
+        status = "Session ready (" + formatSeconds (proc.getSessionDurationSeconds()) + " s)" + kDash
+                 + "press Play, then open Analyze & compare for Before/After.";
         statusCol = kTextDim;
     }
     else
     {
-        status = "Calibrate captures the noise, speech and loud takes" + kDash + "then Play and toggle Before/After to hear the difference.";
+        status = "Calibrate captures a session you can play back and compare.";
         statusCol = kTextDim;
     }
 
@@ -1653,6 +1704,12 @@ void SessionBar::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+MeterCard::MeterCard()
+{
+    setTooltip ("Input and output show peak levels. Peak reduction sums the compressor, de-esser and limiter. "
+                "See the gate's reduction in Dynamics.");
+}
+
 void MeterCard::setState (float inDbIn, float outDbIn, float grDbIn)
 {
     const float inC = juce::jlimit (-120.0f, 12.0f, inDbIn);
@@ -1669,7 +1726,7 @@ void MeterCard::paint (juce::Graphics& g)
     CardComponent::paint (g);
     const int colW = (getWidth() - 20) / 3;
     struct M { const char* label; float value; bool isGr; };
-    const M ms[3] = { { "INPUT", inDb, false }, { "OUTPUT", outDb, false }, { "GAIN REDUCTION", grDb, true } };
+    const M ms[3] = { { "INPUT", inDb, false }, { "OUTPUT", outDb, false }, { "PEAK REDUCTION", grDb, true } };
 
     for (int i = 0; i < 3; ++i)
     {
@@ -2146,6 +2203,197 @@ void VisualEq::timerCallback()
     if (current != lastValues) { lastValues = current; repaint(); }
 }
 
+CompressorCurve::CompressorCurve (MicForgeAudioProcessor& processor) : proc (processor)
+{
+    setTitle ("Compressor input and output preview");
+    setInterceptsMouseClicks (false, false);
+    refresh();
+    startTimerHz (20);
+}
+
+void CompressorCurve::timerCallback()
+{
+    if (isShowing())
+        refresh();
+}
+
+float CompressorCurve::reductionAt (float input) const
+{
+    return params.compEnabled
+        ? Compressor::targetReductionDb (input - params.compThresholdDb, 1.0f - 1.0f / params.compRatio,
+                                          params.compKneeDb, params.compMaxReductionDb)
+        : 0.0f;
+}
+
+void CompressorCurve::refresh()
+{
+    const auto next = proc.getDisplayedChainParams();
+    if (hasParams && next.compEnabled == params.compEnabled
+        && next.compThresholdDb == params.compThresholdDb && next.compRatio == params.compRatio
+        && next.compKneeDb == params.compKneeDb && next.compMaxReductionDb == params.compMaxReductionDb
+        && next.compMakeupDb == params.compMakeupDb)
+        return;
+
+    params = next;
+    hasParams = true;
+    const auto describeLevel = [this] (float input)
+    {
+        return juce::String (input, 1) + " dBFS in, "
+             + juce::String (input - reductionAt (input) + makeupGain(), 1) + " dBFS out.";
+    };
+    setDescription (params.compEnabled ? "Steady levels with " + juce::String (makeupGain(), 1)
+                       + " dB of makeup gain. Quiet example: " + describeLevel (params.compThresholdDb - 8.0f)
+                       + " Loud example: " + describeLevel (params.compThresholdDb + 8.0f)
+                                     : "The compressor is off, so the input level stays the same.");
+    repaint();
+}
+
+void CompressorCurve::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds();
+    const auto viewing = bounds.toFloat();
+    g.setColour (kInset);
+    g.fillRoundedRectangle (viewing.reduced (0.5f), 12.0f);
+    g.setColour (kInsetBorder);
+    g.drawRoundedRectangle (viewing.reduced (0.5f), 12.0f, 1.0f);
+
+    auto content = bounds.reduced (14, 10);
+    auto title = content.removeFromTop (22);
+    g.setColour (kText);
+    g.setFont (uiFont (13.5f, true));
+    g.drawText ("What the compressor does", title, juce::Justification::centredLeft);
+    g.setColour (kAccentLight);
+    g.drawText (juce::String (params.compRatio, 1) + ":1", title, juce::Justification::centredRight);
+
+    const juce::Colour outputColour (0xff62d9c2);
+    constexpr float dashes[] { 4.0f, 4.0f };
+    const float makeupDb = makeupGain();
+    const bool showMakeup = makeupDb > 0.0f;
+    auto legend = content.removeFromTop (19);
+    const auto legendItem = [&] (const juce::String& text, int width, juce::Colour colour, bool dashed = false)
+    {
+        auto item = legend.removeFromLeft (width);
+        const auto line = item.removeFromLeft (18);
+        const juce::Line<float> key ((float) line.getX(), (float) line.getCentreY(),
+                                     (float) line.getRight() - 3.0f, (float) line.getCentreY());
+        g.setColour (colour);
+        if (dashed) g.drawDashedLine (key, dashes, 2, 1.2f);
+        else        g.drawLine (key, 2.0f);
+        g.setColour (kTextDim);
+        g.setFont (uiFont (11.0f));
+        g.drawText (text, item, juce::Justification::centredLeft);
+    };
+    legendItem ("Original input", 100, kTextMuted, true);
+    if (params.compEnabled)
+        legendItem (showMakeup ? "Before makeup" : "Compressor output", 125, kAccentLight);
+    if (showMakeup)
+        legendItem ("Final output", 100, outputColour);
+
+    auto example = content.removeFromRight (190).withTrimmedLeft (12);
+    const auto drawExample = [&] (const juce::String& label, float input)
+    {
+        const float delta = makeupDb - reductionAt (input);
+        g.setColour (kTextDim);
+        g.setFont (uiFont (11.0f));
+        g.drawText (label, example.removeFromTop (16), juce::Justification::centredLeft);
+        g.setColour (showMakeup ? outputColour : kText);
+        g.setFont (uiFont (15.0f, true));
+        g.drawText (juce::String (input, 1) + " to " + juce::String (input + delta, 1) + " dBFS",
+                    example.removeFromTop (23), juce::Justification::centredLeft);
+        g.setColour (kTextSoft);
+        g.setFont (uiFont (11.5f));
+        const auto change = std::abs (delta) < 0.05f ? juce::String ("Same level as input")
+            : juce::String (std::abs (delta), 1) + (delta > 0.0f ? " dB louder than input" : " dB quieter than input");
+        g.drawText (change, example.removeFromTop (16), juce::Justification::centredLeft);
+    };
+    drawExample ("8 dB below the threshold", params.compThresholdDb - 8.0f);
+    example.removeFromTop (6);
+    drawExample ("8 dB above the threshold", params.compThresholdDb + 8.0f);
+    g.setColour (kTextDim);
+    g.setFont (uiFont (11.0f));
+    const auto makeupLabel = params.compEnabled ? "Makeup adds " + juce::String (makeupDb, 1) + " dB"
+                                                : juce::String ("Compressor is off");
+    g.drawText (makeupLabel, example.removeFromTop (20), juce::Justification::centredLeft);
+    g.drawText ("Steady levels, compressor only", example.removeFromTop (16), juce::Justification::centredLeft);
+
+    content.removeFromRight (8);
+    auto outputCaption = content.removeFromTop (17);
+    auto inputCaption = content.removeFromBottom (18);
+    content.removeFromBottom (15);
+    content.removeFromLeft (26);
+    content.removeFromRight (10);
+    if (content.isEmpty()) return;
+
+    g.setColour (kTextDim);
+    g.drawText ("Output (dBFS)", outputCaption, juce::Justification::centredLeft);
+    g.drawText ("Input (dBFS)", inputCaption, juce::Justification::centred);
+    const auto plot = content.toFloat();
+    const auto point = [plot] (float in, float out)
+    {
+        return juce::Point<float> { plot.getX() + (in + 72.0f) * plot.getWidth() / 84.0f,
+                                    plot.getBottom() - (out + 72.0f) * plot.getHeight() / 108.0f };
+    };
+
+    for (const int tick : { -72, -48, -24, 0, 12 })
+    {
+        const auto p = point ((float) tick, 0.0f);
+        const auto label = tick > 0 ? "+" + juce::String (tick) : juce::String (tick);
+        g.setColour (kTrack);
+        g.drawVerticalLine ((int) p.x, plot.getY(), plot.getBottom());
+        g.setColour (kTextDim);
+        g.drawText (label, (int) p.x - 12, (int) plot.getBottom() + 1, 24, 14,
+                    juce::Justification::centred, false);
+    }
+    for (const int tick : { -72, -48, -24, 0, 24 })
+    {
+        const auto p = point (0.0f, (float) tick);
+        g.setColour (kTrack);
+        g.drawHorizontalLine ((int) p.y, plot.getX(), plot.getRight());
+        g.setColour (kTextDim);
+        g.drawText (tick > 0 ? "+" + juce::String (tick) : juce::String (tick),
+                    (int) plot.getX() - 26, (int) p.y - 7, 22, 14, juce::Justification::centredRight, false);
+    }
+
+    g.setColour (kTextMuted);
+    g.drawDashedLine ({ point (-72.0f, -72.0f), point (12.0f, 12.0f) }, dashes, 2, 1.3f);
+
+    if (params.compEnabled)
+    {
+        const float thresholdX = point (params.compThresholdDb, 0.0f).x;
+        g.setColour (kAccentLight.withAlpha (0.46f));
+        g.drawDashedLine ({ thresholdX, plot.getY(), thresholdX, plot.getBottom() }, dashes, 2, 1.0f);
+        g.setColour (kAccentLight);
+        g.drawText ("Threshold", juce::roundToInt (thresholdX) - 30, (int) plot.getY(), 60, 14,
+                    juce::Justification::centred, false);
+
+        juce::Path response;
+        juce::Path finalOutput;
+        response.startNewSubPath (point (-72.0f, -72.0f));
+        finalOutput.startNewSubPath (point (-72.0f, -72.0f + makeupDb));
+        for (int step = 1; step <= 168; ++step)
+        {
+            const float input = -72.0f + (float) step * 0.5f;
+            const float compressed = input - reductionAt (input);
+            response.lineTo (point (input, compressed));
+            finalOutput.lineTo (point (input, compressed + makeupDb));
+        }
+        g.setColour (kAccentLight);
+        g.strokePath (response, juce::PathStrokeType (2.5f));
+        if (showMakeup)
+        {
+            g.setColour (outputColour);
+            g.strokePath (finalOutput, juce::PathStrokeType (2.5f));
+        }
+        for (const float offset : { -8.0f, 8.0f })
+        {
+            const float input = params.compThresholdDb + offset;
+            const auto output = point (input, input - reductionAt (input) + makeupDb);
+            g.drawLine ({ point (input, input), output }, 1.0f);
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (output));
+        }
+    }
+}
+
 ModulePanel::ModulePanel (MicForgeAudioProcessor& proc, const juce::String& groupName,
                           const juce::String& desc)
     : group (groupName), description (desc)
@@ -2166,6 +2414,11 @@ ModulePanel::ModulePanel (MicForgeAudioProcessor& proc, const juce::String& grou
         visualEq = std::make_unique<VisualEq> (proc);
         addAndMakeVisible (*visualEq);
         return;
+    }
+    if (group == "Compressor")
+    {
+        compressorCurve = std::make_unique<CompressorCurve> (proc);
+        addAndMakeVisible (*compressorCurve);
     }
     auto& apvts = proc.getAPVTS();
     for (const auto& pi : getParamTable())
@@ -2226,8 +2479,12 @@ void ModulePanel::resized()
     if (n == 0) return;
     const int rows = (n + cols - 1) / cols;
 
-    const auto area = juce::Rectangle<float> (10.0f, 124.0f, (float) getWidth() - 20.0f,
-                                              (float) getHeight() - 124.0f - 28.0f);
+    auto area = getLocalBounds().withTrimmedTop (124).withTrimmedBottom (28).reduced (10, 0);
+    if (compressorCurve)
+    {
+        compressorCurve->setBounds (area.removeFromTop (CompressorCurve::height).reduced (8, 0));
+        area.removeFromTop (12);
+    }
     const float cellW = std::min (area.getWidth() / (float) cols, 215.0f);
     const float gridW = cellW * (float) cols;
     const float left = area.getX() + (area.getWidth() - gridW) * 0.5f;
@@ -2931,6 +3188,19 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     consolePage.addAndMakeVisible (analyzer);
     consolePage.addAndMakeVisible (meters);
     consolePage.addAndMakeVisible (sessionBar);
+    consolePage.addAndMakeVisible (analysisHeader);
+    consolePage.addAndMakeVisible (processingHeader);
+    analysisHeader.onClick = [this]
+    {
+        setAnalysisExpanded (analysisHeader.getToggleState());
+        if (analysisHeader.getToggleState()) revealPanel (analysisHeader, 160);
+    };
+    processingHeader.onClick = [this]
+    {
+        updatePanelVisibility();
+        resized();
+        if (processingHeader.getToggleState()) revealPanel (processingHeader, 170);
+    };
     sessionBar.onLoadWav = [this] { chooseSessionWav (false); };
     consoleViewport.setScrollBarsShown (true, false);
     consoleViewport.setScrollBarThickness (12);
@@ -2950,7 +3220,8 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         consolePage.addChildComponent (*panel);
         modules.push_back (std::move (panel));
     }
-    selectModule (0);
+    chain.setSelected (selectedModule);
+    updatePanelVisibility();
 
     if (p.supportsSuperstar())
     {
@@ -3028,12 +3299,13 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
 
     beforeState = processor.getAPVTS().getRawParameterValue (pid::compareDry)->load() > 0.5f;
     analyzer.setCompareBefore (beforeState);
+    if (beforeState) setAnalysisExpanded (true);
     paramSignature = computeParameterSignature (processor);
 
     setLookAndFeel (&lnf);
     setResizable (true, true);
-    setResizeLimits (800, 720, 1400, 1300);
-    setSize (880, 1128);
+    setResizeLimits (800, 640, 1400, 1300);
+    setSize (880, 720);
     timerCallback();
     startTimerHz (30);
 }
@@ -3148,9 +3420,10 @@ void MicForgeAudioProcessorEditor::choosePreset (bool save)
 void MicForgeAudioProcessorEditor::selectModule (int index)
 {
     selectedModule = juce::jlimit (0, (int) modules.size() - 1, index);
-    for (int i = 0; i < (int) modules.size(); ++i)
-        modules[(size_t) i]->setVisible (i == selectedModule);
     chain.setSelected (selectedModule);
+    processingHeader.setToggleState (true, juce::dontSendNotification);
+    updatePanelVisibility();
+    if (getWidth() > 0) resized();
 }
 
 void MicForgeAudioProcessorEditor::setCalibrateIdle()
@@ -3348,6 +3621,7 @@ void MicForgeAudioProcessorEditor::showGuidedRecording()
 
 void MicForgeAudioProcessorEditor::updateCalibrationModal()
 {
+    analysisHeader.setEnabled (calPhase != CalPhase::loudChoice);
     const bool canSkip = (calTake == CalibrationTake::loud)
                          || processor.hasCalibrationTake (calTake);
     const int target = std::max (1, (int) std::round (processor.getCalibrationTargetSeconds (calTake, true)));
@@ -3390,6 +3664,8 @@ void MicForgeAudioProcessorEditor::enterLoudChoice()
     analyzer.setGuided (p);
     setCalibrateLoudChoice();
     updateCalibrationModal();
+    setAnalysisExpanded (true);
+    revealPanel (analysisHeader, analyzer.getHeight());
 }
 
 void MicForgeAudioProcessorEditor::handleGuidedAction (int action)
@@ -3479,6 +3755,11 @@ void MicForgeAudioProcessorEditor::finishGuidedAnalysis()
                                      : juce::String ("analysis failed");
         analyzer.setFailureText ("Calibration failed: " + why);
     }
+    setAnalysisExpanded (true);
+    if (result != nullptr && result->valid)
+        consoleViewport.setViewPosition (0, 0);
+    else
+        revealPanel (analysisHeader, analyzer.getHeight());
     analyzer.refreshReference();
 }
 
@@ -3569,7 +3850,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
     referenceButton.setEnabled (referenceAvailable);
     referenceButton.setTooltip (referenceTip);
     referenceUnavailable.setTooltip (referenceTip);
-    referenceUnavailable.setVisible (! referenceAvailable && ! showingSuperstar);
+    referenceUnavailable.setVisible (! referenceAvailable && analysisHeader.getToggleState() && ! showingSuperstar);
     sessionBar.setLoadEnabled (! calBusy && ! sourceBusy && ! referenceBusy);
     presetButton.setEnabled (! sourceBusy);
     resetButton.setEnabled (! sourceBusy);
@@ -3585,9 +3866,16 @@ void MicForgeAudioProcessorEditor::timerCallback()
             : "Complete mic calibration to unlock Superstar.");
         if (showingSuperstar != processor.isSuperstarEnabled()) updateSuperstarView();
     }
-    recalibrateButton.setEnabled (processor.hasCalibrationTakesForAnalysis() && ! calBusy
+    const bool hasTakes = processor.hasCalibrationTakesForAnalysis();
+    recalibrateButton.setEnabled (hasTakes && ! calBusy
                                   && ! referenceBusy && ! sourceBusy
                                   && (calPhase == CalPhase::idle || calPhase == CalPhase::loudChoice));
+    const bool showRecalibrate = hasTakes && ! showingSuperstar;
+    if (recalibrateButton.isVisible() != showRecalibrate)
+    {
+        recalibrateButton.setVisible (showRecalibrate);
+        resized();
+    }
 
     // Session bar UI (session adoption/render happens on the message thread).
     sessionBar.refresh();
@@ -3715,7 +4003,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
             analyzer.setGuided (GuidedPrompt {});
             finishGuidedAnalysis();
         }
-        else
+        else if (analyzer.isShowing())
         {
             analyzer.tickLive();
         }
@@ -3900,17 +4188,43 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     }
     muteMicButton.setVisible (muteMicAttachment != nullptr);
     shortcutsButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
-    referenceUnavailable.setVisible (! showingSuperstar && ! referenceButton.isEnabled());
-    for (auto* button : { &helpButton, &presetButton, &resetButton, &calibrateButton,
-                          &recalibrateButton, &referenceButton })
+    for (auto* button : { &helpButton, &presetButton, &calibrateButton })
         button->setVisible (! showingSuperstar);
-    analyzer.setVisible (! showingSuperstar);
-    sessionBar.setVisible (! showingSuperstar);
-    meters.setVisible (! showingSuperstar);
+    recalibrateButton.setVisible (! showingSuperstar && processor.hasCalibrationTakesForAnalysis());
     consoleViewport.setVisible (! showingSuperstar);
-    footer.setVisible (! showingSuperstar);
+    updatePanelVisibility();
     resized();
     repaint();
+}
+
+void MicForgeAudioProcessorEditor::updatePanelVisibility()
+{
+    const bool showAnalysis = ! showingSuperstar && analysisHeader.getToggleState();
+    const bool showProcessing = ! showingSuperstar && processingHeader.getToggleState();
+    analyzer.setVisible (showAnalysis);
+    referenceButton.setVisible (showAnalysis);
+    referenceUnavailable.setVisible (showAnalysis && ! referenceButton.isEnabled());
+    resetButton.setVisible (showProcessing);
+    chain.setVisible (showProcessing);
+    for (int i = 0; i < (int) modules.size(); ++i)
+        modules[(size_t) i]->setVisible (showProcessing && i == selectedModule);
+}
+
+void MicForgeAudioProcessorEditor::setAnalysisExpanded (bool expanded)
+{
+    analysisHeader.setToggleState (expanded || calPhase == CalPhase::loudChoice, juce::dontSendNotification);
+    updatePanelVisibility();
+    if (getWidth() > 0) resized();
+}
+
+void MicForgeAudioProcessorEditor::revealPanel (const DisclosureButton& header, int belowHeader)
+{
+    const int viewTop = consoleViewport.getViewPositionY();
+    const int viewHeight = consoleViewport.getHeight();
+    const int requestedBottom = header.getBottom() + belowHeader + 10;
+    if (header.getY() < viewTop || requestedBottom > viewTop + viewHeight)
+        consoleViewport.setViewPosition (0, juce::jmax (0,
+            juce::jmin (header.getY() - 10, requestedBottom - viewHeight)));
 }
 
 void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
@@ -4010,12 +4324,16 @@ void MicForgeAudioProcessorEditor::resized()
     calModal.setBounds (window);
 
     constexpr int sessionHeight = 96, analyzerHeight = 370, meterHeight = 58, bannerHeight = 66;
-    constexpr int gap = 10, bottomPadding = 8, minProcessorHeight = 368, footerHeight = 34;
+    constexpr int gap = 10, sectionHeight = 44, bottomPadding = 8, footerHeight = 34;
     const int headerHeight = muteMicAttachment != nullptr ? 120 : 98;
     const bool hasBanner = processor.supportsSuperstar();
-    const int fixedHeight = headerHeight + sessionHeight + meterHeight + 3 * gap
-                            + (hasBanner ? bannerHeight + gap : 0) + bottomPadding + footerHeight;
-    const int minimumHeight = fixedHeight + analyzerHeight + minProcessorHeight;
+    const bool showAnalysis = analysisHeader.getToggleState();
+    const bool showProcessing = processingHeader.getToggleState() && ! modules.empty();
+    const int processorHeight = showProcessing ? modules[(size_t) selectedModule]->getMinimumHeight() : 0;
+    const int minimumHeight = headerHeight + meterHeight + sessionHeight + 2 * sectionHeight + 4 * gap
+                            + (hasBanner ? bannerHeight + gap : 0)
+                            + (showAnalysis ? analyzerHeight + gap : 0) + processorHeight
+                            + bottomPadding + footerHeight;
     const int pageHeight = juce::jmax (minimumHeight, window.getHeight());
 
     if (! showingSuperstar)
@@ -4049,13 +4367,11 @@ void MicForgeAudioProcessorEditor::resized()
     int right = width - 24;
     calibrateButton.setBounds (right - 112, topY, 112, btnH);
     right -= 112 + 8;
-    recalibrateButton.setBounds (right - 96, topY, 96, btnH);
-    right -= 96 + 8;
-    resetButton.setBounds (right - 72, topY, 72, btnH);
-    right -= 72 + 8;
-    referenceButton.setBounds (right - 112, topY, 112, btnH);
-    referenceUnavailable.setBounds (referenceButton.getBounds());
-    right -= 112 + 8;
+    if (recalibrateButton.isVisible())
+    {
+        recalibrateButton.setBounds (right - 96, topY, 96, btnH);
+        right -= 96 + 8;
+    }
     helpButton.setBounds (right - 52, topY, 52, btnH);
     right -= 52 + 8;
     presetButton.setBounds (right - 76, topY, 76, btnH);
@@ -4063,13 +4379,9 @@ void MicForgeAudioProcessorEditor::resized()
     footer.setBounds (area.removeFromBottom (footerHeight));
     area.reduce (14, 0);
 
-    // Flow, top to bottom: record (session bar) -> see (input analyzer + meters) -> adjust (chain).
-    sessionBar.setBounds (area.removeFromTop (sessionHeight));
-    area.removeFromTop (gap);
-    const int extraGraphHeight = juce::jmin (112, pageHeight - minimumHeight);
-    analyzer.setBounds (area.removeFromTop (analyzerHeight + extraGraphHeight));
-    area.removeFromTop (gap);
     meters.setBounds (area.removeFromTop (meterHeight));
+    area.removeFromTop (gap);
+    sessionBar.setBounds (area.removeFromTop (sessionHeight));
     area.removeFromTop (gap);
 
     if (hasBanner)
@@ -4078,10 +4390,30 @@ void MicForgeAudioProcessorEditor::resized()
         area.removeFromTop (gap);
     }
 
-    area.removeFromBottom (bottomPadding);
-    chain.setBounds (area.removeFromLeft (204));
-    area.removeFromLeft (12);
-    for (auto& m : modules)
-        m->setBounds (area);
+    auto analysisRow = area.removeFromTop (sectionHeight);
+    area.removeFromTop (gap);
+    if (showAnalysis)
+    {
+        referenceButton.setBounds (analysisRow.removeFromRight (128));
+        referenceUnavailable.setBounds (referenceButton.getBounds());
+        analysisRow.removeFromRight (gap);
+        analyzer.setBounds (area.removeFromTop (analyzerHeight));
+        area.removeFromTop (gap);
+    }
+    analysisHeader.setBounds (analysisRow);
+
+    auto processingRow = area.removeFromTop (sectionHeight);
+    area.removeFromTop (gap);
+    if (showProcessing)
+    {
+        resetButton.setBounds (processingRow.removeFromRight (84));
+        processingRow.removeFromRight (gap);
+        auto processors = area.removeFromTop (processorHeight);
+        chain.setBounds (processors.removeFromLeft (204));
+        processors.removeFromLeft (12);
+        for (auto& m : modules)
+            m->setBounds (processors);
+    }
+    processingHeader.setBounds (processingRow);
 }
 

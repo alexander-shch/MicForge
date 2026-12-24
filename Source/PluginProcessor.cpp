@@ -11,6 +11,24 @@ using namespace micforge;
 
 namespace
 {
+bool parseFiniteNumber (const juce::String& text, double& value)
+{
+    std::istringstream input (text.trim().toStdString());
+    input.imbue (std::locale::classic());
+    return (input >> value) && input.eof() && std::isfinite (value);
+}
+
+std::optional<CalibrationLevels> readCalibrationLevels (const juce::ValueTree& state)
+{
+    double noise, speech, snr;
+    if (! parseFiniteNumber (state.getProperty ("calNoiseFloorDb").toString(), noise)
+        || ! parseFiniteNumber (state.getProperty ("calSpeechLevelDb").toString(), speech)
+        || ! parseFiniteNumber (state.getProperty ("calSnrDb").toString(), snr)
+        || noise < -200.0 || noise > 24.0 || speech < -200.0 || speech > 24.0 || snr < 0.0 || snr > 224.0)
+        return std::nullopt;
+    return CalibrationLevels { (float) noise, (float) speech, (float) snr };
+}
+
 void applyEdgeFades (std::vector<float>& samples, double sampleRate, float ms = 6.0f)
 {
     const int n = (int) samples.size();
@@ -709,6 +727,8 @@ void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& r
     {
         const juce::SpinLock::ScopedLockType lock (resultLock);
         latestResult = std::make_shared<CalibrationResult> (result);
+        if (result.valid)
+            savedLevels = CalibrationLevels { result.noiseFloorDb, result.speechLevelDb, result.snrDb };
     }
     calAnalysisReady.store (false);
 }
@@ -2230,6 +2250,23 @@ void MicForgeAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     else
         state.setProperty ("noiseProfile", "", nullptr);
     state.setProperty ("calSummary", savedSummary, nullptr);
+    std::optional<CalibrationLevels> levels;
+    {
+        const juce::SpinLock::ScopedLockType lock (resultLock);
+        levels = savedLevels;
+    }
+    if (hasCalibrationProfile && levels)
+    {
+        state.setProperty ("calNoiseFloorDb", (double) levels->noiseFloorDb, nullptr);
+        state.setProperty ("calSpeechLevelDb", (double) levels->speechLevelDb, nullptr);
+        state.setProperty ("calSnrDb", (double) levels->snrDb, nullptr);
+    }
+    else
+    {
+        state.removeProperty ("calNoiseFloorDb", nullptr);
+        state.removeProperty ("calSpeechLevelDb", nullptr);
+        state.removeProperty ("calSnrDb", nullptr);
+    }
     state.setProperty ("referenceProfile", exportReferenceProfile(), nullptr);
 
     if (auto xml = state.createXml())
@@ -2314,9 +2351,7 @@ bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, j
         double value = parameter->convertFrom0to1 (parameter->getDefaultValue());
         if (element->hasAttribute ("value"))
         {
-            std::istringstream input (element->getStringAttribute ("value").trim().toStdString());
-            input.imbue (std::locale::classic());
-            if (! (input >> value) || ! input.eof() || ! std::isfinite (value))
+            if (! parseFiniteNumber (element->getStringAttribute ("value"), value))
             {
                 error = "The preset contains an invalid value for " + parameter->getName (80) + ".";
                 return false;
@@ -2374,6 +2409,7 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
     {
         const juce::SpinLock::ScopedLockType lock (resultLock);
         latestResult.reset();
+        savedLevels.reset();
     }
 
     if (profileB64.isNotEmpty())
@@ -2393,6 +2429,14 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
             auto rr = std::make_shared<CalibrationResult>();
             rr->valid = true;
             rr->noisePsd = savedNoisePsd;
+            const auto levels = readCalibrationLevels (state);
+            if (levels)
+            {
+                rr->hasMeasuredLevels = true;
+                rr->noiseFloorDb = levels->noiseFloorDb;
+                rr->speechLevelDb = levels->speechLevelDb;
+                rr->snrDb = levels->snrDb;
+            }
             rr->notes.emplace_back ("Calibration profile restored from session state.");
             juce::StringArray lines;
             lines.addLines (summary);
@@ -2400,6 +2444,7 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
                 if (line.trim().isNotEmpty()) rr->notes.push_back (line.trim().toStdString());
             const juce::SpinLock::ScopedLockType lock (resultLock);
             latestResult = rr;
+            savedLevels = levels;
         }
     }
 }

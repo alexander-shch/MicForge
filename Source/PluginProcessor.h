@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "Parameters.h"
@@ -437,6 +438,7 @@ private:
 
     mutable juce::SpinLock resultLock;
     std::shared_ptr<const micforge::CalibrationResult> latestResult;
+    std::optional<micforge::CalibrationLevels> savedLevels;
     juce::String savedSummary;
     std::array<float, 513> savedNoisePsd {};
     bool hasCalibrationProfile = false;

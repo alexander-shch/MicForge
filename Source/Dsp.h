@@ -626,6 +626,17 @@ public:
 
     void reset() noexcept { grDb = 0.0f; inputPeakDb = -120.0f; }
 
+    static float targetReductionDb (float over, float slope, float kneeDb, float maxReduction) noexcept
+    {
+        const float halfKnee = kneeDb * 0.5f;
+        if (kneeDb > 0.0f && over > -halfKnee && over < halfKnee)
+        {
+            const float x = over + halfKnee;
+            return std::min (slope * (x * x) / (2.0f * kneeDb), maxReduction);
+        }
+        return over >= halfKnee ? std::min (slope * over, maxReduction) : 0.0f;
+    }
+
     void setParams (bool en, float thrDb, float ratioIn, float attackMs, float releaseMs,
                     float makeupDb, float kneeDbIn, float maxReductionDb = 120.0f)
     {
@@ -659,18 +670,7 @@ public:
                 peak = std::max (peak, std::abs (buffer.getSample (c, n)));
             blockPeak = std::max (blockPeak, peak);
             const float levelDb = gainToDb (peak);
-            const float over = levelDb - thresholdDb;
-            float targetGr = 0.0f;
-            if (kneeDb > 0.0f && over > -kneeDb * 0.5f && over < kneeDb * 0.5f)
-            {
-                const float x = over + kneeDb * 0.5f;
-                targetGr = slope * (x * x) / (2.0f * kneeDb);
-            }
-            else if (over >= kneeDb * 0.5f)
-            {
-                targetGr = slope * over;
-            }
-            targetGr = std::min (targetGr, maxReduction);
+            const float targetGr = targetReductionDb (levelDb - thresholdDb, slope, kneeDb, maxReduction);
             if (targetGr > grDb) grDb += (targetGr - grDb) * attackCoeff;
             else                 grDb += (targetGr - grDb) * releaseCoeff;
 
