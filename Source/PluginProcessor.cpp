@@ -11,6 +11,24 @@ using namespace micforge;
 
 namespace
 {
+bool parseFiniteNumber (const juce::String& text, double& value)
+{
+    std::istringstream input (text.trim().toStdString());
+    input.imbue (std::locale::classic());
+    return (input >> value) && input.eof() && std::isfinite (value);
+}
+
+std::optional<CalibrationLevels> readCalibrationLevels (const juce::ValueTree& state)
+{
+    double noise, speech, snr;
+    if (! parseFiniteNumber (state.getProperty ("calNoiseFloorDb").toString(), noise)
+        || ! parseFiniteNumber (state.getProperty ("calSpeechLevelDb").toString(), speech)
+        || ! parseFiniteNumber (state.getProperty ("calSnrDb").toString(), snr)
+        || noise < -200.0 || noise > 24.0 || speech < -200.0 || speech > 24.0 || snr < 0.0 || snr > 224.0)
+        return std::nullopt;
+    return CalibrationLevels { (float) noise, (float) speech, (float) snr };
+}
+
 void applyEdgeFades (std::vector<float>& samples, double sampleRate, float ms = 6.0f)
 {
     const int n = (int) samples.size();
@@ -125,13 +143,13 @@ std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampl
     if (n <= 0 || sampleRate <= 0.0)
         return wet;
 
+    constexpr int renderBlock = 512;
     Pipeline pipeline;
-    pipeline.prepare (sampleRate, 1);
+    pipeline.prepare (sampleRate, 1, renderBlock);
     if (hasNoise)
         pipeline.setNoiseProfile (noisePsd);
     const int latency = pipeline.getLatencySamples (params);
 
-    constexpr int renderBlock = 512;
     const int total = n + latency;
     for (int offset = 0; offset < total; offset += renderBlock)
     {
@@ -348,6 +366,7 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     outputGainSmoothed.setCurrentAndTargetValue (dbToGain (rawValue (pid::outputGain)));
 
     gate.prepare (sampleRate, maxCh);
+    gateReleaseLink.prepare (samplesPerBlock);
     denoiser.prepare (sampleRate);
     if (hasCalibrationProfile)
         denoiser.setNoiseProfile (savedNoisePsd);
@@ -709,6 +728,8 @@ void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& r
     {
         const juce::SpinLock::ScopedLockType lock (resultLock);
         latestResult = std::make_shared<CalibrationResult> (result);
+        if (result.valid)
+            savedLevels = CalibrationLevels { result.noiseFloorDb, result.speechLevelDb, result.snrDb };
     }
     calAnalysisReady.store (false);
 }
@@ -1911,7 +1932,8 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     gate.setParams (effective.gateThresholdDb, effective.gateCloseOffsetDb, effective.gateRangeDb,
                     effective.gateAttackMs, effective.gateHoldMs, effective.gateReleaseMs,
                     effective.gateLookaheadMs, effective.gateScFreq, effective.gateEnabled);
-    gate.process (buffer, numSamples);
+    const auto* gateClosing = gateReleaseLink.processGate (gate, buffer, numSamples,
+                                                           effective.gateEnabled && effective.gateRangeDb > 0.0f);
 
     // ---- spectral denoise ----
     denoiser.setParams (rawValue (pid::nrEnabled) > 0.5f,
@@ -1937,8 +1959,8 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         matchedView.setDataToReferTo (matchedBuffer.getArrayOfWritePointers(), numCh, numSamples);
     }
     matchedWasActive = referenceActive;
-    auto processVoice = [numSamples] (juce::AudioBuffer<float>& audio, const ChainParams& p,
-                                       AutoEq& e, Compressor& c, DeEsser& d)
+    auto processVoice = [numSamples, gateClosing] (juce::AudioBuffer<float>& audio, const ChainParams& p,
+                                                    AutoEq& e, Compressor& c, DeEsser& d)
     {
         AutoEq::Settings settings;
         settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
@@ -1947,7 +1969,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         e.process (audio, numSamples, settings);
         c.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
                      p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
-        c.process (audio, numSamples);
+        c.process (audio, numSamples, nullptr, gateClosing);
         d.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio, p.deessMaxReductionDb);
         d.process (audio, numSamples);
     };
@@ -2230,6 +2252,23 @@ void MicForgeAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     else
         state.setProperty ("noiseProfile", "", nullptr);
     state.setProperty ("calSummary", savedSummary, nullptr);
+    std::optional<CalibrationLevels> levels;
+    {
+        const juce::SpinLock::ScopedLockType lock (resultLock);
+        levels = savedLevels;
+    }
+    if (hasCalibrationProfile && levels)
+    {
+        state.setProperty ("calNoiseFloorDb", (double) levels->noiseFloorDb, nullptr);
+        state.setProperty ("calSpeechLevelDb", (double) levels->speechLevelDb, nullptr);
+        state.setProperty ("calSnrDb", (double) levels->snrDb, nullptr);
+    }
+    else
+    {
+        state.removeProperty ("calNoiseFloorDb", nullptr);
+        state.removeProperty ("calSpeechLevelDb", nullptr);
+        state.removeProperty ("calSnrDb", nullptr);
+    }
     state.setProperty ("referenceProfile", exportReferenceProfile(), nullptr);
 
     if (auto xml = state.createXml())
@@ -2314,9 +2353,7 @@ bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, j
         double value = parameter->convertFrom0to1 (parameter->getDefaultValue());
         if (element->hasAttribute ("value"))
         {
-            std::istringstream input (element->getStringAttribute ("value").trim().toStdString());
-            input.imbue (std::locale::classic());
-            if (! (input >> value) || ! input.eof() || ! std::isfinite (value))
+            if (! parseFiniteNumber (element->getStringAttribute ("value"), value))
             {
                 error = "The preset contains an invalid value for " + parameter->getName (80) + ".";
                 return false;
@@ -2374,6 +2411,7 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
     {
         const juce::SpinLock::ScopedLockType lock (resultLock);
         latestResult.reset();
+        savedLevels.reset();
     }
 
     if (profileB64.isNotEmpty())
@@ -2393,6 +2431,14 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
             auto rr = std::make_shared<CalibrationResult>();
             rr->valid = true;
             rr->noisePsd = savedNoisePsd;
+            const auto levels = readCalibrationLevels (state);
+            if (levels)
+            {
+                rr->hasMeasuredLevels = true;
+                rr->noiseFloorDb = levels->noiseFloorDb;
+                rr->speechLevelDb = levels->speechLevelDb;
+                rr->snrDb = levels->snrDb;
+            }
             rr->notes.emplace_back ("Calibration profile restored from session state.");
             juce::StringArray lines;
             lines.addLines (summary);
@@ -2400,6 +2446,7 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
                 if (line.trim().isNotEmpty()) rr->notes.push_back (line.trim().toStdString());
             const juce::SpinLock::ScopedLockType lock (resultLock);
             latestResult = rr;
+            savedLevels = levels;
         }
     }
 }

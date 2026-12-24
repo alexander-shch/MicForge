@@ -119,6 +119,16 @@ public:
     void paint (juce::Graphics& g) override;
 };
 
+class DisclosureButton : public juce::TextButton
+{
+public:
+    DisclosureButton (const juce::String& title, const juce::String& summary);
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    juce::String collapsedSummary;
+};
+
 class SuperstarButton : public juce::TextButton
 {
 public:
@@ -244,9 +254,10 @@ private:
     bool cachedWaveBefore = false;
 };
 
-class MeterCard : public CardComponent
+class MeterCard : public CardComponent, public juce::SettableTooltipClient
 {
 public:
+    MeterCard();
     void setState (float inDb, float outDb, float grDb);
     void paint (juce::Graphics& g) override;
 
@@ -309,6 +320,24 @@ private:
     std::array<float, 22> lastValues {};
 };
 
+class CompressorCurve : public juce::Component, private juce::Timer
+{
+public:
+    explicit CompressorCurve (MicForgeAudioProcessor&);
+    void paint (juce::Graphics&) override;
+    static constexpr int height = 230;
+
+private:
+    void timerCallback() override;
+    void refresh();
+    float reductionAt (float input) const;
+    float makeupGain() const noexcept { return params.compEnabled ? params.compMakeupDb : 0.0f; }
+
+    MicForgeAudioProcessor& proc;
+    micforge::ChainParams params;
+    bool hasParams = false;
+};
+
 class ModulePanel : public CardComponent
 {
 public:
@@ -317,6 +346,7 @@ public:
 
     void resized() override;
     void paint (juce::Graphics& g) override;
+    int getMinimumHeight() const noexcept { return 368 + (compressorCurve ? CompressorCurve::height + 12 : 0); }
 
 private:
     struct Control
@@ -327,6 +357,7 @@ private:
     };
 
     std::unique_ptr<VisualEq> visualEq;
+    std::unique_ptr<CompressorCurve> compressorCurve;
     juce::String group;
     juce::String description;
     juce::String enableParamId;
@@ -438,6 +469,9 @@ private:
     void setCalibrateLoudChoice();
     void setCalibrateAnalyzing();
     void updateSuperstarView();
+    void updatePanelVisibility();
+    void setAnalysisExpanded (bool expanded);
+    void revealPanel (const DisclosureButton&, int belowHeader);
     void updateMicStatus();
     void chooseReference();
     void chooseSessionWav (bool continueToReference);
@@ -482,6 +516,8 @@ private:
     AnalyzerCard analyzer;
     MeterCard meters;
     SessionBar sessionBar;
+    DisclosureButton analysisHeader { "Analyze & compare", "Live graph, Before/After and Reference Match" };
+    DisclosureButton processingHeader { "Sound controls", "Gate, EQ, compressor and more" };
     ChainCard chain;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;

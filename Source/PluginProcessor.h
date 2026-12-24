@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "Parameters.h"
@@ -401,6 +402,7 @@ private:
     std::function<void (juce::Component&)> micRecoveryHandler;
     bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
+    micforge::GateReleaseLink gateReleaseLink;
     micforge::SpectralDenoiser denoiser;
     micforge::AutoEq eq;
     micforge::Compressor compressor;
@@ -437,6 +439,7 @@ private:
 
     mutable juce::SpinLock resultLock;
     std::shared_ptr<const micforge::CalibrationResult> latestResult;
+    std::optional<micforge::CalibrationLevels> savedLevels;
     juce::String savedSummary;
     std::array<float, 513> savedNoisePsd {};
     bool hasCalibrationProfile = false;

@@ -424,6 +424,7 @@ CalibrationResult analyzeCalibration (const float* samples, int numSamples, doub
     }
 
     r.valid = true;
+    r.hasMeasuredLevels = true;
     return r;
 }
 
@@ -1209,6 +1210,7 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     r.peakDb = gainToDb (sessionPeak);
 
     r.valid = true;
+    r.hasMeasuredLevels = true;
     return r;
 }
 

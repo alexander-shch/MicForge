@@ -67,9 +67,15 @@ struct TakeMetrics
     bool clipped = false;
 };
 
+struct CalibrationLevels
+{
+    float noiseFloorDb, speechLevelDb, snrDb;
+};
+
 struct CalibrationResult
 {
     bool valid = false;
+    bool hasMeasuredLevels = false;
     std::string error;
 
     // measured metrics

@@ -3,35 +3,53 @@
 MicForge is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, visual EQ, compressor, de-esser and limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording.
 
 ## Screenshots
-<img width="788" height="990" alt="image" src="https://github.com/user-attachments/assets/4edf30bb-07f1-47d4-a51e-7a29e39e4e6f" />
+
+![MicForge standalone with live meters, session playback, and collapsible analysis and sound controls](docs/screenshots/standalone.png)
+
+<details>
+<summary>Analyzer, Superstar mode, and processor screenshots</summary>
+
+### Analyze & compare
+
+![Expanded analyzer showing Before and After controls, gate and compressor traces, and captured calibration readings](docs/screenshots/analyze-and-compare.png)
 
 ### I'm a Superstar singing mode
-<img width="791" height="995" alt="image" src="https://github.com/user-attachments/assets/5942aa8c-27fc-4dc6-81a8-552b396dd84d" />
+
+![Superstar mode with its singing effects blend slider](docs/screenshots/superstar.png)
 
 ### Gate with lookahead
-<img width="898" height="279" alt="image" src="https://github.com/user-attachments/assets/9918f523-191c-45e8-8bad-ba2e73856383" />
+
+![Gate panel with threshold, range, hold, release, and lookahead controls](docs/screenshots/gate.png)
 
 ### Denoise
-<img width="782" height="288" alt="image" src="https://github.com/user-attachments/assets/cbd03d83-9810-4d0a-af75-cfbdc47ad4ca" />
 
-### 6 Bend EQ with zone definition
-<img width="892" height="279" alt="image" src="https://github.com/user-attachments/assets/5be83135-d6a6-4fed-94bf-fd295ee1f03f" />
+![Denoise panel with the noise reduction amount control](docs/screenshots/denoise.png)
+
+### Visual EQ with frequency zones
+
+![Visual EQ with editable filter points and labeled frequency zones from rumble to air](docs/screenshots/eq.png)
 
 ### Compressor
-<img width="893" height="282" alt="image" src="https://github.com/user-attachments/assets/5151e67b-8bd1-45e5-9291-26195ebe6a2a" />
+
+![Compressor panel comparing the original input, compressed signal, and final output after makeup gain](docs/screenshots/compressor.png)
 
 ### De-Esser
-<img width="895" height="280" alt="image" src="https://github.com/user-attachments/assets/2b05df56-9cb8-4598-bb48-7558577500b9" />
+
+![De-esser panel with frequency, threshold, ratio, and maximum reduction controls](docs/screenshots/de-esser.png)
 
 ### Reverb
-<img width="892" height="280" alt="image" src="https://github.com/user-attachments/assets/b418cc64-e477-4d46-9482-d8b65431a453" />
+
+![Reverb panel with Size and Dry/Wet sliders](docs/screenshots/reverb.png)
 
 ### Limiter
-<img width="899" height="284" alt="image" src="https://github.com/user-attachments/assets/0dcdec02-4dfe-433f-8431-3a92e6048126" />
 
-### Global pre and after input
-<img width="896" height="279" alt="image" src="https://github.com/user-attachments/assets/d07e8a13-05db-48e3-910b-ee30087d2be0" />
+![Limiter panel with the output ceiling control](docs/screenshots/limiter.png)
 
+### Global input and output trim
+
+![Global panel with separate Input Trim and Output Trim controls](docs/screenshots/global.png)
+
+</details>
 
 ## Get started
 

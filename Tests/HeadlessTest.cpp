@@ -82,6 +82,100 @@ static int testGate()
     return (lat == 960 && ratio > 0.85f && maxPreDelta < 0.01f && closesAfterEnable && catchesBriefOpening) ? 0 : 1;
 }
 
+static int testGateRejectsShortClicksBelowThreshold()
+{
+    constexpr double sr = 48000.0;
+    constexpr float threshold = -23.0f;
+    constexpr float range = 57.5f;
+    juce::AudioBuffer<float> input (1, 9600);
+    input.clear();
+    for (const int start : { 960, 2400, 3840, 5280, 6720 })
+        for (int n = 0; n < 24; ++n)
+            input.setSample (0, start + n, sine (sr, n, 3600.0f, 0.45f * std::exp (-0.22f * (float) n)));
+
+    SpeechGate gate;
+    gate.prepare (sr, 1);
+    gate.setParams (threshold, 4.0f, range, 15.0f, 120.0f, 180.0f, 20.0f, 100.0f, true);
+    juce::AudioBuffer<float> output;
+    output.makeCopyOf (input);
+    gate.process (output, output.getNumSamples());
+
+    const float rawPeak = gainToDb (input.getMagnitude (0, 0, input.getNumSamples()));
+    const float detectorPeak = gate.getBlockDetectorPeakDb();
+    const float outputPeak = gainToDb (output.getMagnitude (0, 0, output.getNumSamples()));
+    std::printf ("GATE clicks: input %.1f dBFS, detector %.1f dBFS, output %.1f dBFS at threshold %.1f dBFS\n",
+                 rawPeak, detectorPeak, outputPeak, threshold);
+    return rawPeak > threshold && detectorPeak < threshold && gate.getState() == SpeechGate::State::closed
+        && std::abs (outputPeak - rawPeak + range) < 0.1f ? 0 : 1;
+}
+
+static int testGateLinkedCompressorRelease()
+{
+    constexpr double sr = 48000.0;
+    constexpr int phraseEnd = 24000;
+    constexpr int total = 57600;
+    constexpr int latency = 960 + SpectralDenoiser::fftSize - 1;
+    const auto render = [=] (int blockSize, bool gateEnabled, bool linkEnabled)
+    {
+        SpeechGate gate;
+        gate.prepare (sr, 1);
+        gate.setParams (-33.0f, 4.0f, 48.0f, 10.0f, 120.0f, 180.0f, 20.0f, 100.0f, gateEnabled);
+        GateReleaseLink link;
+        link.prepare (blockSize);
+        SpectralDenoiser denoiser;
+        denoiser.prepare (sr);
+        denoiser.setParams (false, 0.0f);
+        Compressor compressor;
+        compressor.prepare (sr);
+        compressor.setParams (true, -28.0f, 4.0f, 4.0f, 70.0f, 10.0f, 0.0f);
+
+        std::vector<float> output (total);
+        juce::AudioBuffer<float> block (1, blockSize);
+        for (int offset = 0; offset < total; offset += blockSize)
+        {
+            const int count = std::min (blockSize, total - offset);
+            for (int n = 0; n < count; ++n)
+            {
+                const int i = offset + n;
+                const float room = sine (sr, i, 2300.0f, 0.003f);
+                const float speech = i >= 4800 && i < phraseEnd ? sine (sr, i, 330.0f, 0.42f) : 0.0f;
+                block.setSample (0, n, speech + room);
+            }
+            const auto* closing = link.processGate (gate, block, count, gateEnabled && linkEnabled);
+            denoiser.process (block, count);
+            compressor.process (block, count, nullptr, closing);
+            std::copy_n (block.getReadPointer (0), count, output.begin() + offset);
+        }
+        return output;
+    };
+
+    const auto regular = render (512, true, false);
+    const auto linked = render (512, true, true);
+    const auto uneven = render (173, true, true);
+    const auto tailRms = [=] (const std::vector<float>& audio, int offset)
+    {
+        constexpr int length = 1680;
+        double energy = 0.0;
+        for (int n = offset; n < offset + length; ++n)
+            energy += audio[(size_t) n] * audio[(size_t) n];
+        return (float) std::sqrt (energy / length);
+    };
+    const int tail = phraseEnd + latency + 3600;
+    const float tailDifferenceDb = gainToDb (tailRms (linked, tail)) - gainToDb (tailRms (regular, tail));
+    const int closed = phraseEnd + latency + 26400;
+    const float closedDifferenceDb = gainToDb (tailRms (linked, closed)) - gainToDb (tailRms (regular, closed));
+    const bool speechUnchanged = std::equal (linked.begin(), linked.begin() + phraseEnd + latency, regular.begin());
+    const bool sameAtOtherBlockSize = std::equal (linked.begin(), linked.end(), uneven.begin(),
+        [] (float a, float b) { return std::abs (a - b) < 1.0e-6f; });
+    const bool bypassUnchanged = render (512, false, true) == render (512, false, false);
+
+    std::printf ("GATE/COMP release: pause %.2f dB, after close %.2f dB, speech=%d block parity=%d bypass=%d\n",
+                 tailDifferenceDb, closedDifferenceDb, (int) speechUnchanged,
+                 (int) sameAtOtherBlockSize, (int) bypassUnchanged);
+    return tailDifferenceDb < -1.0f && std::abs (closedDifferenceDb) < 0.15f
+        && speechUnchanged && sameAtOtherBlockSize && bypassUnchanged ? 0 : 1;
+}
+
 static int testDenoiseReconstruction()
 {
     const double sr = 48000.0;
@@ -529,6 +623,8 @@ int main()
     int fails = 0;
     fails += testStandaloneRouting();
     fails += testGate();
+    fails += testGateRejectsShortClicksBelowThreshold();
+    fails += testGateLinkedCompressorRelease();
     fails += testDenoiseReconstruction();
     fails += testStereoDenoise();
     fails += testReferenceMatch();

@@ -10,15 +10,17 @@ For Discord and other Windows apps that select a microphone device, see
 1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
 2. Set your microphone to a comfortable recording level and avoid clipping. The Windows standalone app connects your devices automatically and shows the microphone name to select in your receiving app.
 3. Press **Calibrate** to start the guided calibration. First record **room noise** for about 4 seconds. Stay quiet and keep the same mic gain you'll use for speech. Then read the **normal speech** script at your own pace, 15–30 cm from the mic, and click **Done** when finished. The speech recording stops automatically at 30 seconds. Finally, capture the optional **loud take** for about 5 seconds or choose **Skip Loud**. You can also choose **Retake Noise** or **Retake Speech** at this step.
-4. Once analysis finishes, use **Play** in Session and switch **Before** and **After** to hear the result. Select a processor in Processing Chain to adjust it. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
+4. Once analysis finishes, press **Play** in Session and switch **Before** and **After** in **Analyze & compare** to hear the result. Open **Sound controls** to edit the processing chain. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
+
+Click **Analyze & compare** or **Sound controls** to open or close that section. Closing a section only hides its controls. The input and output meters and session playback stay at the top.
 
 ## Header and meters
 
 - **Help** opens this guide. In the Windows standalone app, it also offers **Signal Check** for live levels and device details.
 - **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
-- **Reset** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
+- **Reset** in **Sound controls** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** runs guided calibration for room noise, normal speech and an optional loud take. During capture it reads **Done** for speech and **Stop & Use** for the timed takes. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.
-- **Recalibrate** re-runs calibration from the takes already stored in memory, without recording again. It is enabled once the room noise and speech takes exist. If a Reference Match sample is loaded it is re-applied to the new calibration; otherwise the calibrated values stand alone.
+- **Recalibrate** re-runs calibration from the takes already stored in memory, without recording again. It appears once the room noise and speech takes exist. If a Reference Match sample is loaded it is re-applied to the new calibration; otherwise the calibrated values stand alone.
 - The input and output meters show signal level. Gain reduction shows attenuation from the dynamics processors. The footer shows the sample rate and processing state.
 
 ## Input Analyzer and listening
@@ -27,7 +29,8 @@ For Discord and other Windows apps that select a microphone device, see
 - **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. It changes comparison playback only, not the processed live output.
 - **Dynamics** shows live input peak, gate detector level and compressor input peak. Colored dotted lines mark the thresholds for enabled processors. Move the relevant threshold while speaking to see where the signal crosses it. The compressor receives the signal after EQ.
 - **Curve** shows the reference, input and predicted EQ response after a reference is available. The response updates as you adjust EQ. Hover over a line to highlight it. The prediction shows EQ shaping and excludes dynamics processing.
-- The noise floor, speech level and SNR readouts summarize the calibration. SNR describes the difference between speech and background noise. If there is no input signal, check the host routing and standalone input mute setting.
+- **Captured room noise**, **Captured speech**, and **Calibration SNR** come from the calibration takes. The live **Gate detector** trace instead shows the peak of the gate's filtered envelope, after input trim. Older saved calibrations without level readings can still process the microphone.
+- **Output** shows the processed peak after live mute or session playback. **< -90 dBFS** means the peak is below the meter's display range. **Peak reduction** sums the compressor, de-esser, and limiter. The gate's attenuation is shown separately in **Dynamics**.
 
 ## Session
 
@@ -40,7 +43,7 @@ For Discord and other Windows apps that select a microphone device, see
 
 Reference Match suggests tonal and dynamics settings using a clean reference recording as a guide. Your microphone remains the audio source.
 
-1. Press **Reference Match** and choose a clean mono WAV, FLAC or AIFF at the same sample rate as your mic session. Use clear speech without music, game sounds or clipping. If your calibration is saved but the session is gone, Reference Match offers to record eight seconds of your voice or load a saved raw WAV. Both options keep the existing calibration.
+1. Open **Analyze & compare**, press **Reference Match**, and choose a clean mono WAV, FLAC or AIFF at the same sample rate as your mic session. Use clear speech without music, game sounds or clipping. If your calibration is saved but the session is gone, Reference Match offers to record eight seconds of your voice or load a saved raw WAV. Both options keep the existing calibration.
 2. Open **Curve** to compare the reference and predicted EQ response. Select the EQ module to adjust the bands manually.
 3. Use **Match Amount** to blend the suggested settings with your calibrated settings. At 0% the reference adjustment is removed. At 100% the full suggested adjustment is applied.
 4. **Bypass** temporarily removes the reference adjustment so you can hear the calibrated chain. The Input Analyzer's Before/After comparison controls the whole chain independently.
@@ -78,6 +81,10 @@ The optional **5 - Mid bell** and **6 - High shelf** provide extra manual shapin
 
 The compressor reduces louder passages. **Threshold** sets the level where compression begins, **Ratio** sets the strength, and **Knee** softens the transition. **Attack** and **Release** control how quickly gain reduction changes. **Makeup** adds level afterward. Watch the gain reduction meter and the Dynamics threshold while adjusting.
 
+When the gate is active, MicForge slows compressor recovery briefly during Gate Hold and the audible part of the closing fade. This helps keep background hiss from swelling between phrases. Once the gate has turned the signal well down, or speech returns, normal compressor recovery resumes.
+
+Open the **Compressor** panel and turn **Ratio** to see how the response changes. A steady input well below the threshold keeps its level before makeup gain. Above the threshold, a higher ratio flattens the curve. For an input 8 dB above the threshold, 2:1 leaves 4 dB above it, while 8:1 leaves 1 dB above it. Turn **Makeup** to see the final output lift relative to both the compressed curve and the original input. The quiet and loud examples show the net change. The curve shows steady levels; use the Dynamics viewer to see how quickly the actual reduction changes while you speak.
+
 ### De-Esser
 
 The de-esser reduces harsh s and sh sounds. **Frequency** selects the high-frequency region to detect, **Threshold** sets when reduction starts, **Ratio** controls its strength, and **Max Reduction** limits how much it can reduce. Lower the reduction if speech starts to sound lispy.
@@ -98,7 +105,7 @@ The lookahead limiter controls final peaks. **Ceiling** sets the maximum output 
 ## Troubleshooting
 
 - **No sound or calibration fails** Check the host's input routing, whether the host is processing the plugin, and the standalone input mute setting. The room noise take needs signal above digital silence at the same gain as the speech take; the speech take needs at least 1 s of normal speech; a loud take is rejected if it clips - lower the interface gain and retake it, or skip it. If a take went wrong, use **Retake Noise / Retake Speech / Retake Loud** in the loud-take step and analyze again.
-- **Recalibrate is greyed out** It needs both the room noise and the normal speech takes in memory. Capture them with **Calibrate** (stored takes are cleared by loading a project/state, changing the sample rate, or **Reset**).
+- **Recalibrate is missing or greyed out** It needs both the room noise and the normal speech takes in memory. Capture them with **Calibrate** (stored takes are cleared by loading a project/state, changing the sample rate, or **Reset**).
 - **The reference curve or settings seem unchanged** Confirm that matching completed, Reference Match Bypass is off and Match Amount is above 0%. Enable EQ to see its contribution to the predicted curve.
 - **Speech sounds chopped** Lower the gate threshold or lengthen hold and release. Check the detector in Dynamics.
 - **The sound is louder after processing** Turn on Level match for an unbiased comparison, then adjust Output Trim for the level you need.

@@ -165,14 +165,15 @@ public:
 
     int getLatencySamples() const noexcept { return delaySamples; }
 
-    /** Process a block. Audio path is delayed by delaySamples internally. */
-    void process (juce::AudioBuffer<float>& buffer, int numSamples)
+    /** Process a block, optionally marking an audible hold or closing fade for the compressor. */
+    void process (juce::AudioBuffer<float>& buffer, int numSamples, std::uint8_t* closing = nullptr)
     {
         const int nCh = std::min (chans, buffer.getNumChannels());
         blockDetectorPeakDb = -120.0f;
 
         if (! enabled)
         {
+            if (closing != nullptr) std::fill_n (closing, numSamples, std::uint8_t { 0 });
             // keep the delay line filled so toggling on does not produce a stale/blip burst
             const float mg = 1.0f;
             currentGain = mg; rampActive = false; rampTarget = mg; openState = false;
@@ -192,6 +193,7 @@ public:
 
         const float closeDb = thresholdDb - closeOffsetDb;
         const float mg = minGain;
+        const float quietGain = dbToGain (-18.0f);
 
         for (int n = 0; n < numSamples; ++n)
         {
@@ -252,6 +254,9 @@ public:
                     rampActive = false;
                 }
             }
+
+            if (closing != nullptr)
+                closing[n] = currentGain > quietGain && (openState ? holdCounter > 0 : rampActive);
 
             // --- delayed audio path ---
             for (int c = 0; c < nCh; ++c)
@@ -520,6 +525,51 @@ private:
     std::array<SpectralChannel, 2> channels;
 };
 
+/** Aligns gate timing with the audio that reaches the compressor. The gate writes
+    flags alongside its already delayed audio; only the denoiser's delay remains. */
+class GateReleaseLink
+{
+public:
+    void prepare (int maxBlockSize)
+    {
+        block.resize ((size_t) std::max (1, maxBlockSize));
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        delay.fill (0);
+        writePosition = 0;
+        wasActive = false;
+    }
+
+    const std::uint8_t* processGate (SpeechGate& gate, juce::AudioBuffer<float>& buffer,
+                                     int numSamples, bool active)
+    {
+        if (! active || (size_t) numSamples > block.size())
+        {
+            if (wasActive) reset();
+            gate.process (buffer, numSamples);
+            return nullptr;
+        }
+
+        wasActive = true;
+        gate.process (buffer, numSamples, block.data());
+        for (int n = 0; n < numSamples; ++n)
+        {
+            std::swap (block[(size_t) n], delay[writePosition]);
+            if (++writePosition == delay.size()) writePosition = 0;
+        }
+        return block.data();
+    }
+
+private:
+    std::array<std::uint8_t, SpectralDenoiser::fftSize - 1> delay {};
+    std::vector<std::uint8_t> block;
+    size_t writePosition = 0;
+    bool wasActive = false;
+};
+
 //==============================================================================
 struct ExtraEqBands
 {
@@ -626,6 +676,17 @@ public:
 
     void reset() noexcept { grDb = 0.0f; inputPeakDb = -120.0f; }
 
+    static float targetReductionDb (float over, float slope, float kneeDb, float maxReduction) noexcept
+    {
+        const float halfKnee = kneeDb * 0.5f;
+        if (kneeDb > 0.0f && over > -halfKnee && over < halfKnee)
+        {
+            const float x = over + halfKnee;
+            return std::min (slope * (x * x) / (2.0f * kneeDb), maxReduction);
+        }
+        return over >= halfKnee ? std::min (slope * over, maxReduction) : 0.0f;
+    }
+
     void setParams (bool en, float thrDb, float ratioIn, float attackMs, float releaseMs,
                     float makeupDb, float kneeDbIn, float maxReductionDb = 120.0f)
     {
@@ -636,10 +697,14 @@ public:
         maxReduction = std::max (0.0f, maxReductionDb);
         kneeDb = std::max (0.0f, kneeDbIn);
         attackCoeff = 1.0f - std::exp (-1.0f / (float) (std::max (0.05, (double) attackMs) * 0.001 * sr));
-        releaseCoeff = 1.0f - std::exp (-1.0f / (float) (std::max (1.0, (double) releaseMs) * 0.001 * sr));
+        const double release = std::max (1.0, (double) releaseMs);
+        releaseCoeff = 1.0f - std::exp (-1.0f / (float) (release * 0.001 * sr));
+        const double closingRelease = release + std::min (2.0 * release, 300.0);
+        closingReleaseCoeff = 1.0f - std::exp (-1.0f / (float) (closingRelease * 0.001 * sr));
     }
 
-    void process (juce::AudioBuffer<float>& buffer, int numSamples, float* observedPeak = nullptr)
+    void process (juce::AudioBuffer<float>& buffer, int numSamples, float* observedPeak = nullptr,
+                  const std::uint8_t* gateClosing = nullptr)
     {
         if (! enabled)
         {
@@ -659,20 +724,10 @@ public:
                 peak = std::max (peak, std::abs (buffer.getSample (c, n)));
             blockPeak = std::max (blockPeak, peak);
             const float levelDb = gainToDb (peak);
-            const float over = levelDb - thresholdDb;
-            float targetGr = 0.0f;
-            if (kneeDb > 0.0f && over > -kneeDb * 0.5f && over < kneeDb * 0.5f)
-            {
-                const float x = over + kneeDb * 0.5f;
-                targetGr = slope * (x * x) / (2.0f * kneeDb);
-            }
-            else if (over >= kneeDb * 0.5f)
-            {
-                targetGr = slope * over;
-            }
-            targetGr = std::min (targetGr, maxReduction);
-            if (targetGr > grDb) grDb += (targetGr - grDb) * attackCoeff;
-            else                 grDb += (targetGr - grDb) * releaseCoeff;
+            const float targetGr = targetReductionDb (levelDb - thresholdDb, slope, kneeDb, maxReduction);
+            const float recovery = gateClosing != nullptr && gateClosing[n] != 0
+                ? closingReleaseCoeff : releaseCoeff;
+            grDb += (targetGr - grDb) * (targetGr > grDb ? attackCoeff : recovery);
 
             if (observedPeak) *observedPeak = std::max (*observedPeak, grDb);
             const float g = dbToGain (-grDb) * makeupLin;
@@ -689,7 +744,7 @@ private:
     double sr = 48000.0;
     bool enabled = true;
     float thresholdDb = -20.0f, ratio = 3.0f, makeup = 0.0f, kneeDb = 6.0f;
-    float attackCoeff = 0.01f, releaseCoeff = 0.001f;
+    float attackCoeff = 0.01f, releaseCoeff = 0.001f, closingReleaseCoeff = 0.001f;
     float grDb = 0.0f, maxReduction = 120.0f, inputPeakDb = -120.0f;
 };
 
