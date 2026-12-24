@@ -2448,6 +2448,8 @@ ModulePanel::ModulePanel (MicForgeAudioProcessor& proc, const juce::String& grou
         s.setColour (juce::Label::textColourId, kText);
         s.setDoubleClickReturnValue (true, pi.def);
         s.setWantsKeyboardFocus (false);
+        if (group == "Compressor" && juce::String (pi.id) == pid::compRelease)
+            s.setTooltip ("How quickly the compressor gives level back. Recovery slows automatically while the gate closes to reduce hiss between phrases.");
 
         juce::String suffix = pi.unit;
         if (suffix.isNotEmpty())

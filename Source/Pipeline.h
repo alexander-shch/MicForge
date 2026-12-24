@@ -184,12 +184,13 @@ inline int chainLatencySamples (double sampleRate, float gateLookaheadMs) noexce
 constexpr float maxGateLookaheadMs = 50.0f;
 
 /**
-    The complete voice-processing chain. Used by the live processor, the voice-preview
-    playback path and offline WAV export so all three sound identical.
+    Offline voice-processing chain for calibration playback and WAV export.
+    Shares the same DSP stages as the live processor.
 */
 struct Pipeline
 {
     SpeechGate gate;
+    GateReleaseLink gateReleaseLink;
     SpectralDenoiser denoiser;
     AutoEq eq;
     Compressor compressor;
@@ -205,11 +206,12 @@ struct Pipeline
     bool hasNoise = false;
     std::array<float, SpectralDenoiser::numBins> noisePsd {};
 
-    void prepare (double sampleRate, int numChannels)
+    void prepare (double sampleRate, int numChannels, int maxBlockSize)
     {
         sr = sampleRate;
         chans = std::max (1, std::min (2, numChannels));
         gate.prepare (sr, chans);
+        gateReleaseLink.prepare (maxBlockSize);
         denoiser.prepare (sr);
         eq.prepare (sr, chans);
         compressor.prepare (sr);
@@ -233,6 +235,7 @@ struct Pipeline
     void reset()
     {
         gate.reset();
+        gateReleaseLink.reset();
         denoiser.reset();
         eq.reset();
         compressor.reset();
@@ -273,7 +276,8 @@ struct Pipeline
         gate.setParams (p.gateThresholdDb, p.gateCloseOffsetDb, p.gateRangeDb,
                         p.gateAttackMs, p.gateHoldMs, p.gateReleaseMs,
                         p.gateLookaheadMs, p.gateScFreq, p.gateEnabled);
-        gate.process (buffer, numSamples);
+        const auto* gateClosing = gateReleaseLink.processGate (gate, buffer, numSamples,
+                                                               p.gateEnabled && p.gateRangeDb > 0.0f);
 
         denoiser.setParams (p.nrEnabled, p.nrStrength);
         denoiser.process (buffer, numSamples);
@@ -289,7 +293,7 @@ struct Pipeline
 
         compressor.setParams (p.compEnabled, p.compThresholdDb, p.compRatio,
                               p.compAttackMs, p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
-        compressor.process (buffer, numSamples);
+        compressor.process (buffer, numSamples, nullptr, gateClosing);
 
         deEsser.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb,
                            p.deessRatio, p.deessMaxReductionDb);

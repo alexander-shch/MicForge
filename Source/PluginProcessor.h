@@ -402,6 +402,7 @@ private:
     std::function<void (juce::Component&)> micRecoveryHandler;
     bool localMonitorEnabled = false;
     micforge::SpeechGate gate;
+    micforge::GateReleaseLink gateReleaseLink;
     micforge::SpectralDenoiser denoiser;
     micforge::AutoEq eq;
     micforge::Compressor compressor;

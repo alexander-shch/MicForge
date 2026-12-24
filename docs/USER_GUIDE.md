@@ -81,6 +81,8 @@ The optional **5 - Mid bell** and **6 - High shelf** provide extra manual shapin
 
 The compressor reduces louder passages. **Threshold** sets the level where compression begins, **Ratio** sets the strength, and **Knee** softens the transition. **Attack** and **Release** control how quickly gain reduction changes. **Makeup** adds level afterward. Watch the gain reduction meter and the Dynamics threshold while adjusting.
 
+When the gate is active, MicForge slows compressor recovery briefly during Gate Hold and the audible part of the closing fade. This helps keep background hiss from swelling between phrases. Once the gate has turned the signal well down, or speech returns, normal compressor recovery resumes.
+
 Open the **Compressor** panel and turn **Ratio** to see how the response changes. A steady input well below the threshold keeps its level before makeup gain. Above the threshold, a higher ratio flattens the curve. For an input 8 dB above the threshold, 2:1 leaves 4 dB above it, while 8:1 leaves 1 dB above it. Turn **Makeup** to see the final output lift relative to both the compressed curve and the original input. The quiet and loud examples show the net change. The curve shows steady levels; use the Dynamics viewer to see how quickly the actual reduction changes while you speak.
 
 ### De-Esser

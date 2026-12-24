@@ -143,13 +143,13 @@ std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampl
     if (n <= 0 || sampleRate <= 0.0)
         return wet;
 
+    constexpr int renderBlock = 512;
     Pipeline pipeline;
-    pipeline.prepare (sampleRate, 1);
+    pipeline.prepare (sampleRate, 1, renderBlock);
     if (hasNoise)
         pipeline.setNoiseProfile (noisePsd);
     const int latency = pipeline.getLatencySamples (params);
 
-    constexpr int renderBlock = 512;
     const int total = n + latency;
     for (int offset = 0; offset < total; offset += renderBlock)
     {
@@ -366,6 +366,7 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     outputGainSmoothed.setCurrentAndTargetValue (dbToGain (rawValue (pid::outputGain)));
 
     gate.prepare (sampleRate, maxCh);
+    gateReleaseLink.prepare (samplesPerBlock);
     denoiser.prepare (sampleRate);
     if (hasCalibrationProfile)
         denoiser.setNoiseProfile (savedNoisePsd);
@@ -1931,7 +1932,8 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     gate.setParams (effective.gateThresholdDb, effective.gateCloseOffsetDb, effective.gateRangeDb,
                     effective.gateAttackMs, effective.gateHoldMs, effective.gateReleaseMs,
                     effective.gateLookaheadMs, effective.gateScFreq, effective.gateEnabled);
-    gate.process (buffer, numSamples);
+    const auto* gateClosing = gateReleaseLink.processGate (gate, buffer, numSamples,
+                                                           effective.gateEnabled && effective.gateRangeDb > 0.0f);
 
     // ---- spectral denoise ----
     denoiser.setParams (rawValue (pid::nrEnabled) > 0.5f,
@@ -1957,8 +1959,8 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         matchedView.setDataToReferTo (matchedBuffer.getArrayOfWritePointers(), numCh, numSamples);
     }
     matchedWasActive = referenceActive;
-    auto processVoice = [numSamples] (juce::AudioBuffer<float>& audio, const ChainParams& p,
-                                       AutoEq& e, Compressor& c, DeEsser& d)
+    auto processVoice = [numSamples, gateClosing] (juce::AudioBuffer<float>& audio, const ChainParams& p,
+                                                    AutoEq& e, Compressor& c, DeEsser& d)
     {
         AutoEq::Settings settings;
         settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
@@ -1967,7 +1969,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         e.process (audio, numSamples, settings);
         c.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
                      p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
-        c.process (audio, numSamples);
+        c.process (audio, numSamples, nullptr, gateClosing);
         d.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio, p.deessMaxReductionDb);
         d.process (audio, numSamples);
     };
