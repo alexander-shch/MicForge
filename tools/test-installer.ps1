@@ -8,7 +8,7 @@ $installerItem = Get-Item -LiteralPath $InstallerPath -ErrorAction Stop
 if ($installerItem.PSIsContainer) { throw 'InstallerPath must be a file.' }
 $installer = $installerItem.FullName
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$testRoot = [IO.Path]::GetFullPath((Join-Path $tempRoot ("micforge-installer-smoke-" + [guid]::NewGuid().ToString('N'))))
+$testRoot = [IO.Path]::GetFullPath((Join-Path $tempRoot ("turdpolish-installer-smoke-" + [guid]::NewGuid().ToString('N'))))
 if ([IO.Path]::GetDirectoryName($testRoot).TrimEnd([char[]]@('\', '/')) -ne $tempRoot.TrimEnd([char[]]@('\', '/'))) {
     throw 'Invalid temporary install path.'
 }
@@ -19,9 +19,9 @@ $runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($runKeyPath)
 $previousRun = $null
 $previousRunKind = [Microsoft.Win32.RegistryValueKind]::String
 if ($runKey -ne $null) {
-    if ($runKey.GetValueNames() -contains 'MicForge') {
-        $previousRun = $runKey.GetValue('MicForge', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        $previousRunKind = $runKey.GetValueKind('MicForge')
+    if ($runKey.GetValueNames() -contains 'TurdPolish') {
+        $previousRun = $runKey.GetValue('TurdPolish', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $previousRunKind = $runKey.GetValueKind('TurdPolish')
     }
     $runKey.Close()
 }
@@ -36,13 +36,13 @@ try {
     if ($setupProcess.ExitCode -ne 0) { throw "Installer exited with code $($setupProcess.ExitCode)." }
     $installed = $true
 
-    $exe = Join-Path $installDir 'MicForge.exe'
+    $exe = Join-Path $installDir 'TurdPolish.exe'
     $uninstaller = Join-Path $installDir 'unins000.exe'
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed MicForge.exe was not found.' }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed TurdPolish.exe was not found.' }
     if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'The uninstaller was not created.' }
 
     if ($ExpectedVst3Binary) {
-        $vst3 = Join-Path $env:CommonProgramW6432 'VST3/MicForge.vst3/Contents/x86_64-win/MicForge.vst3'
+        $vst3 = Join-Path $env:CommonProgramW6432 'VST3/TurdPolish.vst3/Contents/x86_64-win/TurdPolish.vst3'
         if ((Get-FileHash -LiteralPath $ExpectedVst3Binary).Hash -ne (Get-FileHash -LiteralPath $vst3).Hash) {
             throw 'The installed VST3 does not match the release build.'
         }
@@ -59,7 +59,7 @@ try {
     $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList $silentArgs -WindowStyle Hidden -Wait -PassThru
     if ($uninstallProcess.ExitCode -ne 0) { throw "Uninstaller exited with code $($uninstallProcess.ExitCode)." }
     $installed = $false
-    if (Test-Path -LiteralPath $exe) { throw 'The uninstaller did not remove MicForge.exe.' }
+    if (Test-Path -LiteralPath $exe) { throw 'The uninstaller did not remove TurdPolish.exe.' }
     if ($ExpectedVst3Binary -and -not (Test-Path -LiteralPath $vst3 -PathType Leaf)) {
         throw 'Removing the standalone app also removed the separately installed VST3.'
     }
@@ -74,16 +74,16 @@ finally {
     }
     $runKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($runKeyPath)
     if ($hadPreviousRun) {
-        $runKey.SetValue('MicForge', $previousRun, $previousRunKind)
+        $runKey.SetValue('TurdPolish', $previousRun, $previousRunKind)
     } else {
-        $runKey.DeleteValue('MicForge', $false)
+        $runKey.DeleteValue('TurdPolish', $false)
     }
     $runKey.Close()
     if (Test-Path -LiteralPath $testRoot) {
         $resolvedRoot = [IO.Path]::GetFullPath($testRoot)
         if (
             ([IO.Path]::GetDirectoryName($resolvedRoot).TrimEnd([char[]]@('\', '/')) -ne $tempRoot.TrimEnd([char[]]@('\', '/'))) -or
-            ([IO.Path]::GetFileName($resolvedRoot) -notmatch '^micforge-installer-smoke-[0-9a-f]{32}$')
+            ([IO.Path]::GetFileName($resolvedRoot) -notmatch '^turdpolish-installer-smoke-[0-9a-f]{32}$')
         ) {
             throw 'Refusing to remove an unexpected installer smoke-test directory.'
         }

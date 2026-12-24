@@ -14,10 +14,10 @@
 
 namespace
 {
-class MicForgePluginHolder final : public juce::StandalonePluginHolder
+class TurdPolishPluginHolder final : public juce::StandalonePluginHolder
 {
 public:
-    MicForgePluginHolder (juce::PropertySet* settings, std::function<void()> onPluginReset)
+    TurdPolishPluginHolder (juce::PropertySet* settings, std::function<void()> onPluginReset)
         : StandalonePluginHolder (settings, false), pluginReset (std::move (onPluginReset))
     {
         // This flag controls JUCE's banner and checkbox. Its audio callback
@@ -36,16 +36,16 @@ private:
     std::function<void()> pluginReset;
 };
 
-class MicForgeWindow final : public juce::StandaloneFilterWindow
+class TurdPolishWindow final : public juce::StandaloneFilterWindow
 {
 public:
-    MicForgeWindow (juce::PropertySet* settings, std::function<void()> hide, std::function<void()> pluginReset)
-        : StandaloneFilterWindow ("MicForge", juce::Colour (0xff141517),
-                                  std::make_unique<MicForgePluginHolder> (settings, std::move (pluginReset))),
+    TurdPolishWindow (juce::PropertySet* settings, std::function<void()> hide, std::function<void()> pluginReset)
+        : StandaloneFilterWindow ("TurdPolish", juce::Colour (0xff141517),
+                                  std::make_unique<TurdPolishPluginHolder> (settings, std::move (pluginReset))),
           hideWindow (std::move (hide))
     {
-        setIcon (juce::ImageFileFormat::loadFrom (BinaryData::MicForgeTray_png,
-                                                  BinaryData::MicForgeTray_pngSize));
+        setIcon (juce::ImageFileFormat::loadFrom (BinaryData::TurdPolishTray_png,
+                                                  BinaryData::TurdPolishTray_pngSize));
     }
 
     void closeButtonPressed() override { hideWindow(); }
@@ -75,7 +75,7 @@ public:
     {
         setSize (560, 500);
         routeButton.setButtonText ("Set up VB-CABLE");
-        routeButton.setTooltip ("Connect MicForge to the virtual microphone.");
+        routeButton.setTooltip ("Connect TurdPolish to the virtual microphone.");
         routeButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xfff47721));
         routeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff8c38));
         routeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff17191b));
@@ -108,7 +108,7 @@ public:
         g.drawText ("Signal check", 22, 18, getWidth() - 44, 30, juce::Justification::centredLeft);
         g.setColour (secondary);
         g.setFont (juce::Font (juce::FontOptions (12.0f)));
-        g.drawText ("Follow your microphone from MicForge to the app that records it.",
+        g.drawText ("Follow your microphone from TurdPolish to the app that records it.",
                     22, 50, getWidth() - 44, 22, juce::Justification::centredLeft);
 
         const auto inputStatusColour = snapshot.audioInputMuted ? amber
@@ -116,7 +116,7 @@ public:
         const auto inputStatus = snapshot.audioInputMuted ? "Microphone input is muted"
             : snapshot.inputDb > -70.0f ? "Microphone signal detected" : "Speak to check the input";
         drawMeterCard (g, { 20, 82, getWidth() - 40, 100 }, card, border, white, secondary, dim,
-                       "1  MICFORGE INPUT", deviceLabel (snapshot.inputDevice, "No input selected"),
+                       "1  TURDPOLISH INPUT", deviceLabel (snapshot.inputDevice, "No input selected"),
                        snapshot.inputDb, inputStatus, inputStatusColour, green, orange);
 
         const auto outputStatusColour = snapshot.micMuted ? amber
@@ -128,7 +128,7 @@ public:
             : "Waiting for microphone signal";
         const auto routeText = snapshot.cableRoute ? "VB-CABLE route active" : "VB-CABLE is not the selected output";
         drawMeterCard (g, { 20, 192, getWidth() - 40, 100 }, card, border, white, secondary, dim,
-                       "2  PROCESSED MICFORGE OUTPUT",
+                       "2  PROCESSED TURDPOLISH OUTPUT",
                        deviceLabel (snapshot.outputDevice, "No output selected") + "  ·  " + routeText,
                        snapshot.outputDb, outputStatus, outputStatusColour, green, orange);
 
@@ -148,7 +148,7 @@ public:
                     juce::Justification::centredLeft, true);
         g.setColour (secondary);
         g.setFont (juce::Font (juce::FontOptions (11.5f)));
-        g.drawText ("MicForge sends audio to CABLE Input. This check can confirm MicForge's meters and route,"
+        g.drawText ("TurdPolish sends audio to CABLE Input. This check can confirm TurdPolish's meters and route,"
                     " but the receiving app's selected device must be checked there.",
                     receiver.getX() + 14, receiver.getY() + 57, receiver.getWidth() - 28, 31,
                     juce::Justification::centredLeft, true);
@@ -156,7 +156,7 @@ public:
         g.setColour (snapshot.cableRoute ? green : amber);
         g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
         const juce::String footer = snapshot.cableRoute
-            ? "MicForge is routed to VB-CABLE. Start speaking and watch both meters."
+            ? "TurdPolish is routed to VB-CABLE. Start speaking and watch both meters."
             : "Use Set up VB-CABLE, or choose CABLE Input in Options → Audio/MIDI Settings.";
         g.drawFittedText (footer, 22, 406, getWidth() - 44, 28, juce::Justification::centredLeft, 2);
     }
@@ -233,12 +233,12 @@ private:
     juce::TextButton routeButton;
 };
 
-class MicForgeTray final : public WindowsTrayIcon
+class TurdPolishTray final : public WindowsTrayIcon
 {
 public:
     std::function<void()> showWindow, setup, audioSettings, renameMicrophone, quit, toggleMute, toggleSuperstar;
 
-    MicForgeTray ()
+    TurdPolishTray ()
     {
         onLeftClick = [this] { if (showWindow) showWindow(); };
         onRightClick = [this] { showMenu(); };
@@ -254,7 +254,7 @@ public:
         };
     }
 
-    ~MicForgeTray() override
+    ~TurdPolishTray() override
     {
         for (const auto& shortcut : shortcuts) unregisterHotkey (shortcut.registration);
     }
@@ -275,7 +275,7 @@ public:
     void showShortcutMenu (juce::Component& anchor)
     {
         auto menu = makeShortcutMenu();
-        juce::WeakReference<MicForgeTray> safe (this);
+        juce::WeakReference<TurdPolishTray> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor), [safe] (int choice)
         {
             if (safe != nullptr) safe->handleShortcutChoice (choice);
@@ -335,7 +335,7 @@ private:
         dialog->getComboBoxComponent ("key")->setSelectedItemIndex (keys.indexOf (shortcuts[index].key));
         dialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
         dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        juce::WeakReference<MicForgeTray> safe (this);
+        juce::WeakReference<TurdPolishTray> safe (this);
         juce::Component::SafePointer<juce::AlertWindow> safeDialog (dialog);
         dialog->enterModalState (true, juce::ModalCallbackFunction::create (
             [safe, safeDialog, index, keys] (int result)
@@ -378,14 +378,14 @@ private:
     {
         focusForMenu ();
         juce::PopupMenu menu;
-        menu.addItem (1, "Show MicForge");
+        menu.addItem (1, "Show TurdPolish");
         menu.addItem (2, "Virtual microphone setup...");
         menu.addItem (3, "Audio settings...");
         menu.addItem (5, "Rename virtual microphone...");
         menu.addSubMenu ("Keyboard shortcuts", makeShortcutMenu());
         menu.addSeparator();
-        menu.addItem (4, "Exit MicForge");
-        juce::WeakReference<MicForgeTray> safe (this);
+        menu.addItem (4, "Exit TurdPolish");
+        juce::WeakReference<TurdPolishTray> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int choice)
         {
             if (safe == nullptr) return;
@@ -401,11 +401,11 @@ private:
 
     std::array<Shortcut, 3> shortcuts {{
         { "Mute or unmute mic", "hotkeyMute", VK_F9 },
-        { "Show MicForge", "hotkeyShow", VK_F10 },
+        { "Show TurdPolish", "hotkeyShow", VK_F10 },
         { "Toggle Superstar", "hotkeySuperstar", VK_F11 }
     }};
     juce::PropertySet* settings = nullptr;
-    JUCE_DECLARE_WEAK_REFERENCEABLE (MicForgeTray)
+    JUCE_DECLARE_WEAK_REFERENCEABLE (TurdPolishTray)
 };
 
 // Copies the VB-CABLE recording endpoint to the current Windows playback device.
@@ -428,7 +428,7 @@ public:
             const auto outputs = type.getDeviceNames (false);
             juce::String cableInput;
             for (const auto& name : inputs)
-                if (micforge::routing::isVbCableRecording (name))
+                if (turdpolish::routing::isVbCableRecording (name))
                 {
                     cableInput = name;
                     break;
@@ -465,7 +465,7 @@ public:
 
         if (selectedType == nullptr)
         {
-            error = "MicForge could not find VB-CABLE's CABLE Output and a Windows playback device. Check the VB-CABLE installation and your Windows sound devices.";
+            error = "TurdPolish could not find VB-CABLE's CABLE Output and a Windows playback device. Check the VB-CABLE installation and your Windows sound devices.";
             return false;
         }
 
@@ -513,10 +513,10 @@ private:
     juce::AudioDeviceManager manager;
 };
 
-class MicForgeDesktopApp final : public juce::JUCEApplication
+class TurdPolishDesktopApp final : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "MicForge"; }
+    const juce::String getApplicationName() override { return "TurdPolish"; }
     const juce::String getApplicationVersion() override { return JucePlugin_VersionString; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
@@ -525,7 +525,7 @@ public:
         if (arguments.contains ("--quit")) { quit(); return; }
         smokeTest = arguments.contains ("--smoke-test");
         juce::PropertiesFile::Options options;
-        options.applicationName = "MicForge";
+        options.applicationName = "TurdPolish";
         options.filenameSuffix = ".settings";
         appProperties.setStorageParameters (options);
         auto* settings = smokeTest ? nullptr : appProperties.getUserSettings();
@@ -534,16 +534,16 @@ public:
                                                         : juce::String();
         preferredMic = savedDevices != nullptr ? savedDevices->getStringAttribute ("audioInputDeviceName")
                                               : juce::String();
-        window = std::make_unique<MicForgeWindow> (settings, [this] { hideWindow(); },
+        window = std::make_unique<TurdPolishWindow> (settings, [this] { hideWindow(); },
                                                    [this] { attachProcessorHandlers(); });
         if (settings != nullptr
             && (savedDevices == nullptr || virtualSetupFlag().existsAsFile()
                 || settings->getBoolValue ("virtualMicSetupPending", false)
-                || (micforge::routing::isVbCablePlayback (savedOutput) && ! hasWorkingCableRoute())))
+                || (turdpolish::routing::isVbCablePlayback (savedOutput) && ! hasWorkingCableRoute())))
             routeToCable();
 
         localMonitor = std::make_unique<CableLocalMonitor>();
-        tray = std::make_unique<MicForgeTray>();
+        tray = std::make_unique<TurdPolishTray>();
         tray->showWindow = [this] { showWindow(); };
         tray->setup = [this] { showVirtualSetup(); };
         tray->audioSettings = [this] { showAudioSettings(); };
@@ -656,8 +656,8 @@ private:
     bool hasWorkingCableRoute() const
     {
         const auto setup = window->getDeviceManager().getAudioDeviceSetup();
-        return hasWorkingAudio() && micforge::routing::isVbCablePlayback (setup.outputDeviceName)
-            && micforge::routing::isMicrophoneCandidate (setup.inputDeviceName);
+        return hasWorkingAudio() && turdpolish::routing::isVbCablePlayback (setup.outputDeviceName)
+            && turdpolish::routing::isMicrophoneCandidate (setup.inputDeviceName);
     }
 
     bool isAudioInputMuted() const
@@ -672,7 +672,7 @@ private:
             case MicSetup::missingCable: return { "The virtual microphone is missing.", "Get virtual microphone" };
             case MicSetup::noMic:        return { "Connect your microphone and try again.", "Reconnect microphone" };
             case MicSetup::chooseMic:    return { "Which microphone do you want to use?", "Choose microphone" };
-            case MicSetup::retry:        return { "MicForge couldn't connect to your audio devices.", "Reconnect microphone" };
+            case MicSetup::retry:        return { "TurdPolish couldn't connect to your audio devices.", "Reconnect microphone" };
             case MicSetup::ready:        break;
         }
 
@@ -685,7 +685,7 @@ private:
             auto* type = window->getDeviceManager().getCurrentDeviceTypeObject();
             if (type != nullptr)
                 for (const auto& name : type->getDeviceNames (true))
-                    if (micforge::routing::isVbCableRecording (name))
+                    if (turdpolish::routing::isVbCableRecording (name))
                     {
                         hint = "In Discord or a recorder, choose " + name;
                         break;
@@ -717,7 +717,7 @@ private:
                 manager.closeAudioDevice();
                 manager.restartLastAudioDevice();
             }
-            if (hasWorkingAudio() || ! micforge::routing::isVbCablePlayback (previous.outputDeviceName))
+            if (hasWorkingAudio() || ! turdpolish::routing::isVbCablePlayback (previous.outputDeviceName))
                 return;
         }
 
@@ -735,7 +735,7 @@ private:
         const auto choices = microphoneChoices;
         for (int i = 0; i < choices.size(); ++i)
             menu.addItem (i + 1, choices[i]);
-        juce::Component::SafePointer<MicForgeWindow> safe (window.get());
+        juce::Component::SafePointer<TurdPolishWindow> safe (window.get());
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor),
             [this, safe, choices] (int choice)
             {
@@ -760,14 +760,14 @@ private:
             if (result.outputDevice.isEmpty() && device->getActiveOutputChannels().countNumberOfSetBits() > 0)
                 result.outputDevice = device->getName();
         }
-        result.cableRoute = micforge::routing::isVbCablePlayback (result.outputDevice);
+        result.cableRoute = turdpolish::routing::isVbCablePlayback (result.outputDevice);
         result.audioInputMuted = isAudioInputMuted();
 
-        if (auto* micForge = dynamic_cast<MicForgeAudioProcessor*> (window->getAudioProcessor()))
+        if (auto* turdPolish = dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor()))
         {
-            result.inputDb = micForge->getInputLevelDb();
-            result.outputDb = micForge->getOutputLevelDb();
-            if (auto* parameter = micForge->getAPVTS().getRawParameterValue (micforge::pid::monitorEnabled))
+            result.inputDb = turdPolish->getInputLevelDb();
+            result.outputDb = turdPolish->getOutputLevelDb();
+            if (auto* parameter = turdPolish->getAPVTS().getRawParameterValue (turdpolish::pid::monitorEnabled))
                 result.micMuted = parameter->load() < 0.5f;
         }
         return result;
@@ -777,7 +777,7 @@ private:
     {
         if (window == nullptr) return;
         juce::DialogWindow::LaunchOptions options;
-        options.dialogTitle = "MicForge Signal Check";
+        options.dialogTitle = "TurdPolish Signal Check";
         options.dialogBackgroundColour = juce::Colour (0xff11171b);
         options.content.set (new SignalCheckPanel (
             [this] { return readSignalCheckStatus(); },
@@ -803,7 +803,7 @@ private:
         if (window == nullptr || window->getAudioProcessor() == nullptr) return nullptr;
         for (auto* parameter : window->getAudioProcessor()->getParameters())
             if (auto* identified = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
-                if (identified->paramID == micforge::pid::monitorEnabled)
+                if (identified->paramID == turdpolish::pid::monitorEnabled)
                     return identified;
         return nullptr;
     }
@@ -823,8 +823,8 @@ private:
                 window->pluginHolder->getMuteInputValue().setValue (false);
             parameter->setValueNotifyingHost (mute ? 0.0f : 1.0f);
             if (! window->isVisible())
-                tray->showInfoBubble ("MicForge", mute || isAudioInputMuted() ? "Mic muted"
-                    : readMicStatus().action.isNotEmpty() ? "Open MicForge to reconnect your mic." : "Mic live");
+                tray->showInfoBubble ("TurdPolish", mute || isAudioInputMuted() ? "Mic muted"
+                    : readMicStatus().action.isNotEmpty() ? "Open TurdPolish to reconnect your mic." : "Mic live");
         }
     }
 
@@ -836,11 +836,11 @@ private:
         const auto result = target->toggleSuperstarFromShortcut();
         using Result = StandaloneShortcutTarget::SuperstarResult;
         if (result == Result::calibrationNeeded)
-            tray->showInfoBubble ("MicForge", "Complete mic calibration to unlock Superstar.");
+            tray->showInfoBubble ("TurdPolish", "Complete mic calibration to unlock Superstar.");
         else if (result == Result::busy)
-            tray->showInfoBubble ("MicForge", "Finish the current task before switching to Superstar.");
+            tray->showInfoBubble ("TurdPolish", "Finish the current task before switching to Superstar.");
         else if (! window->isVisible())
-            tray->showInfoBubble ("MicForge", result == Result::enabled ? "Superstar is on" : "Speaking mode restored");
+            tray->showInfoBubble ("TurdPolish", result == Result::enabled ? "Superstar is on" : "Speaking mode restored");
     }
 
     void renameVirtualMicrophone ()
@@ -849,7 +849,7 @@ private:
         juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon,
             "Rename virtual microphone",
             "Open the Recording tab, select CABLE Output, then Properties. "
-            "Change the name at the top to MicForge Microphone and select OK. "
+            "Change the name at the top to TurdPolish Microphone and select OK. "
             "Leave CABLE Input on the Playback tab unchanged for automatic routing.",
             "Open Sound settings", "Cancel", window.get(),
             juce::ModalCallbackFunction::create ([] (int result)
@@ -881,7 +881,7 @@ private:
         appProperties.saveIfNeeded();
         window->setVisible (false);
         if (tray != nullptr)
-            tray->showInfoBubble ("MicForge is running", "Open MicForge from the notification area.");
+            tray->showInfoBubble ("TurdPolish is running", "Open TurdPolish from the notification area.");
     }
 
     void showAudioSettings()
@@ -923,15 +923,15 @@ private:
         {
             type->scanForDevices();
             const auto outputs = type->getDeviceNames (false);
-            const auto found = std::find_if (outputs.begin(), outputs.end(), micforge::routing::isVbCablePlayback);
+            const auto found = std::find_if (outputs.begin(), outputs.end(), turdpolish::routing::isVbCablePlayback);
             if (found == outputs.end()) continue;
 
             const auto inputs = type->getDeviceNames (true);
             for (const auto& input : inputs)
-                if (micforge::routing::isMicrophoneCandidate (input))
+                if (turdpolish::routing::isMicrophoneCandidate (input))
                     microphoneChoices.addIfNotAlreadyThere (input);
 
-            const auto input = micforge::routing::chooseMicrophone (currentMic, inputs);
+            const auto input = turdpolish::routing::chooseMicrophone (currentMic, inputs);
             if (input.isEmpty() || (requestedMic.isNotEmpty() && input != requestedMic))
             {
                 failure = microphoneChoices.isEmpty() ? MicSetup::noMic : MicSetup::chooseMic;
@@ -1006,9 +1006,9 @@ private:
     juce::StringArray microphoneChoices;
     StandaloneMonitorControl* processor = nullptr;
     std::unique_ptr<CableLocalMonitor> localMonitor;
-    std::unique_ptr<MicForgeWindow> window;
-    std::unique_ptr<MicForgeTray> tray;
+    std::unique_ptr<TurdPolishWindow> window;
+    std::unique_ptr<TurdPolishTray> tray;
 };
 }
 
-START_JUCE_APPLICATION (MicForgeDesktopApp)
+START_JUCE_APPLICATION (TurdPolishDesktopApp)

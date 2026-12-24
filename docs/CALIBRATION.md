@@ -87,7 +87,7 @@ the takes themselves are not stored - only the noise PSD and the parameter value
 
 Waveform view overlays the recorded gate threshold (amber lines) relative to peak level.
 
-**Windows standalone app.** Wait for **Live** under the MicForge logo before calibrating.
+**Windows standalone app.** Wait for **Live** under the TurdPolish logo before calibrating.
 If you see **Choose microphone**, select the mic you speak into. If you see **Muted**,
 click it to unmute. The Input Analyzer shows **No input signal** if it receives about
 two seconds of digital silence.

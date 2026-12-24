@@ -150,9 +150,9 @@ struct GuidedPrompt
 class WaveformView : public juce::Component
 {
 public:
-    explicit WaveformView (MicForgeAudioProcessor& p) : proc (p) {}
+    explicit WaveformView (TurdPolishAudioProcessor& p) : proc (p) {}
 
-    void setResult (std::shared_ptr<const micforge::CalibrationResult> r);
+    void setResult (std::shared_ptr<const turdpolish::CalibrationResult> r);
     void setGuided (const GuidedPrompt& p);
     void setFailureText (const juce::String& text);
     void showReference (bool show) { referenceVisible = show; hoveredCurve = -1; repaint(); }
@@ -164,8 +164,8 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    MicForgeAudioProcessor& proc;
-    std::shared_ptr<const micforge::CalibrationResult> result;
+    TurdPolishAudioProcessor& proc;
+    std::shared_ptr<const turdpolish::CalibrationResult> result;
     juce::String failureText;
     GuidedPrompt guided;
     bool referenceVisible = false;
@@ -176,7 +176,7 @@ private:
 class AnalyzerCard : public CardComponent
 {
 public:
-    explicit AnalyzerCard (MicForgeAudioProcessor& proc);
+    explicit AnalyzerCard (TurdPolishAudioProcessor& proc);
 
     void resized() override;
     void paint (juce::Graphics& g) override;
@@ -186,7 +186,7 @@ public:
     std::function<void (int)> onGuidedAction;
     std::function<void()> onClearReferenceMatch;
 
-    void setResult (std::shared_ptr<const micforge::CalibrationResult> r);
+    void setResult (std::shared_ptr<const turdpolish::CalibrationResult> r);
     void setFailureText (const juce::String& text);
     void setGuided (const GuidedPrompt& p);
     void setLoudButtonLabels (const juce::String& captureLabel, const juce::String& analyzeLabel);
@@ -198,7 +198,7 @@ public:
 private:
     void setCompare (bool before);
 
-    MicForgeAudioProcessor& proc;
+    TurdPolishAudioProcessor& proc;
     WaveformView wave;
     void chooseProfile (bool save);
     ConsoleButton beforeBtn, afterBtn, curveButton, profileButton;
@@ -211,7 +211,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttach;
     juce::ToggleButton matchButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
-    std::shared_ptr<const micforge::CalibrationResult> result;
+    std::shared_ptr<const turdpolish::CalibrationResult> result;
     juce::String failureText;
     GuidedPrompt guided;
     bool beforeMode = false;
@@ -220,7 +220,7 @@ private:
 class SessionBar : public CardComponent
 {
 public:
-    explicit SessionBar (MicForgeAudioProcessor& proc);
+    explicit SessionBar (TurdPolishAudioProcessor& proc);
 
     void resized() override;
     void paint (juce::Graphics& g) override;
@@ -232,7 +232,7 @@ private:
     juce::Rectangle<int> waveBounds() const;
     void updateButtons (bool playing, bool hasSession);
 
-    MicForgeAudioProcessor& proc;
+    TurdPolishAudioProcessor& proc;
     ConsoleButton playButton, loopButton, saveButton, loadButton;
     juce::ToggleButton liveMonitorButton, localMonitorButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monitorAttach;
@@ -268,7 +268,7 @@ private:
 class ChainCard : public CardComponent
 {
 public:
-    explicit ChainCard (MicForgeAudioProcessor& proc);
+    explicit ChainCard (TurdPolishAudioProcessor& proc);
 
     std::function<void (int)> onSelect;
     void setSelected (int index);
@@ -280,7 +280,7 @@ public:
     juce::Rectangle<int> rowBounds (int index) const;
 
 private:
-    MicForgeAudioProcessor& proc;
+    TurdPolishAudioProcessor& proc;
     int selected = 0;
     std::array<bool, 7> enabledCache { { true, true, true, true, true, false, true } };
 };
@@ -289,7 +289,7 @@ private:
 class VisualEq : public juce::Component, private juce::Timer
 {
 public:
-    explicit VisualEq (MicForgeAudioProcessor&);
+    explicit VisualEq (TurdPolishAudioProcessor&);
     void resized() override;
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -309,7 +309,7 @@ private:
     float yForDb (float) const;
     void setFromPoint (juce::Point<float>);
     juce::Rectangle<float> plotBounds() const;
-    MicForgeAudioProcessor& proc;
+    TurdPolishAudioProcessor& proc;
     int selected = 1;
     int hoveredRegion = -1;
     bool dragging = false;
@@ -323,7 +323,7 @@ private:
 class CompressorCurve : public juce::Component, private juce::Timer
 {
 public:
-    explicit CompressorCurve (MicForgeAudioProcessor&);
+    explicit CompressorCurve (TurdPolishAudioProcessor&);
     void paint (juce::Graphics&) override;
     static constexpr int height = 230;
 
@@ -333,15 +333,15 @@ private:
     float reductionAt (float input) const;
     float makeupGain() const noexcept { return params.compEnabled ? params.compMakeupDb : 0.0f; }
 
-    MicForgeAudioProcessor& proc;
-    micforge::ChainParams params;
+    TurdPolishAudioProcessor& proc;
+    turdpolish::ChainParams params;
     bool hasParams = false;
 };
 
 class ModulePanel : public CardComponent
 {
 public:
-    ModulePanel (MicForgeAudioProcessor& proc, const juce::String& groupName,
+    ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& groupName,
                  const juce::String& desc);
 
     void resized() override;
@@ -390,7 +390,7 @@ class CalibrationModal : public juce::Component
 public:
     enum class Mode { hidden, prep, countdown, recording, analyzing };
 
-    explicit CalibrationModal (MicForgeAudioProcessor& proc);
+    explicit CalibrationModal (TurdPolishAudioProcessor& proc);
 
     std::function<void()> onReady;
     std::function<void()> onSkip;
@@ -398,7 +398,7 @@ public:
     std::function<void()> onCancel;
 
     void setState (Mode mode,
-                   micforge::CalibrationTake take,
+                   turdpolish::CalibrationTake take,
                    int countdownRemaining,
                    float recordProgress,
                    int targetSeconds,
@@ -407,15 +407,15 @@ public:
                    bool isRecalibrate);
 
     Mode getMode() const noexcept { return mode; }
-    micforge::CalibrationTake getTake() const noexcept { return take; }
+    turdpolish::CalibrationTake getTake() const noexcept { return take; }
 
     void resized() override;
     void paint (juce::Graphics& g) override;
 
 private:
-    MicForgeAudioProcessor& proc;
+    TurdPolishAudioProcessor& proc;
     Mode mode = Mode::hidden;
-    micforge::CalibrationTake take = micforge::CalibrationTake::noise;
+    turdpolish::CalibrationTake take = turdpolish::CalibrationTake::noise;
     int countdown = 0;
     float progress = 0.0f;
     int targetSecs = 4;
@@ -429,13 +429,13 @@ private:
 };
 
 //==============================================================================
-class MicForgeAudioProcessorEditor : public juce::AudioProcessorEditor,
+class TurdPolishAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      public StandaloneShortcutTarget,
                                      private juce::Timer
 {
 public:
-    explicit MicForgeAudioProcessorEditor (MicForgeAudioProcessor& p);
-    ~MicForgeAudioProcessorEditor() override;
+    explicit TurdPolishAudioProcessorEditor (TurdPolishAudioProcessor& p);
+    ~TurdPolishAudioProcessorEditor() override;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -452,11 +452,11 @@ private:
     void resetAllParameters();
     void choosePreset (bool save);
     void startGuidedCalibration();
-    void enterStepPrep (micforge::CalibrationTake take, const juce::String& errorMessage = {});
+    void enterStepPrep (turdpolish::CalibrationTake take, const juce::String& errorMessage = {});
     void startStepCountdown();
     void skipCurrentStep();
     void cancelGuidedCalibration();
-    void beginCalibrationTake (micforge::CalibrationTake take);
+    void beginCalibrationTake (turdpolish::CalibrationTake take);
     void enterLoudChoice();
     void handleGuidedAction (int action);
     void beginGuidedAnalysis (bool reapplyReference);
@@ -481,18 +481,18 @@ private:
     class ConsolePage : public juce::Component
     {
     public:
-        explicit ConsolePage (MicForgeAudioProcessorEditor& editor) : owner (editor) {}
+        explicit ConsolePage (TurdPolishAudioProcessorEditor& editor) : owner (editor) {}
         void paint (juce::Graphics&) override;
 
     private:
-        MicForgeAudioProcessorEditor& owner;
+        TurdPolishAudioProcessorEditor& owner;
     };
 
-    MicForgeAudioProcessor& processor;
+    TurdPolishAudioProcessor& processor;
     ConsoleLookAndFeel lnf;
     juce::TooltipWindow tooltips;
     ConsolePage consolePage { *this };
-    juce::Viewport consoleViewport { "MicForge controls" };
+    juce::Viewport consoleViewport { "TurdPolish controls" };
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
     ConsoleButton muteMicButton, shortcutsButton;
     juce::Label micStatusLabel;
@@ -525,7 +525,7 @@ private:
     int selectedModule = 0;
 
     CalPhase calPhase = CalPhase::idle;
-    micforge::CalibrationTake calTake = micforge::CalibrationTake::speech;
+    turdpolish::CalibrationTake calTake = turdpolish::CalibrationTake::speech;
     int calWaitTicks = 0;
     double calCountdownEndMs = 0.0;
     int calLastCountdownSec = 0;
@@ -536,5 +536,5 @@ private:
     juce::uint64 paramSignature = 0;
     double paramDirtyAtMs = 0.0;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MicForgeAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TurdPolishAudioProcessorEditor)
 };

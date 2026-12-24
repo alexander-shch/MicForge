@@ -9,7 +9,7 @@
 #include <memory>
 #include <vector>
 
-using namespace micforge;
+using namespace turdpolish;
 
 static std::vector<float> readWavMono (const juce::File& file)
 {
@@ -110,7 +110,7 @@ int main()
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
 
-    auto proc = std::make_unique<MicForgeAudioProcessor>();
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
     proc->setPlayConfigDetails (2, 2, sr, 512);
     proc->prepareToPlay (sr, 512);
     std::printf ("PROC latency=%d samples (%.1f ms) at 48 kHz\n", proc->getLatencySamples(),
@@ -121,7 +121,7 @@ int main()
     calDir.deleteRecursively();
     calDir.createDirectory();
 #ifdef _WIN32
-    _putenv_s ("MICFORGE_SESSION_DIR", calDir.getFullPathName().toRawUTF8());
+    _putenv_s ("TURDPOLISH_SESSION_DIR", calDir.getFullPathName().toRawUTF8());
 #endif
     const int block = 512;
     auto makeNoiseTake = [&] (double seconds, uint32_t seed, bool withClick)
@@ -159,7 +159,7 @@ int main()
         for (auto& v : x) v *= gain;
         return x;
     };
-    auto captureTake = [&] (MicForgeAudioProcessor& p, CalibrationTake take, const std::vector<float>& audio,
+    auto captureTake = [&] (TurdPolishAudioProcessor& p, CalibrationTake take, const std::vector<float>& audio,
                              juce::String* err = nullptr)
     {
         p.requestCalibrationStart (take);
@@ -329,7 +329,7 @@ int main()
     // state save / restore
     juce::MemoryBlock state;
     proc->getStateInformation (state);
-    auto proc2 = std::make_unique<MicForgeAudioProcessor>();
+    auto proc2 = std::make_unique<TurdPolishAudioProcessor>();
     proc2->setPlayConfigDetails (2, 2, sr, 512);
     proc2->prepareToPlay (sr, 512);
     proc2->setStateInformation (state.getData(), (int) state.getSize());
@@ -340,7 +340,7 @@ int main()
 
     // A/B compare: dry path must be time-aligned with processed path
     {
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
         const int lat = p->getLatencySamples();
@@ -380,7 +380,7 @@ int main()
     {
         auto make = [&] (bool before, bool match)
         {
-            auto p = std::make_unique<MicForgeAudioProcessor>();
+            auto p = std::make_unique<TurdPolishAudioProcessor>();
             p->setPlayConfigDetails (2, 2, sr, block);
             p->prepareToPlay (sr, block);
             if (auto* cp = p->getAPVTS().getParameter (pid::compareDry))
@@ -392,7 +392,7 @@ int main()
                 mp->setValueNotifyingHost (mp->convertTo0to1 (6.0f));
             return p;
         };
-        auto render = [&] (MicForgeAudioProcessor& p, int totalSamples) -> std::vector<float>
+        auto render = [&] (TurdPolishAudioProcessor& p, int totalSamples) -> std::vector<float>
         {
             std::vector<float> out ((size_t) totalSamples, 0.0f);
             juce::MidiBuffer midi;
@@ -436,7 +436,7 @@ int main()
 
     // ---- live input diagnostics: digital silence is detected, signal clears it ----
     {
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
         auto feed = [&] (float freq, float amp, int blocksN)
@@ -479,7 +479,7 @@ int main()
         dir.deleteRecursively();
         dir.createDirectory();
 #ifdef _WIN32
-        _putenv_s ("MICFORGE_SESSION_DIR", dir.getFullPathName().toRawUTF8());
+        _putenv_s ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8());
 #endif
         proc->requestSessionStart();
         const int recSamples = (int) (3.2 * sr);
@@ -513,7 +513,7 @@ int main()
         auto wetWav = wetFiles.size() > 0 ? readWavMono (wetFiles[0]) : std::vector<float>();
         if (! rawWav.empty())
         {
-            MicForgeAudioProcessor restored;
+            TurdPolishAudioProcessor restored;
             auto saved = proc->createPresetXml();
             juce::String status;
             bool loaded = false;
@@ -743,7 +743,7 @@ int main()
             saveDir.deleteRecursively();
             saveDir.createDirectory();
 #ifdef _WIN32
-            _putenv_s ("MICFORGE_SESSION_DIR", saveDir.getFullPathName().toRawUTF8());
+            _putenv_s ("TURDPOLISH_SESSION_DIR", saveDir.getFullPathName().toRawUTF8());
 #endif
             const bool started = proc->startSessionSave();
             int waited = 0;
@@ -770,7 +770,7 @@ int main()
 
     // ---- live monitor routing: monitorEnabled=false must mute the live mic to the output ----
     {
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
         auto render = [&] (int blocks) -> float
@@ -825,7 +825,7 @@ int main()
             l.outputBuses.add (juce::AudioChannelSet::canonicalChannelSet (outCh));
             return l;
         };
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         const bool s11 = p->checkBusesLayoutSupported (mkLayout (1, 1));
         const bool s12 = p->checkBusesLayoutSupported (mkLayout (1, 2));
         const bool s21 = p->checkBusesLayoutSupported (mkLayout (2, 1));
@@ -877,12 +877,12 @@ int main()
 
     // ---- session captured at 48 kHz played while the host runs at 44.1 kHz ----
     {
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         const juce::File dir ("build/sr_mismatch_test");
         dir.deleteRecursively();
         dir.createDirectory();
 #ifdef _WIN32
-        _putenv_s ("MICFORGE_SESSION_DIR", dir.getFullPathName().toRawUTF8());
+        _putenv_s ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8());
 #endif
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
@@ -946,12 +946,12 @@ int main()
 
     // ---- session ends mid-block while Live Monitor is off: tail + following blocks silent ----
     {
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         const juce::File dir ("build/midblock_test");
         dir.deleteRecursively();
         dir.createDirectory();
 #ifdef _WIN32
-        _putenv_s ("MICFORGE_SESSION_DIR", dir.getFullPathName().toRawUTF8());
+        _putenv_s ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8());
 #endif
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
@@ -1033,7 +1033,7 @@ int main()
 
     // ---- calibration cancel / failure paths (per-take API) ----
     {
-        auto p = std::make_unique<MicForgeAudioProcessor>();
+        auto p = std::make_unique<TurdPolishAudioProcessor>();
         p->setPlayConfigDetails (2, 2, sr, block);
         p->prepareToPlay (sr, block);
         auto feedTake = [&] (CalibrationTake take, const std::vector<float>& audio)
@@ -1128,7 +1128,7 @@ int main()
         std::printf ("CAL clipped loud: accepted=%d err=%s\n", clipAccepted ? 1 : 0, clipErr.toRawUTF8());
 
         // Blocking analysis path used by tests/tools; never started without both takes.
-        auto noTakesProc = std::make_unique<MicForgeAudioProcessor>();
+        auto noTakesProc = std::make_unique<TurdPolishAudioProcessor>();
         noTakesProc->setPlayConfigDetails (2, 2, sr, block);
         noTakesProc->prepareToPlay (sr, block);
         const bool refusedNoTakes = ! noTakesProc->hasCalibrationTakesForAnalysis()
@@ -1150,7 +1150,7 @@ int main()
     }
 
     // UI instantiation + offscreen snapshots
-    std::unique_ptr<MicForgeAudioProcessorEditor> ed (dynamic_cast<MicForgeAudioProcessorEditor*> (proc->createEditor()));
+    std::unique_ptr<TurdPolishAudioProcessorEditor> ed (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
     if (ed == nullptr) { std::printf ("FAIL: no editor\n"); ++fails; }
     else
     {
@@ -1216,7 +1216,7 @@ int main()
     // Before (bypass preview) snapshot
     {
         if (auto* cp = proc->getAPVTS().getParameter (pid::compareDry)) cp->setValueNotifyingHost (1.0f);
-        std::unique_ptr<MicForgeAudioProcessorEditor> edBefore (dynamic_cast<MicForgeAudioProcessorEditor*> (proc->createEditor()));
+        std::unique_ptr<TurdPolishAudioProcessorEditor> edBefore (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
         if (edBefore != nullptr)
         {
             edBefore->setSize (880, 1040);
@@ -1233,10 +1233,10 @@ int main()
     // Guided calibration UI walk: Calibrate -> noise -> speech -> loud choice -> loud -> analyze
     // -> Recalibrate, driven through the real buttons and the editor's 30 Hz timer.
     {
-        auto uiProc = std::make_unique<MicForgeAudioProcessor>();
+        auto uiProc = std::make_unique<TurdPolishAudioProcessor>();
         uiProc->setPlayConfigDetails (2, 2, sr, block);
         uiProc->prepareToPlay (sr, block);
-        std::unique_ptr<MicForgeAudioProcessorEditor> uiEd (dynamic_cast<MicForgeAudioProcessorEditor*> (uiProc->createEditor()));
+        std::unique_ptr<TurdPolishAudioProcessorEditor> uiEd (dynamic_cast<TurdPolishAudioProcessorEditor*> (uiProc->createEditor()));
         if (uiEd == nullptr) { std::printf ("FAIL: no editor for guided walk\n"); ++fails; }
         else
         {
@@ -1388,14 +1388,14 @@ int main()
         const auto json = referenceProfile::toJson (profile);
         for (int mode : { 0, 1, 2, 3 })
         {
-            MicForgeAudioProcessor baseline, matched;
+            TurdPolishAudioProcessor baseline, matched;
             baseline.setPlayConfigDetails (2, 2, sr, 512);
             matched.setPlayConfigDetails (2, 2, sr, 512);
             juce::String warning;
             bool ok = matched.importReferenceProfile (json, warning);
             juce::MemoryBlock stateData;
             matched.getStateInformation (stateData);
-            MicForgeAudioProcessor restored;
+            TurdPolishAudioProcessor restored;
             restored.setStateInformation (stateData.getData(), (int) stateData.getSize());
             ok = ok && restored.exportReferenceProfile() == matched.exportReferenceProfile();
             auto& state = matched.getAPVTS();
@@ -1435,7 +1435,7 @@ int main()
 
     // Dynamics history reports the active detector stages and clears disabled ones.
     {
-        auto dynamicsProcessor = std::make_unique<MicForgeAudioProcessor>();
+        auto dynamicsProcessor = std::make_unique<TurdPolishAudioProcessor>();
         auto& dynamics = *dynamicsProcessor;
         dynamics.setPlayConfigDetails (1, 1, sr, 512);
         dynamics.prepareToPlay (sr, 512);
@@ -1501,7 +1501,7 @@ int main()
 
     // Optional manual bands survive host state and remain outside the reference fit.
     {
-        MicForgeAudioProcessor extra;
+        TurdPolishAudioProcessor extra;
         auto set = [&] (const char* id, float v)
         {
             auto* p = extra.getAPVTS().getParameter (id);
@@ -1511,7 +1511,7 @@ int main()
         set (pid::extraEqEnabled[1], 1); set (pid::extraEqGain[1], -4);
         juce::MemoryBlock state;
         extra.getStateInformation (state);
-        MicForgeAudioProcessor restored;
+        TurdPolishAudioProcessor restored;
         restored.setStateInformation (state.getData(), (int) state.getSize());
         const auto p = restored.getDisplayedChainParams();
         if (! p.extraEq.enabled[0] || ! p.extraEq.enabled[1] || std::abs (p.extraEq.gain[0] - 5) > .01f
@@ -1522,7 +1522,7 @@ int main()
     // Editing the visible matched EQ must be audible, and a fresh match must replace
     // those edits while leaving the calibrated chain available for bypass.
     {
-        MicForgeAudioProcessor matched;
+        TurdPolishAudioProcessor matched;
         ReferenceSettings profile;
         profile.freq = { 180, 450, 2800, 8000 };
         profile.q = { 1, 1.2f, 1, .8f };
@@ -1542,7 +1542,7 @@ int main()
         ok = ok && std::abs (matched.getDisplayedChainParams().eqGain[0] - 9) < .001f;
         ok = ok && matched.getAPVTS().getRawParameterValue (pid::eqGain[0])->load() == baseGain;
         const auto edited = matched.exportReferenceProfile();
-        MicForgeAudioProcessor restored;
+        TurdPolishAudioProcessor restored;
         ok = ok && restored.importReferenceProfile (edited, warning);
         ok = ok && std::abs (restored.getDisplayedChainParams().eqGain[0] - 9) < .001f;
         ok = ok && matched.importReferenceProfile (original, warning);
@@ -1662,7 +1662,7 @@ int main()
     }
 
     {
-        MicForgeAudioProcessor source, restored;
+        TurdPolishAudioProcessor source, restored;
         std::array<float, 513> noise {};
         noise.fill (0.002f);
         source.setNoiseProfile (noise);
@@ -1687,7 +1687,7 @@ int main()
                 && restored.exportReferenceProfile() == source.exportReferenceProfile()
                 && std::abs (restored.getAPVTS().getRawParameterValue (pid::inputGain)->load() - 7.5f) < .01f;
         }
-        juce::XmlElement invalid ("MicForgePreset");
+        juce::XmlElement invalid ("TurdPolishPreset");
         invalid.setAttribute ("version", 999);
         ok = ! restored.restorePresetXml (invalid, error) && ok;
 
@@ -1718,7 +1718,7 @@ int main()
     }
 
     {
-        MicForgeAudioProcessor subject, defaults;
+        TurdPolishAudioProcessor subject, defaults;
         std::array<float, 513> noise {};
         noise.fill (0.002f);
         subject.setNoiseProfile (noise);

@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <vector>
 
-using namespace micforge;
+using namespace turdpolish;
 
 static float sine (double sr, int n, float hz, float amp)
 {
@@ -604,10 +604,10 @@ static int testGuidedCalibration()
 
 static int testStandaloneRouting()
 {
-    using namespace micforge::routing;
+    using namespace turdpolish::routing;
     const juce::String mic ("Microphone (GXT 256 Microphone)");
     const juce::String cable ("CABLE Output (VB-Audio Virtual Cable)");
-    const juce::String renamed ("MicForge Microphone (VB-Audio Virtual Cable)");
+    const juce::String renamed ("TurdPolish Microphone (VB-Audio Virtual Cable)");
     const bool ok = isVbCablePlayback ("CABLE Input (VB-Audio Virtual Cable)")
         && ! isVbCablePlayback (cable)
         && chooseMicrophone (mic, { mic, cable }) == mic

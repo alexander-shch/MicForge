@@ -59,13 +59,13 @@ The **Session** card sits at the top of the window, so the flow reads top to bot
   while it runs the previous render keeps playing. Press Play again (or keep Loop on) to
   hear the new chain on the same voice.
 - **Save WAVs**: the explicit save step — writes the current raw + processed pair to
-  `Documents/MicForge/Sessions` as `micforge-<timestamp>-raw.wav` and
-  `micforge-<timestamp>-processed.wav` (session sample rate, mono, 24-bit). Writing runs on
+  `Documents/TurdPolish/Sessions` as `turdpolish-<timestamp>-raw.wav` and
+  `turdpolish-<timestamp>-processed.wav` (session sample rate, mono, 24-bit). Writing runs on
   a background thread (button shows `Saving...`, status line reports the result).
   Calibration adoption never writes files on its own. `saveSessionWavs()` remains as the
   synchronous API for host/tests.
 - **Load WAV**: open a saved `-raw.wav` to restore the mic audio for A/B playback and
-  Reference Match. MicForge renders the After version with your current chain. Loading a
+  Reference Match. TurdPolish renders the After version with your current chain. Loading a
   WAV keeps the existing calibration and does not recreate the separate wizard takes.
 - Click **Live** in the standalone app to stop the live feed to the selected output.
   In a plugin host, use **Live Monitor** to control the live feed. Session playback

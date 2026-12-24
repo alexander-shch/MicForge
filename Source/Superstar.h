@@ -2,7 +2,7 @@
 
 #include "Dsp.h"
 
-namespace micforge
+namespace turdpolish
 {
 /** Fixed vocal colour, short modulated doubling and a voice-ducked echo. */
 class Superstar

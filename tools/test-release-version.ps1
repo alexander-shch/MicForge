@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $resolver = Join-Path $PSScriptRoot 'resolve-release-version.ps1'
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$repo = [IO.Path]::GetFullPath((Join-Path $tempRoot ("micforge-version-test-" + [guid]::NewGuid().ToString('N'))))
+$repo = [IO.Path]::GetFullPath((Join-Path $tempRoot ("turdpolish-version-test-" + [guid]::NewGuid().ToString('N'))))
 if ([IO.Path]::GetDirectoryName($repo).TrimEnd('\', '/') -ne $tempRoot.TrimEnd('\', '/')) {
     throw 'Invalid temporary repository path'
 }
@@ -25,7 +25,7 @@ try {
     Invoke-TestGit -Arguments @('init', '-q')
     Invoke-TestGit -Arguments @('config', 'user.name', 'Version Test')
     Invoke-TestGit -Arguments @('config', 'user.email', 'version-test@example.invalid')
-    Set-Content -LiteralPath (Join-Path $repo 'CMakeLists.txt') -Value 'set(MICFORGE_BASE_VERSION "0.1.0")'
+    Set-Content -LiteralPath (Join-Path $repo 'CMakeLists.txt') -Value 'set(TURDPOLISH_BASE_VERSION "0.1.0")'
     Invoke-TestGit -Arguments @('add', 'CMakeLists.txt')
     Invoke-TestGit -Arguments @('commit', '-q', '-m', 'chore: initialize')
     Assert-Version '0.1.0' $false

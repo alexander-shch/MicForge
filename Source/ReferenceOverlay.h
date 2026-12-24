@@ -2,7 +2,7 @@
 #include "Pipeline.h"
 #include "ReferenceMatch.h"
 
-namespace micforge
+namespace turdpolish
 {
 // Predict the current EQ's contribution to the captured spectrum. This is a
 // frequency-response preview, so it deliberately excludes dynamics processing.

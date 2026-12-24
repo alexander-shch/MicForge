@@ -17,14 +17,14 @@
 #include "StandaloneMonitorControl.h"
 #include "Superstar.h"
 
-class MicForgeAudioProcessor : public juce::AudioProcessor,
+class TurdPolishAudioProcessor : public juce::AudioProcessor,
                                public StandaloneMonitorControl,
                                private juce::AudioProcessorValueTreeState::Listener,
                                private juce::AsyncUpdater
 {
 public:
-    MicForgeAudioProcessor();
-    ~MicForgeAudioProcessor() override;
+    TurdPolishAudioProcessor();
+    ~TurdPolishAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -35,14 +35,14 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "MicForge"; }
+    const juce::String getName() const override { return "TurdPolish"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override
     {
-        return rawValue (micforge::pid::reverbEnabled) > 0.5f && rawValue (micforge::pid::reverbMix) > 0.0f
-            ? micforge::RoomReverb::tailSeconds : 0.0;
+        return rawValue (turdpolish::pid::reverbEnabled) > 0.5f && rawValue (turdpolish::pid::reverbMix) > 0.0f
+            ? turdpolish::RoomReverb::tailSeconds : 0.0;
     }
 
     int getNumPrograms() override { return 1; }
@@ -118,21 +118,21 @@ public:
     // (reading the on-screen script), and an optional loud/shout take. Each take can be
     // re-recorded on its own; Recalibrate re-runs analysis from the stored takes only.
     static constexpr float manualSpeechLimitSeconds = 30.0f;
-    void requestCalibrationStart (micforge::CalibrationTake take = micforge::CalibrationTake::speech,
+    void requestCalibrationStart (turdpolish::CalibrationTake take = turdpolish::CalibrationTake::speech,
                                   bool finishSpeechManually = false);
     void requestCalibrationStop();
     bool isCalRecording() const noexcept { return calRecording.load(); }
     /** True between requestCalibrationStart() and the audio thread picking the request up. */
     bool isCalibrationStartPending() const noexcept { return calRequestStart.load(); }
     /** Take that is recording, or was recorded last. */
-    micforge::CalibrationTake getActiveCalibrationTake() const noexcept
+    turdpolish::CalibrationTake getActiveCalibrationTake() const noexcept
     {
-        return (micforge::CalibrationTake) calActiveTake.load();
+        return (turdpolish::CalibrationTake) calActiveTake.load();
     }
     bool isAnalysisReady() const noexcept { return calAnalysisReady.load(); }
     float getCalibrationProgress() const noexcept;
     /** Capture limit in seconds. Timed speech takes use the saved Cal Length parameter. */
-    float getCalibrationTargetSeconds (micforge::CalibrationTake take,
+    float getCalibrationTargetSeconds (turdpolish::CalibrationTake take,
                                        bool finishSpeechManually = false) const noexcept;
     std::vector<float> getLiveCalibrationSamples (int maxSamples) const;
     /** Returns 2*buckets interleaved min/max values, normalised to the current peak. */
@@ -140,16 +140,16 @@ public:
 
     /** Stores the finished capture as `take` and consumes the pending-capture flag.
         Rejects too-short, silent or clipped (loud) takes with a user-facing reason. */
-    bool storeCalibrationTake (micforge::CalibrationTake take, juce::String* error = nullptr);
-    void clearCalibrationTake (micforge::CalibrationTake take);
+    bool storeCalibrationTake (turdpolish::CalibrationTake take, juce::String* error = nullptr);
+    void clearCalibrationTake (turdpolish::CalibrationTake take);
     void clearCalibrationTakes();
-    bool hasCalibrationTake (micforge::CalibrationTake take) const noexcept;
-    float getCalibrationTakeSeconds (micforge::CalibrationTake take) const noexcept;
+    bool hasCalibrationTake (turdpolish::CalibrationTake take) const noexcept;
+    float getCalibrationTakeSeconds (turdpolish::CalibrationTake take) const noexcept;
     /** True when the stored takes are complete enough to run (or re-run) calibration. */
     bool hasCalibrationTakesForAnalysis() const noexcept;
     bool hasSavedCalibration() const noexcept { return hasCalibrationProfile; }
 
-    micforge::CalibrationResult runCalibrationAnalysis (bool reapplyReference = false); // blocking, message thread
+    turdpolish::CalibrationResult runCalibrationAnalysis (bool reapplyReference = false); // blocking, message thread
     /** Background calibration analysis used by the editor: the heavy STFT analysis and the
         first wet render happen off the message thread. Uses the stored takes. When
         reapplyReference is true and a reference match sample is retained, the reference
@@ -159,9 +159,9 @@ public:
     bool isCalibrationAnalysisRunning() const noexcept;
     /** True when a finished background analysis is waiting to be collected on the message thread. */
     bool hasPendingCalibrationResult() const noexcept;
-    std::shared_ptr<const micforge::CalibrationResult> collectCalibrationAnalysis();
-    std::shared_ptr<const micforge::CalibrationResult> getLatestResult() const;
-    void applyAutoValues (const micforge::AutoValues& av);
+    std::shared_ptr<const turdpolish::CalibrationResult> collectCalibrationAnalysis();
+    std::shared_ptr<const turdpolish::CalibrationResult> getLatestResult() const;
+    void applyAutoValues (const turdpolish::AutoValues& av);
     void setNoiseProfile (const std::array<float, 513>& psd);
 
     bool startReferenceMatch (const juce::File& referenceFile);
@@ -171,7 +171,7 @@ public:
     void clearRetainedReference();
     bool isReferenceMatchRunning() const noexcept;
     bool collectReferenceMatch (juce::String& status);
-    micforge::ReferenceSettings getReferencePlot() const
+    turdpolish::ReferenceSettings getReferencePlot() const
     {
         const std::lock_guard<std::mutex> lock (plotMutex);
         return referencePlot;
@@ -179,7 +179,7 @@ public:
     juce::String exportReferenceProfile() const;
     bool importReferenceProfile (const juce::String&, juce::String& warning);
     unsigned long long getReferenceRevision() const noexcept { return referenceSnapshot.getVersion(); }
-    micforge::ChainParams getDisplayedChainParams() const { return readEffectiveParams(); }
+    turdpolish::ChainParams getDisplayedChainParams() const { return readEffectiveParams(); }
     bool isEditingReferenceEq() const;
     void setDisplayedEqValue (const char* id, float value);
 
@@ -252,7 +252,7 @@ public:
     float getInputLevelDb() const noexcept { return inputLevelDb.load(); }
     float getOutputLevelDb() const noexcept { return outputLevelDb.load(); }
     bool isGateOpen() const noexcept { return gateOpen.load(); }
-    micforge::SpeechGate::State getGateState() const noexcept { return gateState.load(); }
+    turdpolish::SpeechGate::State getGateState() const noexcept { return gateState.load(); }
     float getGateReductionDb() const noexcept { return gateReductionDb.load(); }
     float getCompGrDb() const noexcept { return compGrDb.load(); }
     float getDeEssGrDb() const noexcept { return deessGrDb.load(); }
@@ -271,7 +271,7 @@ private:
         std::atomic<bool> running { false }, ready { false };
         bool ok = false;
         juce::String status;
-        micforge::ReferenceSettings settings;
+        turdpolish::ReferenceSettings settings;
         unsigned long long epoch = 0;
         int sessionGeneration = 0;
         bool fromFile = false;
@@ -283,7 +283,7 @@ private:
     };
     std::shared_ptr<ReferenceJob> referenceJob = std::make_shared<ReferenceJob>();
     std::shared_ptr<std::atomic<unsigned long long>> referenceEpoch = std::make_shared<std::atomic<unsigned long long>> (0);
-    micforge::ReferenceSnapshot referenceSnapshot;
+    turdpolish::ReferenceSnapshot referenceSnapshot;
     static void performReferenceMatch (const std::shared_ptr<ReferenceJob>& job,
                                        std::shared_ptr<const SessionBuffers> session,
                                        double sr, float gain,
@@ -296,7 +296,7 @@ private:
     bool reapplyRetainedReference (double sessionRate);
     std::vector<float> retainedReference;   // decoded mono sample kept for Recalibrate
     double retainedReferenceRate = 0.0;
-    micforge::ChainParams readEffectiveParams (bool* active = nullptr, micforge::ChainParams* base = nullptr) const;
+    turdpolish::ChainParams readEffectiveParams (bool* active = nullptr, turdpolish::ChainParams* base = nullptr) const;
     struct RawParameter
     {
         const char* id = nullptr;
@@ -319,8 +319,8 @@ private:
 
     // Accessed on the message thread after collecting a match.
     mutable std::mutex plotMutex;
-    micforge::ReferenceSettings referencePlot;
-    void setReferencePlot (const micforge::ReferenceSettings& r)
+    turdpolish::ReferenceSettings referencePlot;
+    void setReferencePlot (const turdpolish::ReferenceSettings& r)
     {
         const std::lock_guard<std::mutex> lock (plotMutex);
         referencePlot = r;
@@ -357,13 +357,13 @@ private:
         std::mutex mutex;
         std::atomic<bool> running { false };
         std::atomic<bool> hasResult { false };
-        micforge::CalibrationResult result;
+        turdpolish::CalibrationResult result;
         std::vector<float> dry;
         std::vector<float> wet;
         double sampleRate = 48000.0;
         bool reapplyReference = false;
     };
-    void commitCalibrationResult (const micforge::CalibrationResult& result, std::vector<float> dry,
+    void commitCalibrationResult (const turdpolish::CalibrationResult& result, std::vector<float> dry,
                                   std::vector<float> wet, double sampleRate, bool sessionReady,
                                   bool reapplyReference = false);
     std::shared_ptr<AnalysisJob> analysisJob;
@@ -392,7 +392,7 @@ private:
     std::shared_ptr<SessionSaveJob> sessionSaveJob;
 
     juce::AudioProcessorValueTreeState apvts;
-    micforge::Superstar superstar;
+    turdpolish::Superstar superstar;
     std::atomic<bool> superstarEnabled { false };
     std::atomic<float> superstarMix { 0.55f };
     std::function<bool (bool)> localMonitorHandler;
@@ -401,19 +401,19 @@ private:
     std::function<StandaloneMicStatus()> micStatusReader;
     std::function<void (juce::Component&)> micRecoveryHandler;
     bool localMonitorEnabled = false;
-    micforge::SpeechGate gate;
-    micforge::GateReleaseLink gateReleaseLink;
-    micforge::SpectralDenoiser denoiser;
-    micforge::AutoEq eq;
-    micforge::Compressor compressor;
-    micforge::DeEsser deEsser;
-    micforge::RoomReverb reverb;
-    micforge::Limiter limiter;
-    micforge::AutoEq matchedEq;
-    micforge::Compressor matchedCompressor;
-    micforge::DeEsser matchedDeEsser;
-    micforge::RoomReverb matchedReverb;
-    micforge::Limiter matchedLimiter;
+    turdpolish::SpeechGate gate;
+    turdpolish::GateReleaseLink gateReleaseLink;
+    turdpolish::SpectralDenoiser denoiser;
+    turdpolish::AutoEq eq;
+    turdpolish::Compressor compressor;
+    turdpolish::DeEsser deEsser;
+    turdpolish::RoomReverb reverb;
+    turdpolish::Limiter limiter;
+    turdpolish::AutoEq matchedEq;
+    turdpolish::Compressor matchedCompressor;
+    turdpolish::DeEsser matchedDeEsser;
+    turdpolish::RoomReverb matchedReverb;
+    turdpolish::Limiter matchedLimiter;
     juce::AudioBuffer<float> matchedBuffer;
     bool matchedWasActive = false;
 
@@ -423,9 +423,9 @@ private:
     std::vector<float> calRecordBuffer;
     int calWritePos = 0;
     int calTargetSamples = 0;
-    std::atomic<int> calPendingTake { (int) micforge::CalibrationTake::speech };
+    std::atomic<int> calPendingTake { (int) turdpolish::CalibrationTake::speech };
     std::atomic<bool> calPendingManualSpeech { false };
-    std::atomic<int> calActiveTake { (int) micforge::CalibrationTake::speech };
+    std::atomic<int> calActiveTake { (int) turdpolish::CalibrationTake::speech };
     std::atomic<bool> calRequestStart { false };
     std::atomic<bool> calRequestStop { false };
     std::atomic<bool> calRecording { false };
@@ -438,8 +438,8 @@ private:
     double calTakesSampleRate = 0.0;
 
     mutable juce::SpinLock resultLock;
-    std::shared_ptr<const micforge::CalibrationResult> latestResult;
-    std::optional<micforge::CalibrationLevels> savedLevels;
+    std::shared_ptr<const turdpolish::CalibrationResult> latestResult;
+    std::optional<turdpolish::CalibrationLevels> savedLevels;
     juce::String savedSummary;
     std::array<float, 513> savedNoisePsd {};
     bool hasCalibrationProfile = false;
@@ -505,10 +505,10 @@ private:
     std::atomic<float> inputLevelDb { -120.0f }, outputLevelDb { -120.0f };
     std::atomic<float> compGrDb { 0.0f }, deessGrDb { 0.0f }, limiterGrDb { 0.0f };
     std::atomic<bool> gateOpen { false };
-    std::atomic<micforge::SpeechGate::State> gateState { micforge::SpeechGate::State::bypassed };
+    std::atomic<turdpolish::SpeechGate::State> gateState { turdpolish::SpeechGate::State::bypassed };
     std::atomic<float> gateReductionDb { 0.0f };
 
     int lastReportedLatency = -1;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MicForgeAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TurdPolishAudioProcessor)
 };

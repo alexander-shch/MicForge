@@ -1,6 +1,6 @@
 # Developer guide
 
-MicForge uses C++17, JUCE and CMake. The JUCE source is pinned in `third_party/JUCE`.
+TurdPolish uses C++17, JUCE and CMake. The JUCE source is pinned in `third_party/JUCE`.
 
 ## Source map
 
@@ -24,23 +24,23 @@ cmake --build build --config Release --parallel
 For Visual Studio 2019, use `Visual Studio 16 2019` as the generator.
 
 Outputs:
-- `build/MicForge_artefacts/Release/VST3/MicForge.vst3`
-- `build/MicForge_artefacts/Release/Standalone/MicForge.exe`
+- `build/TurdPolish_artefacts/Release/VST3/TurdPolish.vst3`
+- `build/TurdPolish_artefacts/Release/Standalone/TurdPolish.exe`
 
 Tests:
 ```powershell
-.\build\Release\MicForgeTests.exe            # DSP: gate pre-open, STFT reconstruction, limiter, legacy + guided (3-take) calibration analysis, reference fixtures, standalone routing
-.\build\Release\MicForgeProcessorTest.exe    # processor flow, guided takes + per-take retake + Recalibrate, async calibration/refresh/save, retained-reference re-apply, state, A/B align + level match, mono<->stereo layout, live input diagnostics, session playback (loop, SR mismatch, mid-block end, monitor off), Live Monitor, per-take rejection/cancel/failure, UI snapshots + guided UI walk (JUCE_MODAL_LOOPS_PERMITTED=1 on this target only)
-.\build\Release\MicForgeIntegrationTest.exe  # real voice: clipper/voices/Recording (76).wav as three guided takes (noise slices + 21.5..29.5 s speech + loud 21.5..26.5 s) -> session -> WAV export -> Before/After audition + level match
+.\build\Release\TurdPolishTests.exe            # DSP: gate pre-open, STFT reconstruction, limiter, legacy + guided (3-take) calibration analysis, reference fixtures, standalone routing
+.\build\Release\TurdPolishProcessorTest.exe    # processor flow, guided takes + per-take retake + Recalibrate, async calibration/refresh/save, retained-reference re-apply, state, A/B align + level match, mono<->stereo layout, live input diagnostics, session playback (loop, SR mismatch, mid-block end, monitor off), Live Monitor, per-take rejection/cancel/failure, UI snapshots + guided UI walk (JUCE_MODAL_LOOPS_PERMITTED=1 on this target only)
+.\build\Release\TurdPolishIntegrationTest.exe  # real voice: clipper/voices/Recording (76).wav as three guided takes (noise slices + 21.5..29.5 s speech + loud 21.5..26.5 s) -> session -> WAV export -> Before/After audition + level match
 ```
 
-`MicForgeIntegrationTest` looks for `../clipper/voices/Recording (76).wav` relative to the
+`TurdPolishIntegrationTest` looks for `../clipper/voices/Recording (76).wav` relative to the
 project (or takes a WAV path as `argv[1]`); it prints `INTEGRATION SKIPPED` and exits 0 if
 the fixture is absent. It exercises the 21.5-29.5 s calibration window and the 40.0-50.0 s
 session window of that recording, and checks the exported raw/processed WAVs (level, limiter
 ceiling, pause noise reduction, gate not chopping speech, A/B difference) and the Before/After
 playback match. Session exports from tests go to `build/session_test` and
-`build/integration_sessions` (override folder via `MICFORGE_SESSION_DIR`).
+`build/integration_sessions` (override folder via `TURDPOLISH_SESSION_DIR`).
 
 GitHub Actions runs the DSP and processor tests on pull requests to `main`, pushes to
 `main`, version tags, and manual runs. It also builds the Windows installer and runs

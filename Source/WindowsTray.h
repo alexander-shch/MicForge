@@ -21,9 +21,9 @@ public:
         WNDCLASSW cls {};
         cls.lpfnWndProc = windowProc;
         cls.hInstance = instance;
-        cls.lpszClassName = L"MicForgeTrayWindow";
+        cls.lpszClassName = L"TurdPolishTrayWindow";
         RegisterClassW (&cls);
-        window = CreateWindowExW (0, cls.lpszClassName, L"MicForge", WS_OVERLAPPED,
+        window = CreateWindowExW (0, cls.lpszClassName, L"TurdPolish", WS_OVERLAPPED,
                                   0, 0, 0, 0, nullptr, nullptr, instance, this);
         // JUCE embeds this named icon group when ICON_BIG is set in CMake.
         icon = static_cast<HICON> (LoadImageW (instance, L"IDI_ICON1", IMAGE_ICON,
@@ -37,7 +37,7 @@ public:
             data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             data.uCallbackMessage = trayMessage;
             data.hIcon = icon;
-            lstrcpynW (data.szTip, L"MicForge", (int) std::size (data.szTip));
+            lstrcpynW (data.szTip, L"TurdPolish", (int) std::size (data.szTip));
             available = Shell_NotifyIconW (NIM_ADD, &data) != FALSE;
         }
     }

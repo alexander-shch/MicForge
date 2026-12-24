@@ -16,48 +16,50 @@
 
 [Setup]
 AppId={{9747C7EC-706D-4D2F-8384-49572CF19728}
-AppName=MicForge
+AppName=TurdPolish
 AppVersion={#AppVersion}
 AppPublisher=AfterHoursAudio
-DefaultDirName={localappdata}\Programs\MicForge
-DefaultGroupName=MicForge
+DefaultDirName={localappdata}\Programs\TurdPolish
+DefaultGroupName=TurdPolish
+UsePreviousAppDir=no
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename=MicForge-{#AppVersion}-Windows-x64-Setup
+OutputBaseFilename=TurdPolish-{#AppVersion}-Windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
-UninstallDisplayIcon={app}\MicForge.exe
-SetupIconFile=..\assets\MicForge.ico
+UninstallDisplayIcon={app}\TurdPolish.exe
+SetupIconFile=..\assets\TurdPolish.ico
 CloseApplications=yes
 RestartApplications=no
 InfoBeforeFile=VBCableNotice.txt
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "startup"; Description: "Start MicForge in the notification area when I sign in"
-Name: "vst3"; Description: "Install MicForge VST3 for compatible audio apps (requires administrator approval)"; Flags: unchecked
+Name: "startup"; Description: "Start TurdPolish in the notification area when I sign in"
+Name: "vst3"; Description: "Install TurdPolish VST3 for compatible audio apps (requires administrator approval)"; Flags: unchecked
 Name: "vbcable"; Description: "Install VB-CABLE by VB-Audio (requires administrator approval)"; Check: NeedsCable
 
 [Files]
-Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "MicForge.exe"; Flags: ignoreversion
-Source: "{#Vst3Setup}"; DestDir: "{tmp}"; DestName: "MicForgeVST3Setup.exe"; Tasks: vst3; Flags: deleteafterinstall
-Source: "{#CableDir}\*"; DestDir: "{tmp}\MicForgeVBCable"; Tasks: vbcable; Flags: recursesubdirs createallsubdirs deleteafterinstall
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "TurdPolish.exe"; Flags: ignoreversion
+Source: "{#Vst3Setup}"; DestDir: "{tmp}"; DestName: "TurdPolishVST3Setup.exe"; Tasks: vst3; Flags: deleteafterinstall
+Source: "{#CableDir}\*"; DestDir: "{tmp}\TurdPolishVBCable"; Tasks: vbcable; Flags: recursesubdirs createallsubdirs deleteafterinstall
 
 [Icons]
-Name: "{group}\MicForge"; Filename: "{app}\MicForge.exe"
-Name: "{autodesktop}\MicForge"; Filename: "{app}\MicForge.exe"; Tasks: desktopicon
+Name: "{group}\TurdPolish"; Filename: "{app}\TurdPolish.exe"
+Name: "{autodesktop}\TurdPolish"; Filename: "{app}\TurdPolish.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MicForge"; ValueData: """{app}\MicForge.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MicForge"; Flags: deletevalue; Check: not WizardIsTaskSelected('startup')
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TurdPolish"; ValueData: """{app}\TurdPolish.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TurdPolish"; Flags: deletevalue; Check: not WizardIsTaskSelected('startup')
 
 [UninstallDelete]
 Type: files; Name: "{app}\configure-virtual-mic.flag"
 
 [Run]
-Filename: "{app}\MicForge.exe"; Description: "Launch MicForge"; Flags: nowait postinstall skipifsilent; Check: not CableRestartRequired
+Filename: "{app}\TurdPolish.exe"; Description: "Launch TurdPolish"; Flags: nowait postinstall skipifsilent; Check: not CableRestartRequired
 
 [Code]
 var
@@ -126,38 +128,38 @@ begin
 
   if WizardIsTaskSelected('vst3') then
   begin
-    if not ShellExec('runas', ExpandConstant('{tmp}\MicForgeVST3Setup.exe'),
+    if not ShellExec('runas', ExpandConstant('{tmp}\TurdPolishVST3Setup.exe'),
          '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', ExpandConstant('{tmp}'),
          SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
       Log('Could not start VST3 setup: ' + IntToStr(ResultCode));
-      SuppressibleMsgBox('VST3 setup could not start or administrator approval was cancelled. Run MicForge Setup again to install the VST3.', mbInformation, MB_OK, IDOK);
+      SuppressibleMsgBox('VST3 setup could not start or administrator approval was cancelled. Run TurdPolish Setup again to install the VST3.', mbInformation, MB_OK, IDOK);
     end
     else if ResultCode <> 0 then
     begin
       Log('VST3 setup exited with code ' + IntToStr(ResultCode));
-      SuppressibleMsgBox('The VST3 could not be installed. Close any audio apps using MicForge and run Setup again.', mbInformation, MB_OK, IDOK);
+      SuppressibleMsgBox('The VST3 could not be installed. Close any audio apps using TurdPolish and run Setup again.', mbInformation, MB_OK, IDOK);
     end;
   end;
 
   if WizardIsTaskSelected('vbcable') and NeedsCable then
   begin
-    if ShellExec('runas', ExpandConstant('{tmp}\MicForgeVBCable\VBCABLE_Setup_x64.exe'),
-                 '-i -h', ExpandConstant('{tmp}\MicForgeVBCable'), SW_SHOWNORMAL,
+    if ShellExec('runas', ExpandConstant('{tmp}\TurdPolishVBCable\VBCABLE_Setup_x64.exe'),
+                 '-i -h', ExpandConstant('{tmp}\TurdPolishVBCable'), SW_SHOWNORMAL,
                  ewWaitUntilTerminated, ResultCode) then
     begin
       if ResultCode = 0 then
       begin
         RestartForCable := True;
-        { Configure MicForge on its next launch, after Windows restarts. }
+        { Configure TurdPolish on its next launch, after Windows restarts. }
         if not SaveStringToFile(ExpandConstant('{app}\configure-virtual-mic.flag'), '1', False) then
-          MsgBox('Could not schedule automatic microphone setup. Use Virtual microphone setup from the MicForge tray menu.', mbInformation, MB_OK);
+          MsgBox('Could not schedule automatic microphone setup. Use Virtual microphone setup from the TurdPolish tray menu.', mbInformation, MB_OK);
       end
       else
         MsgBox('VB-CABLE setup returned an error. You can install it from https://www.vb-cable.com/ later.', mbInformation, MB_OK);
     end
     else
-      MsgBox('VB-CABLE setup was cancelled or could not start. MicForge is still installed.', mbInformation, MB_OK);
+      MsgBox('VB-CABLE setup was cancelled or could not start. TurdPolish is still installed.', mbInformation, MB_OK);
   end;
 end;
 

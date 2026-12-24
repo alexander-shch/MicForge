@@ -1,10 +1,10 @@
-"""Offline prototype for MicForge Reference Match.
+"""Offline prototype for TurdPolish Reference Match.
 
 Compares a raw voice recording (source) against a reference voice clip (target):
   - speech-frame selection (energy gate + clipping reject)
   - 1/3-octave LTAS (median of speech frames), F0, crest / loudness spread, sibilance ratio
   - clamped EQ delta + Match Amount
-  - checks how well (a) an ideal EQ curve and (b) 4 peaking bands (MicForge's EQ)
+  - checks how well (a) an ideal EQ curve and (b) 4 peaking bands (TurdPolish's EQ)
     reduce the LTAS error on the actual source recording.
 
 Usage:
@@ -435,7 +435,7 @@ def main():
         print(f"  {label:16s}: {rms_e:.2f} / {max_e:.2f} dB error")
 
     bands = fit_4_bands(delta, sr, args.amount, args.gain_cap)
-    print("\n4-band peaking fit (MicForge EQ layout):")
+    print("\n4-band peaking fit (TurdPolish EQ layout):")
     for i, (f0, q, g) in enumerate(bands, 1):
         print(f"  band {i}: {f0:6.0f} Hz  Q={q:.2f}  gain={g:+.1f} dB")
     y = apply_biquads(src_hp, bands, sr)

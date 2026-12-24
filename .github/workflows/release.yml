@@ -45,17 +45,17 @@ jobs:
 
       - name: Configure CMake
         shell: pwsh
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DMICFORGE_VERSION=${{ steps.version.outputs.version }}"
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DTURDPOLISH_VERSION=${{ steps.version.outputs.version }}"
 
       - name: Build standalone, VST3 and tests
-        run: cmake --build build --config Release --target MicForge_Standalone MicForge_VST3 MicForgeTests MicForgeProcessorTest --parallel 2
+        run: cmake --build build --config Release --target TurdPolish_Standalone TurdPolish_VST3 TurdPolishTests TurdPolishProcessorTest --parallel 2
 
       - name: Run tests
         shell: pwsh
         run: |
-          & ./build/Release/MicForgeTests.exe
+          & ./build/Release/TurdPolishTests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & ./build/Release/MicForgeProcessorTest.exe
+          & ./build/Release/TurdPolishProcessorTest.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Smoke test standalone startup
@@ -81,23 +81,23 @@ jobs:
       - name: Smoke test installed app
         shell: pwsh
         run: |
-          ./tools/test-installer.ps1 -InstallerPath "build/installer/MicForge-${{ steps.version.outputs.version }}-Windows-x64-Setup.exe" -ExpectedVst3Binary 'build/MicForge_artefacts/Release/VST3/MicForge.vst3/Contents/x86_64-win/MicForge.vst3'
+          ./tools/test-installer.ps1 -InstallerPath "build/installer/TurdPolish-${{ steps.version.outputs.version }}-Windows-x64-Setup.exe" -ExpectedVst3Binary 'build/TurdPolish_artefacts/Release/VST3/TurdPolish.vst3/Contents/x86_64-win/TurdPolish.vst3'
 
       - name: Package downloads
         shell: pwsh
         run: |
           $version = '${{ steps.version.outputs.version }}'
-          ./tools/package-windows.ps1 -Version $version -InstallerPath "build/installer/MicForge-$version-Windows-x64-Setup.exe"
+          ./tools/package-windows.ps1 -Version $version -InstallerPath "build/installer/TurdPolish-$version-Windows-x64-Setup.exe"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MicForge-Windows-x64
+          name: TurdPolish-Windows-x64
           path: build/release-assets/*
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MicForge-release-notes
+          name: TurdPolish-release-notes
           path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
 
@@ -110,12 +110,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MicForge-Windows-x64
+          name: TurdPolish-Windows-x64
           path: release-assets
 
       - uses: actions/download-artifact@v4
         with:
-          name: MicForge-release-notes
+          name: TurdPolish-release-notes
           path: release-notes
 
       - name: Publish GitHub release
@@ -123,7 +123,7 @@ jobs:
         with:
           tag_name: v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: MicForge ${{ needs.build.outputs.version }}
+          name: TurdPolish ${{ needs.build.outputs.version }}
           make_latest: true
           files: release-assets/*
           fail_on_unmatched_files: true

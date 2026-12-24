@@ -17,14 +17,14 @@ if (-not $compiler) {
     }
 }
 if (-not $compiler) { throw 'Inno Setup 6 is required to build the installer.' }
-$exe = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'MicForge_artefacts/Release/Standalone/MicForge.exe')).Path
-$vst3 = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'MicForge_artefacts/Release/VST3/MicForge.vst3')).Path
-if (-not (Test-Path -LiteralPath (Join-Path $vst3 'Contents/x86_64-win/MicForge.vst3') -PathType Leaf)) {
+$exe = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'TurdPolish_artefacts/Release/Standalone/TurdPolish.exe')).Path
+$vst3 = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'TurdPolish_artefacts/Release/VST3/TurdPolish.vst3')).Path
+if (-not (Test-Path -LiteralPath (Join-Path $vst3 'Contents/x86_64-win/TurdPolish.vst3') -PathType Leaf)) {
     throw 'Build the Release VST3 bundle before building the installer.'
 }
 $output = (New-Item -ItemType Directory -Force -Path (Join-Path $BuildDirectory 'installer')).FullName
-$script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/MicForge.iss')).Path
-$vst3Script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/MicForgeVST3.iss')).Path
+$script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/TurdPolish.iss')).Path
+$vst3Script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/TurdPolishVST3.iss')).Path
 $archive = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../installer/vendor/VBCABLE_Driver_Pack46.zip')).Path
 $expectedHash = 'BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90'
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
@@ -40,7 +40,7 @@ try {
     }
     & $compiler "/DAppVersion=$Version" "/DSourceVst3=$vst3" "/DOutputDir=$cableDir" $vst3Script
     if ($LASTEXITCODE -ne 0) { throw "VST3 installer build failed with code $LASTEXITCODE." }
-    $vst3Setup = Join-Path $cableDir 'MicForgeVST3Setup.exe'
+    $vst3Setup = Join-Path $cableDir 'TurdPolishVST3Setup.exe'
     & $compiler "/DAppVersion=$Version" "/DSourceExe=$exe" "/DOutputDir=$output" "/DCableDir=$driverDir" "/DVst3Setup=$vst3Setup" $script
     $compileExitCode = $LASTEXITCODE
 }
@@ -53,6 +53,6 @@ finally {
     Remove-Item -LiteralPath $resolvedCableDir -Recurse -Force
 }
 if ($compileExitCode -ne 0) { exit $compileExitCode }
-$setup = Join-Path $output "MicForge-$Version-Windows-x64-Setup.exe"
+$setup = Join-Path $output "TurdPolish-$Version-Windows-x64-Setup.exe"
 if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Installer not found: $setup" }
 Write-Host "Installer written to $setup"

@@ -7,7 +7,7 @@
 #include <locale>
 #include <sstream>
 
-using namespace micforge;
+using namespace turdpolish;
 
 namespace
 {
@@ -238,14 +238,14 @@ std::vector<float> resampleWindowedSinc (const std::vector<float>& in, double sr
     return out;
 }
 
-/** Writes the raw + processed WAV pair into Documents/MicForge/Sessions (or MICFORGE_SESSION_DIR).
+/** Writes the raw + processed WAV pair into Documents/TurdPolish/Sessions (or TURDPOLISH_SESSION_DIR).
     Free function so the background save thread never touches the processor instance. */
 bool writeWavPair (const std::vector<float>& dry, const std::vector<float>& wet, double sampleRate,
                    juce::String* statusMessage)
 {
     auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                      .getChildFile ("MicForge").getChildFile ("Sessions");
-    const auto overrideDir = juce::SystemStats::getEnvironmentVariable ("MICFORGE_SESSION_DIR", {});
+                      .getChildFile ("TurdPolish").getChildFile ("Sessions");
+    const auto overrideDir = juce::SystemStats::getEnvironmentVariable ("TURDPOLISH_SESSION_DIR", {});
     if (overrideDir.isNotEmpty())
         folder = juce::File (overrideDir);
     const auto created = folder.createDirectory();
@@ -263,7 +263,7 @@ bool writeWavPair (const std::vector<float>& dry, const std::vector<float>& wet,
     juce::File dryFile, wetFile;
     for (int suffix = 0; ; ++suffix)
     {
-        const auto base = "micforge-" + stamp + (suffix == 0 ? juce::String() : "-" + juce::String (suffix));
+        const auto base = "turdpolish-" + stamp + (suffix == 0 ? juce::String() : "-" + juce::String (suffix));
         dryFile = folder.getChildFile (base + "-raw.wav");
         wetFile = folder.getChildFile (base + "-processed.wav");
         if (! dryFile.exists() && ! wetFile.exists()) break;
@@ -296,17 +296,17 @@ bool writeWavPair (const std::vector<float>& dry, const std::vector<float>& wet,
     {
         *statusMessage = ok
             ? ("Saved " + dryFile.getFileName() + " + " + wetFile.getFileName() + " to "
-               + (isDefaultFolder ? juce::String ("Documents/MicForge/Sessions") : folder.getFullPathName()))
+               + (isDefaultFolder ? juce::String ("Documents/TurdPolish/Sessions") : folder.getFullPathName()))
             : juce::String ("Could not save WAV files.");
     }
     return ok;
 }
 }
 
-MicForgeAudioProcessor::MicForgeAudioProcessor()
+TurdPolishAudioProcessor::TurdPolishAudioProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "MICFORGE", createParameterLayout())
+      apvts (*this, nullptr, "TURDPOLISH", createParameterLayout())
 {
     auto cache = [this] (const char* id)
     {
@@ -331,7 +331,7 @@ MicForgeAudioProcessor::MicForgeAudioProcessor()
     analysisJob = std::make_shared<AnalysisJob>();
 }
 
-MicForgeAudioProcessor::~MicForgeAudioProcessor()
+TurdPolishAudioProcessor::~TurdPolishAudioProcessor()
 {
     cancelPendingUpdate();
     for (auto* p : getParameters())
@@ -339,7 +339,7 @@ MicForgeAudioProcessor::~MicForgeAudioProcessor()
             apvts.removeParameterListener (ranged->getParameterID(), this);
 }
 
-bool MicForgeAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool TurdPolishAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     if (layouts.inputBuses.size() != 1 || layouts.outputBuses.size() != 1)
         return false;
@@ -352,7 +352,7 @@ bool MicForgeAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
     return supported (layouts.getMainInputChannelSet()) && supported (layouts.getMainOutputChannelSet());
 }
 
-void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate.store (sampleRate);
     if (supportsSuperstar()) superstar.prepare (sampleRate);
@@ -458,7 +458,7 @@ void MicForgeAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     updateReportedLatency();
 }
 
-bool MicForgeAudioProcessor::supportsSuperstar() const noexcept
+bool TurdPolishAudioProcessor::supportsSuperstar() const noexcept
 {
    #if JUCE_WINDOWS
     return wrapperType == wrapperType_Standalone;
@@ -467,25 +467,25 @@ bool MicForgeAudioProcessor::supportsSuperstar() const noexcept
    #endif
 }
 
-bool MicForgeAudioProcessor::canEnableSuperstar() const noexcept
+bool TurdPolishAudioProcessor::canEnableSuperstar() const noexcept
 {
     return supportsSuperstar() && hasCalibrationProfile;
 }
 
-void MicForgeAudioProcessor::setSuperstarEnabled (bool enabled)
+void TurdPolishAudioProcessor::setSuperstarEnabled (bool enabled)
 {
     if (enabled && ! canEnableSuperstar()) return;
     if (enabled) requestSessionStopPlayback();
     superstarEnabled.store (enabled);
 }
 
-void MicForgeAudioProcessor::setSuperstarMix (float mix) noexcept
+void TurdPolishAudioProcessor::setSuperstarMix (float mix) noexcept
 {
     if (std::isfinite (mix))
         superstarMix.store (juce::jlimit (0.0f, 1.0f, mix));
 }
 
-void MicForgeAudioProcessor::releaseResources()
+void TurdPolishAudioProcessor::releaseResources()
 {
     calRecording.store (false);
     if (sessionRecording.load())
@@ -496,7 +496,7 @@ void MicForgeAudioProcessor::releaseResources()
     sessionPlaying.store (false);
 }
 
-void MicForgeAudioProcessor::updateReportedLatency()
+void TurdPolishAudioProcessor::updateReportedLatency()
 {
     const double sr = currentSampleRate.load();
     const float laMs = rawValue (pid::gateLookahead);
@@ -508,12 +508,12 @@ void MicForgeAudioProcessor::updateReportedLatency()
     }
 }
 
-void MicForgeAudioProcessor::handleAsyncUpdate()
+void TurdPolishAudioProcessor::handleAsyncUpdate()
 {
     updateReportedLatency();
 }
 
-void MicForgeAudioProcessor::parameterChanged (const juce::String& parameterID, float)
+void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float)
 {
     referenceEpoch->fetch_add (1, std::memory_order_relaxed);
     // Host latency notifications belong on the message thread; AsyncUpdater also cancels
@@ -522,7 +522,7 @@ void MicForgeAudioProcessor::parameterChanged (const juce::String& parameterID, 
         triggerAsyncUpdate();
 }
 
-void MicForgeAudioProcessor::setParam (const char* id, float value)
+void TurdPolishAudioProcessor::setParam (const char* id, float value)
 {
     if (auto* p = apvts.getParameter (id))
     {
@@ -530,7 +530,7 @@ void MicForgeAudioProcessor::setParam (const char* id, float value)
     }
 }
 
-void MicForgeAudioProcessor::resetToDefaults()
+void TurdPolishAudioProcessor::resetToDefaults()
 {
     // The reference overlay is separate from the host parameters. Clear it too,
     // otherwise it continues to override the default EQ and dynamics settings.
@@ -548,19 +548,19 @@ void MicForgeAudioProcessor::resetToDefaults()
         }
 }
 
-void MicForgeAudioProcessor::applyAutoValues (const AutoValues& av)
+void TurdPolishAudioProcessor::applyAutoValues (const AutoValues& av)
 {
     visitAutoValues (av, [this] (const char* id, float v) { setParam (id, v); });
 }
 
-void MicForgeAudioProcessor::setNoiseProfile (const std::array<float, 513>& psd)
+void TurdPolishAudioProcessor::setNoiseProfile (const std::array<float, 513>& psd)
 {
     savedNoisePsd = psd;
     hasCalibrationProfile = true;
     denoiser.setNoiseProfile (psd);
 }
 
-void MicForgeAudioProcessor::requestCalibrationStart (CalibrationTake take, bool finishSpeechManually)
+void TurdPolishAudioProcessor::requestCalibrationStart (CalibrationTake take, bool finishSpeechManually)
 {
     referenceEpoch->fetch_add (1);
     calPendingTake.store ((int) take);
@@ -570,12 +570,12 @@ void MicForgeAudioProcessor::requestCalibrationStart (CalibrationTake take, bool
     calRequestStart.store (true);
 }
 
-void MicForgeAudioProcessor::requestCalibrationStop()
+void TurdPolishAudioProcessor::requestCalibrationStop()
 {
     calRequestStop.store (true);
 }
 
-float MicForgeAudioProcessor::getCalibrationTargetSeconds (CalibrationTake take,
+float TurdPolishAudioProcessor::getCalibrationTargetSeconds (CalibrationTake take,
                                                           bool finishSpeechManually) const noexcept
 {
     if (take == CalibrationTake::speech && finishSpeechManually)
@@ -583,7 +583,7 @@ float MicForgeAudioProcessor::getCalibrationTargetSeconds (CalibrationTake take,
     return calibrationTakeTargetSeconds (take, rawValue (pid::calSeconds));
 }
 
-bool MicForgeAudioProcessor::storeCalibrationTake (CalibrationTake take, juce::String* error)
+bool TurdPolishAudioProcessor::storeCalibrationTake (CalibrationTake take, juce::String* error)
 {
     if (error != nullptr) error->clear();
     const int n = std::max (0, std::min (calNumSamples.load(), (int) calRecordBuffer.size()));
@@ -626,7 +626,7 @@ bool MicForgeAudioProcessor::storeCalibrationTake (CalibrationTake take, juce::S
     return true;
 }
 
-void MicForgeAudioProcessor::clearCalibrationTake (CalibrationTake take)
+void TurdPolishAudioProcessor::clearCalibrationTake (CalibrationTake take)
 {
     const int index = (int) take;
     if (index < 0 || index > 2) return;
@@ -635,38 +635,38 @@ void MicForgeAudioProcessor::clearCalibrationTake (CalibrationTake take)
         calTakesSampleRate = 0.0;
 }
 
-void MicForgeAudioProcessor::clearCalibrationTakes()
+void TurdPolishAudioProcessor::clearCalibrationTakes()
 {
     for (auto& t : calTakes) t.clear();
     calTakesSampleRate = 0.0;
 }
 
-bool MicForgeAudioProcessor::hasCalibrationTake (CalibrationTake take) const noexcept
+bool TurdPolishAudioProcessor::hasCalibrationTake (CalibrationTake take) const noexcept
 {
     const int index = (int) take;
     return index >= 0 && index <= 2 && ! calTakes[(size_t) index].empty();
 }
 
-float MicForgeAudioProcessor::getCalibrationTakeSeconds (CalibrationTake take) const noexcept
+float TurdPolishAudioProcessor::getCalibrationTakeSeconds (CalibrationTake take) const noexcept
 {
     const int index = (int) take;
     if (index < 0 || index > 2 || calTakesSampleRate <= 0.0) return 0.0f;
     return (float) ((double) calTakes[(size_t) index].size() / calTakesSampleRate);
 }
 
-bool MicForgeAudioProcessor::hasCalibrationTakesForAnalysis() const noexcept
+bool TurdPolishAudioProcessor::hasCalibrationTakesForAnalysis() const noexcept
 {
     return calTakesSampleRate >= 16000.0 && ! calTakes[0].empty() && ! calTakes[1].empty();
 }
 
-float MicForgeAudioProcessor::getCalibrationProgress() const noexcept
+float TurdPolishAudioProcessor::getCalibrationProgress() const noexcept
 {
     const int target = calTargetAtomic.load();
     if (target <= 0) return 0.0f;
     return std::min (1.0f, (float) calNumSamples.load() / (float) target);
 }
 
-std::vector<float> MicForgeAudioProcessor::getLiveCalibrationSamples (int maxSamples) const
+std::vector<float> TurdPolishAudioProcessor::getLiveCalibrationSamples (int maxSamples) const
 {
     const int n = std::min ({ calNumSamples.load(), (int) calRecordBuffer.size(), maxSamples });
     std::vector<float> out;
@@ -675,7 +675,7 @@ std::vector<float> MicForgeAudioProcessor::getLiveCalibrationSamples (int maxSam
     return out;
 }
 
-std::vector<float> MicForgeAudioProcessor::getLiveWaveformMinMax (int buckets) const
+std::vector<float> TurdPolishAudioProcessor::getLiveWaveformMinMax (int buckets) const
 {
     std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
     const int n = std::min ({ calNumSamples.load(), (int) calRecordBuffer.size() });
@@ -700,7 +700,7 @@ std::vector<float> MicForgeAudioProcessor::getLiveWaveformMinMax (int buckets) c
     return out;
 }
 
-void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& result, std::vector<float> dry,
+void TurdPolishAudioProcessor::commitCalibrationResult (const CalibrationResult& result, std::vector<float> dry,
                                                       std::vector<float> wet, double sampleRate, bool sessionReady,
                                                       bool reapplyReference)
 {
@@ -734,7 +734,7 @@ void MicForgeAudioProcessor::commitCalibrationResult (const CalibrationResult& r
     calAnalysisReady.store (false);
 }
 
-CalibrationResult MicForgeAudioProcessor::runCalibrationAnalysis (bool reapplyReference)
+CalibrationResult TurdPolishAudioProcessor::runCalibrationAnalysis (bool reapplyReference)
 {
     const double sr = calTakesSampleRate > 0.0 ? calTakesSampleRate : currentSampleRate.load();
     CalibrationResult result;
@@ -773,7 +773,7 @@ CalibrationResult MicForgeAudioProcessor::runCalibrationAnalysis (bool reapplyRe
     return result;
 }
 
-bool MicForgeAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
+bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
 {
     if (analysisJob == nullptr)
         analysisJob = std::make_shared<AnalysisJob>();
@@ -835,19 +835,19 @@ bool MicForgeAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
     return true;
 }
 
-bool MicForgeAudioProcessor::isCalibrationAnalysisRunning() const noexcept
+bool TurdPolishAudioProcessor::isCalibrationAnalysisRunning() const noexcept
 {
     return analysisJob != nullptr && analysisJob->running.load (std::memory_order_acquire);
 }
 
-bool MicForgeAudioProcessor::hasPendingCalibrationResult() const noexcept
+bool TurdPolishAudioProcessor::hasPendingCalibrationResult() const noexcept
 {
     if (analysisJob == nullptr || analysisJob->running.load (std::memory_order_acquire))
         return false;
     return analysisJob->hasResult.load (std::memory_order_acquire);
 }
 
-std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::collectCalibrationAnalysis()
+std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::collectCalibrationAnalysis()
 {
     if (analysisJob == nullptr || analysisJob->running.load (std::memory_order_acquire))
         return nullptr;
@@ -871,7 +871,7 @@ std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::collectCalibrat
     return getLatestResult();
 }
 
-std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::getLatestResult() const
+std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::getLatestResult() const
 {
     const juce::SpinLock::ScopedLockType lock (resultLock);
     return latestResult;
@@ -880,7 +880,7 @@ std::shared_ptr<const CalibrationResult> MicForgeAudioProcessor::getLatestResult
 //==============================================================================
 // Session recorder / audition
 //==============================================================================
-void MicForgeAudioProcessor::requestSessionStart (double seconds)
+void TurdPolishAudioProcessor::requestSessionStart (double seconds)
 {
     referenceEpoch->fetch_add (1);
     sessionRequestedSeconds.store (std::isfinite (seconds) ? juce::jlimit (1.0, maxSessionSeconds, seconds)
@@ -889,20 +889,20 @@ void MicForgeAudioProcessor::requestSessionStart (double seconds)
     sessionRequestStart.store (true);
 }
 
-void MicForgeAudioProcessor::requestSessionStop()
+void TurdPolishAudioProcessor::requestSessionStop()
 {
     sessionRequestStart.store (false);
     sessionRequestStop.store (true);
 }
 
-float MicForgeAudioProcessor::getSessionRecordProgress() const noexcept
+float TurdPolishAudioProcessor::getSessionRecordProgress() const noexcept
 {
     const int target = sessionTargetAtomic.load();
     if (target <= 0) return 0.0f;
     return std::min (1.0f, (float) sessionRecordedSamples.load() / (float) target);
 }
 
-float MicForgeAudioProcessor::getSessionDurationSeconds() const
+float TurdPolishAudioProcessor::getSessionDurationSeconds() const
 {
     auto s = std::atomic_load (&sessionBuffers);
     if (s == nullptr || s->dry.empty() || s->sampleRate <= 0.0)
@@ -910,7 +910,7 @@ float MicForgeAudioProcessor::getSessionDurationSeconds() const
     return (float) ((double) s->dry.size() / s->sampleRate);
 }
 
-float MicForgeAudioProcessor::getSessionPositionSeconds() const
+float TurdPolishAudioProcessor::getSessionPositionSeconds() const
 {
     auto s = std::atomic_load (&sessionBuffers);
     if (s == nullptr || s->sampleRate <= 0.0)
@@ -918,25 +918,25 @@ float MicForgeAudioProcessor::getSessionPositionSeconds() const
     return (float) ((double) sessionPlayPosition.load() / s->sampleRate);
 }
 
-bool MicForgeAudioProcessor::hasSession() const
+bool TurdPolishAudioProcessor::hasSession() const
 {
     auto s = std::atomic_load (&sessionBuffers);
     return s != nullptr && ! s->dry.empty();
 }
 
-bool MicForgeAudioProcessor::hasReferenceSource() const
+bool TurdPolishAudioProcessor::hasReferenceSource() const
 {
     const auto session = std::atomic_load (&sessionBuffers);
     return session != nullptr && session->sampleRate >= 24000.0
         && (double) session->dry.size() >= session->sampleRate;
 }
 
-bool MicForgeAudioProcessor::startSessionImport (const juce::File& wav)
+bool TurdPolishAudioProcessor::startSessionImport (const juce::File& wav)
 {
     return wav.existsAsFile() && wav.hasFileExtension ("wav") && startSessionImportJob (wav, {}, 0.0);
 }
 
-bool MicForgeAudioProcessor::startCapturedSessionImport()
+bool TurdPolishAudioProcessor::startCapturedSessionImport()
 {
     if (isSessionRecording() || isSessionStartPending()) return false;
     const auto count = juce::jlimit (0, (int) sessionRecordBuffer.size(), sessionRecordedSamples.load());
@@ -945,12 +945,12 @@ bool MicForgeAudioProcessor::startCapturedSessionImport()
     return startSessionImportJob ({}, std::move (raw), getSessionSampleRate());
 }
 
-bool MicForgeAudioProcessor::isSessionImportBusy() const noexcept
+bool TurdPolishAudioProcessor::isSessionImportBusy() const noexcept
 {
     return sessionImportJob != nullptr;
 }
 
-bool MicForgeAudioProcessor::startSessionImportJob (juce::File wav, std::vector<float> dry, double sampleRate)
+bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vector<float> dry, double sampleRate)
 {
     if (sessionImportJob != nullptr || isCalRecording() || isCalibrationStartPending()
         || isCalibrationAnalysisRunning() || hasPendingCalibrationResult() || isSessionRecording())
@@ -1035,7 +1035,7 @@ bool MicForgeAudioProcessor::startSessionImportJob (juce::File wav, std::vector<
     return launched;
 }
 
-bool MicForgeAudioProcessor::collectSessionImport (juce::String& status, bool& ok)
+bool TurdPolishAudioProcessor::collectSessionImport (juce::String& status, bool& ok)
 {
     if (sessionImportJob == nullptr || sessionImportJob->running.load (std::memory_order_acquire))
         return false;
@@ -1053,7 +1053,7 @@ bool MicForgeAudioProcessor::collectSessionImport (juce::String& status, bool& o
     return true;
 }
 
-void MicForgeAudioProcessor::requestSessionPlay()
+void TurdPolishAudioProcessor::requestSessionPlay()
 {
     // A session captured at another sample rate is converted once here (message thread) so
     // the audio thread plays it at its native rate with no fractional stepping / aliasing.
@@ -1087,13 +1087,13 @@ void MicForgeAudioProcessor::requestSessionPlay()
     sessionPlayRequest.store (true);
 }
 
-void MicForgeAudioProcessor::requestSessionStopPlayback()
+void TurdPolishAudioProcessor::requestSessionStopPlayback()
 {
     sessionPlayRequest.store (false);
     sessionStopRequest.store (true);
 }
 
-void MicForgeAudioProcessor::performReferenceMatch (const std::shared_ptr<ReferenceJob>& job,
+void TurdPolishAudioProcessor::performReferenceMatch (const std::shared_ptr<ReferenceJob>& job,
                                                     std::shared_ptr<const SessionBuffers> session,
                                                     double sr, float gain,
                                                     std::shared_ptr<std::atomic<unsigned long long>> epoch,
@@ -1175,7 +1175,7 @@ void MicForgeAudioProcessor::performReferenceMatch (const std::shared_ptr<Refere
     job->running.store (false, std::memory_order_release);
 }
 
-bool MicForgeAudioProcessor::launchReferenceMatch (std::shared_ptr<ReferenceJob> job,
+bool TurdPolishAudioProcessor::launchReferenceMatch (std::shared_ptr<ReferenceJob> job,
                                                    std::shared_ptr<const SessionBuffers> session, double sr,
                                                    float gain, unsigned long long expected)
 {
@@ -1184,13 +1184,13 @@ bool MicForgeAudioProcessor::launchReferenceMatch (std::shared_ptr<ReferenceJob>
     job->running.store (true);
     const bool launched = juce::Thread::launch ([job, session, sr, gain, epoch, expected]()
     {
-        MicForgeAudioProcessor::performReferenceMatch (job, session, sr, gain, epoch, expected);
+        TurdPolishAudioProcessor::performReferenceMatch (job, session, sr, gain, epoch, expected);
     });
     if (! launched) job->running.store (false);
     return launched;
 }
 
-bool MicForgeAudioProcessor::startReferenceMatch (const juce::File& file)
+bool TurdPolishAudioProcessor::startReferenceMatch (const juce::File& file)
 {
     auto session = std::atomic_load (&sessionBuffers);
     auto job = referenceJob;
@@ -1210,7 +1210,7 @@ bool MicForgeAudioProcessor::startReferenceMatch (const juce::File& file)
     return launchReferenceMatch (job, session, sr, gain, expected);
 }
 
-bool MicForgeAudioProcessor::startRetainedReferenceMatch()
+bool TurdPolishAudioProcessor::startRetainedReferenceMatch()
 {
     if (retainedReference.empty() || retainedReferenceRate <= 0.0) return false;
     auto session = std::atomic_load (&sessionBuffers);
@@ -1230,20 +1230,20 @@ bool MicForgeAudioProcessor::startRetainedReferenceMatch()
     return launchReferenceMatch (job, session, sr, gain, expected);
 }
 
-bool MicForgeAudioProcessor::reapplyRetainedReference (double sessionRate)
+bool TurdPolishAudioProcessor::reapplyRetainedReference (double sessionRate)
 {
     if (retainedReference.empty() || retainedReferenceRate <= 0.0) return false;
     if (std::abs (retainedReferenceRate - sessionRate) > 0.5) return false;
     return startRetainedReferenceMatch();
 }
 
-void MicForgeAudioProcessor::clearRetainedReference()
+void TurdPolishAudioProcessor::clearRetainedReference()
 {
     retainedReference.clear();
     retainedReferenceRate = 0.0;
 }
 
-bool MicForgeAudioProcessor::hasReferenceMatch() const noexcept
+bool TurdPolishAudioProcessor::hasReferenceMatch() const noexcept
 {
     ReferenceSettings settings;
     return referenceJob->running.load (std::memory_order_acquire)
@@ -1251,7 +1251,7 @@ bool MicForgeAudioProcessor::hasReferenceMatch() const noexcept
         || referenceSnapshot.read (settings);
 }
 
-void MicForgeAudioProcessor::clearReferenceMatch()
+void TurdPolishAudioProcessor::clearReferenceMatch()
 {
     // Invalidate any in-flight fit so it cannot restore the cleared overlay.
     referenceEpoch->fetch_add (1, std::memory_order_acq_rel);
@@ -1262,12 +1262,12 @@ void MicForgeAudioProcessor::clearReferenceMatch()
     setParam (pid::referenceBypass, 0.0f);
 }
 
-bool MicForgeAudioProcessor::isReferenceMatchRunning() const noexcept
+bool TurdPolishAudioProcessor::isReferenceMatchRunning() const noexcept
 {
     return referenceJob->running.load (std::memory_order_acquire);
 }
 
-bool MicForgeAudioProcessor::collectReferenceMatch (juce::String& status)
+bool TurdPolishAudioProcessor::collectReferenceMatch (juce::String& status)
 {
     auto job = referenceJob;
     if (job->running.load (std::memory_order_acquire) || ! job->ready.exchange (false)) return false;
@@ -1295,13 +1295,13 @@ bool MicForgeAudioProcessor::collectReferenceMatch (juce::String& status)
     return true;
 }
 
-juce::String MicForgeAudioProcessor::exportReferenceProfile() const
+juce::String TurdPolishAudioProcessor::exportReferenceProfile() const
 {
     ReferenceSettings r;
     return referenceSnapshot.read (r) ? referenceProfile::toJson (r) : juce::String();
 }
 
-bool MicForgeAudioProcessor::importReferenceProfile (const juce::String& json, juce::String& warning)
+bool TurdPolishAudioProcessor::importReferenceProfile (const juce::String& json, juce::String& warning)
 {
     ReferenceSettings r;
     if (! referenceProfile::fromJson (json, r, warning)) return false;
@@ -1311,14 +1311,14 @@ bool MicForgeAudioProcessor::importReferenceProfile (const juce::String& json, j
     return true;
 }
 
-bool MicForgeAudioProcessor::isEditingReferenceEq() const
+bool TurdPolishAudioProcessor::isEditingReferenceEq() const
 {
     ReferenceSettings r;
     return rawValue (pid::eqEnabled) > .5f && rawValue (pid::referenceBypass) <= .5f
         && rawValue (pid::referenceAmount) > 0 && referenceSnapshot.read (r);
 }
 
-void MicForgeAudioProcessor::setDisplayedEqValue (const char* id, float value)
+void TurdPolishAudioProcessor::setDisplayedEqValue (const char* id, float value)
 {
     if (! std::isfinite (value)) return;
     auto* parameter = apvts.getParameter (id);
@@ -1369,7 +1369,7 @@ void MicForgeAudioProcessor::setDisplayedEqValue (const char* id, float value)
     parameter->endChangeGesture();
 }
 
-ChainParams MicForgeAudioProcessor::readEffectiveParams (bool* active, ChainParams* base) const
+ChainParams TurdPolishAudioProcessor::readEffectiveParams (bool* active, ChainParams* base) const
 {
     auto p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
     if (base) *base = p;
@@ -1381,17 +1381,17 @@ ChainParams MicForgeAudioProcessor::readEffectiveParams (bool* active, ChainPara
     return safeChainParams (p);
 }
 
-std::vector<float> MicForgeAudioProcessor::renderSessionWet (const std::vector<float>& dry, double sampleRate) const
+std::vector<float> TurdPolishAudioProcessor::renderSessionWet (const std::vector<float>& dry, double sampleRate) const
 {
     return renderWetOffline (dry, sampleRate, readEffectiveParams(), hasCalibrationProfile, savedNoisePsd);
 }
 
-bool MicForgeAudioProcessor::writeSessionFiles (const SessionBuffers& buffers, juce::String* statusMessage) const
+bool TurdPolishAudioProcessor::writeSessionFiles (const SessionBuffers& buffers, juce::String* statusMessage) const
 {
     return writeWavPair (buffers.dry, buffers.wet, buffers.sampleRate, statusMessage);
 }
 
-void MicForgeAudioProcessor::installSessionBuffers (std::vector<float> dry, std::vector<float> wet, double sampleRate)
+void TurdPolishAudioProcessor::installSessionBuffers (std::vector<float> dry, std::vector<float> wet, double sampleRate)
 {
     if (dry.empty())
         return;
@@ -1416,7 +1416,7 @@ void MicForgeAudioProcessor::installSessionBuffers (std::vector<float> dry, std:
     sessionPlaying.store (false);
 }
 
-bool MicForgeAudioProcessor::installSession (std::vector<float> dry, double sampleRate,
+bool TurdPolishAudioProcessor::installSession (std::vector<float> dry, double sampleRate,
                                              juce::String* statusMessage, bool writeFiles)
 {
     if (dry.empty())
@@ -1440,19 +1440,19 @@ bool MicForgeAudioProcessor::installSession (std::vector<float> dry, double samp
     return true;
 }
 
-float MicForgeAudioProcessor::getSessionMatchGain() const
+float TurdPolishAudioProcessor::getSessionMatchGain() const
 {
     auto s = std::atomic_load (&sessionBuffers);
     return s != nullptr && s->matchGain > 0.0f ? s->matchGain : 1.0f;
 }
 
-float MicForgeAudioProcessor::getSessionMatchTrim() const
+float TurdPolishAudioProcessor::getSessionMatchTrim() const
 {
     auto s = std::atomic_load (&sessionBuffers);
     return s != nullptr && s->matchTrim > 0.0f ? s->matchTrim : 1.0f;
 }
 
-bool MicForgeAudioProcessor::finalizeSession (juce::String* statusMessage)
+bool TurdPolishAudioProcessor::finalizeSession (juce::String* statusMessage)
 {
     const int n = std::min (sessionRecordedSamples.load(), (int) sessionRecordBuffer.size());
     if (n <= 0)
@@ -1466,7 +1466,7 @@ bool MicForgeAudioProcessor::finalizeSession (juce::String* statusMessage)
     return installSession (std::move (dry), sessionSampleRate.load(), statusMessage, true);
 }
 
-bool MicForgeAudioProcessor::refreshSessionProcessing()
+bool TurdPolishAudioProcessor::refreshSessionProcessing()
 {
     auto current = std::atomic_load (&sessionBuffers);
     if (current == nullptr || current->dry.empty())
@@ -1486,7 +1486,7 @@ bool MicForgeAudioProcessor::refreshSessionProcessing()
     return true;
 }
 
-bool MicForgeAudioProcessor::saveSessionWavs (juce::String* statusMessage)
+bool TurdPolishAudioProcessor::saveSessionWavs (juce::String* statusMessage)
 {
     auto current = std::atomic_load (&sessionBuffers);
     if (current == nullptr || current->dry.empty())
@@ -1498,7 +1498,7 @@ bool MicForgeAudioProcessor::saveSessionWavs (juce::String* statusMessage)
     return writeSessionFiles (*current, statusMessage);
 }
 
-bool MicForgeAudioProcessor::startSessionRefresh()
+bool TurdPolishAudioProcessor::startSessionRefresh()
 {
     if (sessionRefreshJob == nullptr)
         sessionRefreshJob = std::make_shared<SessionRefreshJob>();
@@ -1544,19 +1544,19 @@ bool MicForgeAudioProcessor::startSessionRefresh()
     return true;
 }
 
-bool MicForgeAudioProcessor::isSessionRefreshRunning() const noexcept
+bool TurdPolishAudioProcessor::isSessionRefreshRunning() const noexcept
 {
     return sessionRefreshJob != nullptr && sessionRefreshJob->running.load (std::memory_order_acquire);
 }
 
-bool MicForgeAudioProcessor::hasPendingSessionRefresh() const noexcept
+bool TurdPolishAudioProcessor::hasPendingSessionRefresh() const noexcept
 {
     if (sessionRefreshJob == nullptr || sessionRefreshJob->running.load (std::memory_order_acquire))
         return false;
     return sessionRefreshJob->hasResult.load (std::memory_order_acquire);
 }
 
-bool MicForgeAudioProcessor::collectSessionRefresh()
+bool TurdPolishAudioProcessor::collectSessionRefresh()
 {
     auto job = sessionRefreshJob;
     if (job == nullptr || job->running.load (std::memory_order_acquire))
@@ -1594,7 +1594,7 @@ bool MicForgeAudioProcessor::collectSessionRefresh()
     return true;
 }
 
-bool MicForgeAudioProcessor::startSessionSave()
+bool TurdPolishAudioProcessor::startSessionSave()
 {
     if (sessionSaveJob == nullptr)
         sessionSaveJob = std::make_shared<SessionSaveJob>();
@@ -1630,19 +1630,19 @@ bool MicForgeAudioProcessor::startSessionSave()
     return true;
 }
 
-bool MicForgeAudioProcessor::isSessionSaveRunning() const noexcept
+bool TurdPolishAudioProcessor::isSessionSaveRunning() const noexcept
 {
     return sessionSaveJob != nullptr && sessionSaveJob->running.load (std::memory_order_acquire);
 }
 
-bool MicForgeAudioProcessor::hasPendingSessionSave() const noexcept
+bool TurdPolishAudioProcessor::hasPendingSessionSave() const noexcept
 {
     if (sessionSaveJob == nullptr || sessionSaveJob->running.load (std::memory_order_acquire))
         return false;
     return sessionSaveJob->hasStatus.load (std::memory_order_acquire);
 }
 
-bool MicForgeAudioProcessor::collectSessionSaveResult (juce::String& statusMessage, bool& wasOk)
+bool TurdPolishAudioProcessor::collectSessionSaveResult (juce::String& statusMessage, bool& wasOk)
 {
     auto job = sessionSaveJob;
     if (job == nullptr || job->running.load (std::memory_order_acquire))
@@ -1655,7 +1655,7 @@ bool MicForgeAudioProcessor::collectSessionSaveResult (juce::String& statusMessa
     return true;
 }
 
-std::vector<float> MicForgeAudioProcessor::getSessionWaveformMinMax (int buckets, bool processed) const
+std::vector<float> TurdPolishAudioProcessor::getSessionWaveformMinMax (int buckets, bool processed) const
 {
     std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
     auto s = std::atomic_load (&sessionBuffers);
@@ -1683,7 +1683,7 @@ std::vector<float> MicForgeAudioProcessor::getSessionWaveformMinMax (int buckets
     return out;
 }
 
-std::vector<float> MicForgeAudioProcessor::getLiveSessionWaveformMinMax (int buckets) const
+std::vector<float> TurdPolishAudioProcessor::getLiveSessionWaveformMinMax (int buckets) const
 {
     std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
     const int n = std::min (sessionRecordedSamples.load(), (int) sessionRecordBuffer.size());
@@ -1709,7 +1709,7 @@ std::vector<float> MicForgeAudioProcessor::getLiveSessionWaveformMinMax (int buc
     return out;
 }
 
-MicForgeAudioProcessor::DynamicsHistory MicForgeAudioProcessor::getDynamicsHistory() const noexcept
+TurdPolishAudioProcessor::DynamicsHistory TurdPolishAudioProcessor::getDynamicsHistory() const noexcept
 {
     DynamicsHistory history;
     const auto written = dynamicsWritten.load (std::memory_order_acquire);
@@ -1725,7 +1725,7 @@ MicForgeAudioProcessor::DynamicsHistory MicForgeAudioProcessor::getDynamicsHisto
     return history;
 }
 
-std::vector<float> MicForgeAudioProcessor::getLiveInputWaveformMinMax (int buckets) const
+std::vector<float> TurdPolishAudioProcessor::getLiveInputWaveformMinMax (int buckets) const
 {
     std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
     const int ringN = liveInputRingSize;
@@ -1761,7 +1761,7 @@ std::vector<float> MicForgeAudioProcessor::getLiveInputWaveformMinMax (int bucke
     return out;
 }
 
-void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     juce::ignoreUnused (midi);
@@ -2242,7 +2242,7 @@ void MicForgeAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     limiterGrDb.store (limiter.getGainReductionDb());
 }
 
-void MicForgeAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+void TurdPolishAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
 
@@ -2275,7 +2275,7 @@ void MicForgeAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         copyXmlToBinary (*xml, destData);
 }
 
-std::unique_ptr<juce::XmlElement> MicForgeAudioProcessor::createPresetXml()
+std::unique_ptr<juce::XmlElement> TurdPolishAudioProcessor::createPresetXml()
 {
     juce::MemoryBlock data;
     getStateInformation (data);
@@ -2294,13 +2294,13 @@ std::unique_ptr<juce::XmlElement> MicForgeAudioProcessor::createPresetXml()
             if (! element->hasAttribute ("value"))
                 element->setAttribute ("value", (double) parameter->convertFrom0to1 (parameter->getValue()));
         }
-    auto preset = std::make_unique<juce::XmlElement> ("MicForgePreset");
+    auto preset = std::make_unique<juce::XmlElement> ("TurdPolishPreset");
     preset->setAttribute ("version", 1);
     preset->addChildElement (state.release());
     return preset;
 }
 
-bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, juce::String& error)
+bool TurdPolishAudioProcessor::restorePresetXml (const juce::XmlElement& preset, juce::String& error)
 {
     error.clear();
     if (calRequestStart.load() || isCalRecording() || isAnalysisReady()
@@ -2310,10 +2310,10 @@ bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, j
         return false;
     }
     const auto* child = preset.getFirstChildElement();
-    if (! preset.hasTagName ("MicForgePreset") || preset.getIntAttribute ("version") != 1
+    if (! preset.hasTagName ("TurdPolishPreset") || preset.getIntAttribute ("version") != 1
         || child == nullptr || ! child->hasTagName (apvts.state.getType().toString()))
     {
-        error = "This is not a supported MicForge preset.";
+        error = "This is not a supported TurdPolish preset.";
         return false;
     }
     juce::XmlElement state (*child);
@@ -2380,7 +2380,7 @@ bool MicForgeAudioProcessor::restorePresetXml (const juce::XmlElement& preset, j
     return true;
 }
 
-void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
     if (xml == nullptr)
@@ -2451,12 +2451,12 @@ void MicForgeAudioProcessor::setStateInformation (const void* data, int sizeInBy
     }
 }
 
-juce::AudioProcessorEditor* MicForgeAudioProcessor::createEditor()
+juce::AudioProcessorEditor* TurdPolishAudioProcessor::createEditor()
 {
-    return new MicForgeAudioProcessorEditor (*this);
+    return new TurdPolishAudioProcessorEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new MicForgeAudioProcessor();
+    return new TurdPolishAudioProcessor();
 }

@@ -60,7 +60,7 @@ lookahead in Gate settings if needed.
   deliberately conservative; treat it as a good starting point, then tweak.
 - Calibration only sees audio while the plugin is processing. In a host that suspends
   the plugin when idle, keep a signal or use the Standalone app to calibrate offline.
-- **Presets** saves and loads `.micforge` files. There is no built-in preset library.
+- **Presets** saves and loads `.turdpolish` files. There is no built-in preset library.
   One session is held in memory at a time: in the UI it is the concatenation of the stored
   guided-calibration takes (room noise 4 s + 250 ms gap + speech 5-15 s [+ 250 ms gap +
   loud 5 s]), or up to 60 s via the processor record API.

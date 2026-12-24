@@ -2,7 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
-namespace micforge::routing
+namespace turdpolish::routing
 {
 inline bool isVbCablePlayback (const juce::String& name)
 {
@@ -12,9 +12,9 @@ inline bool isVbCablePlayback (const juce::String& name)
 
 inline bool isVbCableRecording (const juce::String& name)
 {
-    return (name.containsIgnoreCase ("CABLE Output") || name.containsIgnoreCase ("MicForge Microphone"))
+    return (name.containsIgnoreCase ("CABLE Output") || name.containsIgnoreCase ("TurdPolish Microphone"))
         && (name.containsIgnoreCase ("VB-Audio") || name.containsIgnoreCase ("Virtual Cable")
-            || name.equalsIgnoreCase ("MicForge Microphone"));
+            || name.equalsIgnoreCase ("TurdPolish Microphone"));
 }
 
 inline bool isMicrophoneCandidate (const juce::String& name)

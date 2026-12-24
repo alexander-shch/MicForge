@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <numeric>
 
-namespace micforge
+namespace turdpolish
 {
 
 namespace
@@ -919,7 +919,7 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     std::array<double, NB> speechPsd {};
     for (int k = 0; k < NB; ++k) speechPsd[(size_t) k] = speechAccum[(size_t) k] / (double) speechCountFrames;
 
-    // ---- 25-band LTAS deviation against the MicForge voice target ----
+    // ---- 25-band LTAS deviation against the TurdPolish voice target ----
     std::array<float, kNumBands> bandDb {};
     for (int i = 0; i < kNumBands; ++i)
     {
@@ -1214,4 +1214,4 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     return r;
 }
 
-} // namespace micforge
+} // namespace turdpolish

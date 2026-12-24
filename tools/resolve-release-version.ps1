@@ -14,7 +14,7 @@ function Invoke-ReleaseGit {
 }
 
 $cmake = Get-Content -LiteralPath (Join-Path $RepositoryPath 'CMakeLists.txt') -Raw
-if ($cmake -notmatch 'set\(MICFORGE_BASE_VERSION "(\d+\.\d+\.\d+)"\)') {
+if ($cmake -notmatch 'set\(TURDPOLISH_BASE_VERSION "(\d+\.\d+\.\d+)"\)') {
     throw 'Cannot find the initial version in CMakeLists.txt'
 }
 $baseVersion = $Matches[1]
@@ -91,7 +91,7 @@ if (-not $Tag) {
 }
 
 $release = [bool]($Tag -or $level -gt 0)
-$notes = @("# MicForge $version", '')
+$notes = @("# TurdPolish $version", '')
 foreach ($group in $groups.Keys) {
     if ($groups[$group].Count -gt 0) {
         $notes += "## $group", ''

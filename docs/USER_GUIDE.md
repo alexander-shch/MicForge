@@ -1,13 +1,13 @@
-# MicForge user guide
+# TurdPolish user guide
 
-MicForge processes a microphone signal in a VST3 or AU host, or in the standalone app. Calibrate it with your own microphone, audition the result, then adjust the processing to taste.
+TurdPolish processes a microphone signal in a VST3 or AU host, or in the standalone app. Calibrate it with your own microphone, audition the result, then adjust the processing to taste.
 
 For Discord and other Windows apps that select a microphone device, see
 [standalone microphone routing](STANDALONE.md).
 
 ## Get started
 
-1. Add MicForge to your microphone's effects chain in a compatible host. On Windows, install the entire `MicForge.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
+1. Add TurdPolish to your microphone's effects chain in a compatible host. On Windows, install the entire `TurdPolish.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
 2. Set your microphone to a comfortable recording level and avoid clipping. The Windows standalone app connects your devices automatically and shows the microphone name to select in your receiving app.
 3. Press **Calibrate** to start the guided calibration. First record **room noise** for about 4 seconds. Stay quiet and keep the same mic gain you'll use for speech. Then read the **normal speech** script at your own pace, 15–30 cm from the mic, and click **Done** when finished. The speech recording stops automatically at 30 seconds. Finally, capture the optional **loud take** for about 5 seconds or choose **Skip Loud**. You can also choose **Retake Noise** or **Retake Speech** at this step.
 4. Once analysis finishes, press **Play** in Session and switch **Before** and **After** in **Analyze & compare** to hear the result. Open **Sound controls** to edit the processing chain. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
@@ -17,7 +17,7 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 ## Header and meters
 
 - **Help** opens this guide. In the Windows standalone app, it also offers **Signal Check** for live levels and device details.
-- **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.micforge` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/MicForge/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
+- **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.turdpolish` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/TurdPolish/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** in **Sound controls** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** runs guided calibration for room noise, normal speech and an optional loud take. During capture it reads **Done** for speech and **Stop & Use** for the timed takes. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.
 - **Recalibrate** re-runs calibration from the takes already stored in memory, without recording again. It appears once the room noise and speech takes exist. If a Reference Match sample is loaded it is re-applied to the new calibration; otherwise the calibrated values stand alone.
@@ -37,7 +37,7 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 - **Play** auditions the most recent successful calibration: the session is your stored takes joined in order (room noise, normal speech, then the optional loud take if captured), separated by 250 ms of silence. **Loop** repeats it. The playhead follows playback.
 - In the standalone app, click **Live** under the logo to stop the live feed and **Muted** to resume it. **Local monitor** in Session lets you hear the virtual microphone through the Windows playback device. In a plugin host, **Live Monitor** controls whether the live mic reaches the host output. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for device settings.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
-- **Save WAVs** writes the raw and processed pair to `Documents/MicForge/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
+- **Save WAVs** writes the raw and processed pair to `Documents/TurdPolish/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
 
 ## Reference Match
 
@@ -81,7 +81,7 @@ The optional **5 - Mid bell** and **6 - High shelf** provide extra manual shapin
 
 The compressor reduces louder passages. **Threshold** sets the level where compression begins, **Ratio** sets the strength, and **Knee** softens the transition. **Attack** and **Release** control how quickly gain reduction changes. **Makeup** adds level afterward. Watch the gain reduction meter and the Dynamics threshold while adjusting.
 
-When the gate is active, MicForge slows compressor recovery briefly during Gate Hold and the audible part of the closing fade. This helps keep background hiss from swelling between phrases. Once the gate has turned the signal well down, or speech returns, normal compressor recovery resumes.
+When the gate is active, TurdPolish slows compressor recovery briefly during Gate Hold and the audible part of the closing fade. This helps keep background hiss from swelling between phrases. Once the gate has turned the signal well down, or speech returns, normal compressor recovery resumes.
 
 Open the **Compressor** panel and turn **Ratio** to see how the response changes. A steady input well below the threshold keeps its level before makeup gain. Above the threshold, a higher ratio flattens the curve. For an input 8 dB above the threshold, 2:1 leaves 4 dB above it, while 8:1 leaves 1 dB above it. Turn **Makeup** to see the final output lift relative to both the compressed curve and the original input. The quiet and loud examples show the net change. The curve shows steady levels; use the Dynamics viewer to see how quickly the actual reduction changes while you speak.
 
@@ -110,4 +110,4 @@ The lookahead limiter controls final peaks. **Ceiling** sets the maximum output 
 - **Speech sounds chopped** Lower the gate threshold or lengthen hold and release. Check the detector in Dynamics.
 - **The sound is louder after processing** Turn on Level match for an unbiased comparison, then adjust Output Trim for the level you need.
 - **Feedback or doubled audio** Use headphones and turn off Live Monitor while playing a session if needed. Check for duplicate monitoring in your host.
-- **Timing feels delayed** MicForge uses lookahead and spectral processing, which add latency. Lower Gate Lookahead if necessary and check your host's latency compensation.
+- **Timing feels delayed** TurdPolish uses lookahead and spectral processing, which add latency. Lower Gate Lookahead if necessary and check your host's latency compensation.

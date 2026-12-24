@@ -6,7 +6,7 @@
 #include "Parameters.h"
 #include "Dsp.h"
 
-namespace micforge
+namespace turdpolish
 {
 /** Snapshot of every parameter that drives the processing chain. */
 struct ChainParams
@@ -312,4 +312,4 @@ struct Pipeline
         limiter.process (buffer, numSamples);
     }
 };
-} // namespace micforge
+} // namespace turdpolish

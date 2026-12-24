@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-using namespace micforge;
+using namespace turdpolish;
 
 namespace
 {
@@ -198,7 +198,7 @@ int main (int argc, char** argv)
         return 1;
     }
 
-    auto proc = std::make_unique<MicForgeAudioProcessor>();
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
     proc->setPlayConfigDetails (2, 2, kSampleRate, kBlock);
     proc->prepareToPlay (kSampleRate, kBlock);
 
@@ -353,7 +353,7 @@ int main (int argc, char** argv)
     outDir.deleteRecursively();
     outDir.createDirectory();
 #ifdef _WIN32
-    _putenv_s ("MICFORGE_SESSION_DIR", outDir.getFullPathName().toRawUTF8());
+    _putenv_s ("TURDPOLISH_SESSION_DIR", outDir.getFullPathName().toRawUTF8());
 #endif
     proc->requestSessionStart();
     check (feedRange (sesStart, sesLen), "live processing stays finite while recording session");

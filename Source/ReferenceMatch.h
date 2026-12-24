@@ -4,7 +4,7 @@
 #include <complex>
 
 
-namespace micforge
+namespace turdpolish
 {
 struct ReferenceSettings
 {

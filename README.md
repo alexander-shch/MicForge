@@ -1,10 +1,10 @@
-# MicForge
+# TurdPolish
 
-MicForge is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, visual EQ, compressor, de-esser and limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording.
+TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, visual EQ, compressor, de-esser and limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording.
 
 ## Screenshots
 
-![MicForge standalone with live meters, session playback, and collapsible analysis and sound controls](docs/screenshots/standalone.png)
+![TurdPolish standalone with live meters, session playback, and collapsible analysis and sound controls](docs/screenshots/standalone.png)
 
 <details>
 <summary>Analyzer, Superstar mode, and processor screenshots</summary>
@@ -53,8 +53,8 @@ MicForge is an all-in-one microphone processor for VST3 and AU hosts, with a sta
 
 ## Get started
 
-- [Download the latest release](https://github.com/alexander-shch/MicForge/releases/latest)
-- [Install MicForge](docs/INSTALLATION.md)
+- [Download the latest release](https://github.com/alexander-shch/TurdPolish/releases/latest)
+- [Install TurdPolish](docs/INSTALLATION.md)
 - [Set up the standalone virtual microphone](docs/STANDALONE.md)
 - [Read the user guide](docs/USER_GUIDE.md)
 

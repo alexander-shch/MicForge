@@ -3,7 +3,7 @@
 #include <iterator>
 #include <utility>
 
-using namespace micforge;
+using namespace turdpolish;
 using namespace mfui;
 
 namespace
@@ -141,7 +141,7 @@ juce::String formatSeconds (double seconds)
     return juce::String (juce::jmax (0.0, seconds), 1);
 }
 
-uint64_t computeParameterSignature (MicForgeAudioProcessor& p)
+uint64_t computeParameterSignature (TurdPolishAudioProcessor& p)
 {
     uint64_t h = 1469598103934665603ull;
     h ^= p.getReferenceRevision();
@@ -631,7 +631,7 @@ struct ReferenceGraph
     }
 };
 
-ReferenceGraph makeReferenceGraph (const WaveformView& view, MicForgeAudioProcessor& proc,
+ReferenceGraph makeReferenceGraph (const WaveformView& view, TurdPolishAudioProcessor& proc,
                                    const ReferenceSettings& plot)
 {
     ReferenceGraph graph;
@@ -939,7 +939,7 @@ void WaveformView::paint (juce::Graphics& g)
                 const float db = channel == 0 ? f.input : channel == 1 ? f.gate : f.compressor;
                 if (! std::isfinite (db) || db <= -80) { started = false; continue; }
                 const float x = graph.getRight() - graph.getWidth() * (history.count - 1 - i)
-                                                    / (MicForgeAudioProcessor::dynamicsHistorySize - 1);
+                                                    / (TurdPolishAudioProcessor::dynamicsHistorySize - 1);
                 if (! started) { path.startNewSubPath (x, y (db)); started = true; }
                 else path.lineTo (x, y (db));
             }
@@ -1021,7 +1021,7 @@ void WaveformView::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-AnalyzerCard::AnalyzerCard (MicForgeAudioProcessor& p)
+AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
     : proc (p), wave (p)
 {
     addAndMakeVisible (wave);
@@ -1388,7 +1388,7 @@ void AnalyzerCard::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-SessionBar::SessionBar (MicForgeAudioProcessor& p)
+SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     : proc (p)
 {
     playButton.onClick = [this]
@@ -1765,7 +1765,7 @@ void MeterCard::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-ChainCard::ChainCard (MicForgeAudioProcessor& p)
+ChainCard::ChainCard (TurdPolishAudioProcessor& p)
     : proc (p)
 {
 }
@@ -1900,7 +1900,7 @@ constexpr std::array<EqRegion, 8> eqRegions {{
 }};
 }
 
-VisualEq::VisualEq (MicForgeAudioProcessor& p) : proc (p)
+VisualEq::VisualEq (TurdPolishAudioProcessor& p) : proc (p)
 {
     auto setup = [this] (juce::Slider& slider, juce::Label& label, const juce::String& name)
     {
@@ -2072,7 +2072,7 @@ void VisualEq::paint (juce::Graphics& g)
         g.drawText (label, (int)x - 17, (int)b.getBottom() + 2, 34, 14, juce::Justification::centred, false);
     }
     const double sr = std::max (22050.0, proc.getCurrentSampleRate());
-    std::array<micforge::Biquad, 7> filters;
+    std::array<turdpolish::Biquad, 7> filters;
     filters[0].setHPF (sr, value (pid::eqHpfFreq));
     for (int i = 0; i < 4; ++i)
         filters[i+1].setPeak (sr, value (pid::eqFreq[i]), value (pid::eqGain[i]), value (pid::eqQ[i]));
@@ -2203,7 +2203,7 @@ void VisualEq::timerCallback()
     if (current != lastValues) { lastValues = current; repaint(); }
 }
 
-CompressorCurve::CompressorCurve (MicForgeAudioProcessor& processor) : proc (processor)
+CompressorCurve::CompressorCurve (TurdPolishAudioProcessor& processor) : proc (processor)
 {
     setTitle ("Compressor input and output preview");
     setInterceptsMouseClicks (false, false);
@@ -2394,7 +2394,7 @@ void CompressorCurve::paint (juce::Graphics& g)
     }
 }
 
-ModulePanel::ModulePanel (MicForgeAudioProcessor& proc, const juce::String& groupName,
+ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& groupName,
                           const juce::String& desc)
     : group (groupName), description (desc)
 {
@@ -2574,7 +2574,7 @@ const juce::String kSpeechScript =
     "twice, and spoke clearly about the big broadcast.\"";
 } // namespace
 
-CalibrationModal::CalibrationModal (MicForgeAudioProcessor& p)
+CalibrationModal::CalibrationModal (TurdPolishAudioProcessor& p)
     : proc (p)
 {
     auto setupBtn = [this] (ConsoleButton& b, const juce::String& text, juce::Colour fill,
@@ -3026,7 +3026,7 @@ void CalibrationModal::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcessor& p)
+TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioProcessor& p)
     : AudioProcessorEditor (&p),
       processor (p),
       tooltips (this, 450),
@@ -3072,13 +3072,13 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     helpButton.textColour = kText;
     helpButton.radius = 9.0f;
     helpButton.fontSize = 13.0f;
-    helpButton.setTooltip ("Open the MicForge user guide on GitHub");
+    helpButton.setTooltip ("Open the TurdPolish user guide on GitHub");
     const auto openGuide = []
     {
-        const juce::URL guide ("https://github.com/alexander-shch/MicForge/blob/main/docs/USER_GUIDE.md");
+        const juce::URL guide ("https://github.com/alexander-shch/TurdPolish/blob/main/docs/USER_GUIDE.md");
         if (! guide.launchInDefaultBrowser())
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                "MicForge Help", "Could not open the browser. Visit " + guide.toString (false));
+                "TurdPolish Help", "Could not open the browser. Visit " + guide.toString (false));
     };
     helpButton.onClick = [this, openGuide]
     {
@@ -3091,7 +3091,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         juce::PopupMenu menu;
         menu.addItem (1, "User guide");
         menu.addItem (2, "Signal Check");
-        juce::Component::SafePointer<MicForgeAudioProcessorEditor> safe (this);
+        juce::Component::SafePointer<TurdPolishAudioProcessorEditor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&helpButton),
             [safe, openGuide] (int choice)
             {
@@ -3106,13 +3106,13 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     presetButton.setButtonText ("Presets");
     presetButton.border = kCardBorder;
     presetButton.fontSize = 13.0f;
-    presetButton.setTooltip ("Save or load the complete MicForge settings");
+    presetButton.setTooltip ("Save or load the complete TurdPolish settings");
     presetButton.onClick = [this]
     {
         juce::PopupMenu menu;
         menu.addItem (1, "Save current preset...");
         menu.addItem (2, "Load preset...");
-        auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+        auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton),
             [safe] (int choice)
             {
@@ -3172,7 +3172,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
         juce::PopupMenu menu;
         menu.addItem (1, "Record 8 seconds of my voice");
         menu.addItem (2, "Load my saved raw WAV...");
-        auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+        auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&referenceButton),
             [safe] (int choice)
             {
@@ -3228,7 +3228,7 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     if (p.supportsSuperstar())
     {
         shortcutsButton.setButtonText ("Keyboard shortcuts");
-        shortcutsButton.setTooltip ("View or change the Windows shortcuts for mute, showing MicForge and Superstar.");
+        shortcutsButton.setTooltip ("View or change the Windows shortcuts for mute, showing TurdPolish and Superstar.");
         shortcutsButton.setWantsKeyboardFocus (true);
         shortcutsButton.fill = kInset;
         shortcutsButton.border = kCardBorder;
@@ -3312,23 +3312,23 @@ MicForgeAudioProcessorEditor::MicForgeAudioProcessorEditor (MicForgeAudioProcess
     startTimerHz (30);
 }
 
-MicForgeAudioProcessorEditor::~MicForgeAudioProcessorEditor()
+TurdPolishAudioProcessorEditor::~TurdPolishAudioProcessorEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
 }
 
-void MicForgeAudioProcessorEditor::showReferenceStatus (juce::String text, double durationMs)
+void TurdPolishAudioProcessorEditor::showReferenceStatus (juce::String text, double durationMs)
 {
     referenceStatus = std::move (text);
     referenceStatusUntil = juce::Time::getMillisecondCounterHiRes() + durationMs;
 }
 
-void MicForgeAudioProcessorEditor::chooseReference()
+void TurdPolishAudioProcessorEditor::chooseReference()
 {
     referenceChooser = std::make_unique<juce::FileChooser> (
         "Choose a clean reference voice recording", juce::File(), "*.wav;*.flac;*.aif;*.aiff");
-    auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
     referenceChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe] (const juce::FileChooser& chooser)
         {
@@ -3338,16 +3338,16 @@ void MicForgeAudioProcessorEditor::chooseReference()
         });
 }
 
-void MicForgeAudioProcessorEditor::chooseSessionWav (bool continueToReference)
+void TurdPolishAudioProcessorEditor::chooseSessionWav (bool continueToReference)
 {
     if (referenceCaptureDeadline > 0.0 || processor.isSessionImportBusy() || processor.isReferenceMatchRunning())
         return;
     auto directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                         .getChildFile ("MicForge").getChildFile ("Sessions");
+                         .getChildFile ("TurdPolish").getChildFile ("Sessions");
     if (! directory.isDirectory())
         directory = directory.getParentDirectory().getParentDirectory();
     sessionChooser = std::make_unique<juce::FileChooser> ("Load your raw mic WAV", directory, "*.wav");
-    auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
     sessionChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe, continueToReference] (const juce::FileChooser& chooser)
         {
@@ -3359,7 +3359,7 @@ void MicForgeAudioProcessorEditor::chooseSessionWav (bool continueToReference)
         });
 }
 
-void MicForgeAudioProcessorEditor::captureReferenceSource()
+void TurdPolishAudioProcessorEditor::captureReferenceSource()
 {
     if (! processor.hasSavedCalibration() || processor.isSessionImportBusy() || processor.isSessionRecording()
         || processor.isSessionStartPending() || processor.isCalRecording() || processor.isReferenceMatchRunning())
@@ -3368,17 +3368,17 @@ void MicForgeAudioProcessorEditor::captureReferenceSource()
     referenceCaptureDeadline = juce::Time::getMillisecondCounterHiRes() + 12000.0;
 }
 
-void MicForgeAudioProcessorEditor::choosePreset (bool save)
+void TurdPolishAudioProcessorEditor::choosePreset (bool save)
 {
     auto directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                         .getChildFile ("MicForge").getChildFile ("Presets");
+                         .getChildFile ("TurdPolish").getChildFile ("Presets");
     if (save) directory.createDirectory();
     if (! directory.isDirectory())
         directory = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    auto initial = save ? directory.getChildFile ("My MicForge.micforge") : directory;
+    auto initial = save ? directory.getChildFile ("My TurdPolish.turdpolish") : directory;
     presetChooser = std::make_unique<juce::FileChooser> (
-        save ? "Save MicForge preset" : "Load MicForge preset", initial, "*.micforge");
-    auto safe = juce::Component::SafePointer<MicForgeAudioProcessorEditor> (this);
+        save ? "Save TurdPolish preset" : "Load TurdPolish preset", initial, "*.turdpolish");
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
     const int chooserFlags = save ? (juce::FileBrowserComponent::saveMode
                                | juce::FileBrowserComponent::warnAboutOverwriting)
                            : (juce::FileBrowserComponent::openMode
@@ -3391,7 +3391,7 @@ void MicForgeAudioProcessorEditor::choosePreset (bool save)
         juce::String error;
         if (save)
         {
-            if (! file.hasFileExtension ("micforge")) file = file.withFileExtension ("micforge");
+            if (! file.hasFileExtension ("turdpolish")) file = file.withFileExtension ("turdpolish");
             auto xml = safe->processor.createPresetXml();
             if (xml == nullptr || ! xml->writeTo (file))
                 error = "Could not save the preset.";
@@ -3410,7 +3410,7 @@ void MicForgeAudioProcessorEditor::choosePreset (bool save)
         }
         if (error.isNotEmpty())
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                "MicForge Presets", error);
+                "TurdPolish Presets", error);
         else
         {
             safe->presetButton.setButtonText (save ? "Saved" : "Loaded");
@@ -3419,7 +3419,7 @@ void MicForgeAudioProcessorEditor::choosePreset (bool save)
     });
 }
 
-void MicForgeAudioProcessorEditor::selectModule (int index)
+void TurdPolishAudioProcessorEditor::selectModule (int index)
 {
     selectedModule = juce::jlimit (0, (int) modules.size() - 1, index);
     chain.setSelected (selectedModule);
@@ -3428,7 +3428,7 @@ void MicForgeAudioProcessorEditor::selectModule (int index)
     if (getWidth() > 0) resized();
 }
 
-void MicForgeAudioProcessorEditor::setCalibrateIdle()
+void TurdPolishAudioProcessorEditor::setCalibrateIdle()
 {
     calibrateButton.setEnabled (true);
     calibrateButton.setButtonText ("Calibrate");
@@ -3439,7 +3439,7 @@ void MicForgeAudioProcessorEditor::setCalibrateIdle()
     calibrateButton.repaint();
 }
 
-void MicForgeAudioProcessorEditor::setCalibrateRecording()
+void TurdPolishAudioProcessorEditor::setCalibrateRecording()
 {
     calibrateButton.setEnabled (true);
     calibrateButton.setButtonText (calTake == CalibrationTake::speech ? "Done" : "Stop & Use");
@@ -3450,12 +3450,12 @@ void MicForgeAudioProcessorEditor::setCalibrateRecording()
     calibrateButton.repaint();
 }
 
-void MicForgeAudioProcessorEditor::setCalibrateLoudChoice()
+void TurdPolishAudioProcessorEditor::setCalibrateLoudChoice()
 {
     setCalibrateIdle();
 }
 
-void MicForgeAudioProcessorEditor::setCalibrateAnalyzing()
+void TurdPolishAudioProcessorEditor::setCalibrateAnalyzing()
 {
     calibrateButton.setEnabled (false);
     calibrateButton.setButtonText ("Analyzing...");
@@ -3466,14 +3466,14 @@ void MicForgeAudioProcessorEditor::setCalibrateAnalyzing()
     calibrateButton.repaint();
 }
 
-void MicForgeAudioProcessorEditor::resetAllParameters()
+void TurdPolishAudioProcessorEditor::resetAllParameters()
 {
     processor.resetToDefaults();
     analyzer.refreshReference();
     resetFlashUntilMs = juce::Time::getMillisecondCounterHiRes() + 2200.0;
 }
 
-void MicForgeAudioProcessorEditor::startStopCalibration()
+void TurdPolishAudioProcessorEditor::startStopCalibration()
 {
     if (calPhase == CalPhase::idle || calPhase == CalPhase::loudChoice)
     {
@@ -3494,7 +3494,7 @@ void MicForgeAudioProcessorEditor::startStopCalibration()
     }
 }
 
-void MicForgeAudioProcessorEditor::startGuidedCalibration()
+void TurdPolishAudioProcessorEditor::startGuidedCalibration()
 {
     resetFlashUntilMs = 0.0;
     calIsRecalibrate = false;
@@ -3516,7 +3516,7 @@ void MicForgeAudioProcessorEditor::startGuidedCalibration()
         enterStepPrep (CalibrationTake::loud);
 }
 
-void MicForgeAudioProcessorEditor::enterStepPrep (CalibrationTake take, const juce::String& errorMessage)
+void TurdPolishAudioProcessorEditor::enterStepPrep (CalibrationTake take, const juce::String& errorMessage)
 {
     calTake = take;
     calPhase = CalPhase::prep;
@@ -3529,7 +3529,7 @@ void MicForgeAudioProcessorEditor::enterStepPrep (CalibrationTake take, const ju
     updateCalibrationModal();
 }
 
-void MicForgeAudioProcessorEditor::startStepCountdown()
+void TurdPolishAudioProcessorEditor::startStepCountdown()
 {
     if (calPhase != CalPhase::prep)
         return;
@@ -3540,7 +3540,7 @@ void MicForgeAudioProcessorEditor::startStepCountdown()
     updateCalibrationModal();
 }
 
-void MicForgeAudioProcessorEditor::skipCurrentStep()
+void TurdPolishAudioProcessorEditor::skipCurrentStep()
 {
     if (calPhase != CalPhase::prep && calPhase != CalPhase::countdown)
         return;
@@ -3568,7 +3568,7 @@ void MicForgeAudioProcessorEditor::skipCurrentStep()
     }
 }
 
-void MicForgeAudioProcessorEditor::cancelGuidedCalibration()
+void TurdPolishAudioProcessorEditor::cancelGuidedCalibration()
 {
     if (calPhase == CalPhase::analyzing)
         return;
@@ -3583,7 +3583,7 @@ void MicForgeAudioProcessorEditor::cancelGuidedCalibration()
     updateCalibrationModal();
 }
 
-void MicForgeAudioProcessorEditor::beginCalibrationTake (CalibrationTake take)
+void TurdPolishAudioProcessorEditor::beginCalibrationTake (CalibrationTake take)
 {
     calTake = take;
     calPhase = CalPhase::recording;
@@ -3596,7 +3596,7 @@ void MicForgeAudioProcessorEditor::beginCalibrationTake (CalibrationTake take)
     updateCalibrationModal();
 }
 
-void MicForgeAudioProcessorEditor::showGuidedRecording()
+void TurdPolishAudioProcessorEditor::showGuidedRecording()
 {
     GuidedPrompt p;
     p.stage = calTake == CalibrationTake::noise ? GuidedPrompt::noise
@@ -3621,7 +3621,7 @@ void MicForgeAudioProcessorEditor::showGuidedRecording()
     analyzer.setGuided (p);
 }
 
-void MicForgeAudioProcessorEditor::updateCalibrationModal()
+void TurdPolishAudioProcessorEditor::updateCalibrationModal()
 {
     analysisHeader.setEnabled (calPhase != CalPhase::loudChoice);
     const bool canSkip = (calTake == CalibrationTake::loud)
@@ -3652,7 +3652,7 @@ void MicForgeAudioProcessorEditor::updateCalibrationModal()
         calModal.toFront (false);
 }
 
-void MicForgeAudioProcessorEditor::enterLoudChoice()
+void TurdPolishAudioProcessorEditor::enterLoudChoice()
 {
     calPhase = CalPhase::loudChoice;
     calWaitTicks = 0;
@@ -3670,7 +3670,7 @@ void MicForgeAudioProcessorEditor::enterLoudChoice()
     revealPanel (analysisHeader, analyzer.getHeight());
 }
 
-void MicForgeAudioProcessorEditor::handleGuidedAction (int action)
+void TurdPolishAudioProcessorEditor::handleGuidedAction (int action)
 {
     if (calPhase != CalPhase::loudChoice)
         return;
@@ -3698,7 +3698,7 @@ void MicForgeAudioProcessorEditor::handleGuidedAction (int action)
     }
 }
 
-void MicForgeAudioProcessorEditor::beginGuidedAnalysis (bool reapplyReference)
+void TurdPolishAudioProcessorEditor::beginGuidedAnalysis (bool reapplyReference)
 {
     if (calPhase == CalPhase::analyzing || calPhase == CalPhase::recording || calPhase == CalPhase::countdown)
         return;
@@ -3729,7 +3729,7 @@ void MicForgeAudioProcessorEditor::beginGuidedAnalysis (bool reapplyReference)
     }
 }
 
-void MicForgeAudioProcessorEditor::finishGuidedAnalysis()
+void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
 {
     const bool reapply = processor.hasRetainedReference();
     calPhase = CalPhase::idle;
@@ -3765,7 +3765,7 @@ void MicForgeAudioProcessorEditor::finishGuidedAnalysis()
     analyzer.refreshReference();
 }
 
-void MicForgeAudioProcessorEditor::failCalibrationTake (const juce::String& message, bool toLoudChoice)
+void TurdPolishAudioProcessorEditor::failCalibrationTake (const juce::String& message, bool toLoudChoice)
 {
     calWaitTicks = 0;
     if (toLoudChoice)
@@ -3778,7 +3778,7 @@ void MicForgeAudioProcessorEditor::failCalibrationTake (const juce::String& mess
     }
 }
 
-void MicForgeAudioProcessorEditor::timerCallback()
+void TurdPolishAudioProcessorEditor::timerCallback()
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (muteMicAttachment != nullptr && now >= nextMicStatusRefresh)
@@ -4132,7 +4132,7 @@ void MicForgeAudioProcessorEditor::timerCallback()
     footer.setTexts (leftText, rightText, rc);
 }
 
-StandaloneShortcutTarget::SuperstarResult MicForgeAudioProcessorEditor::toggleSuperstarFromShortcut()
+StandaloneShortcutTarget::SuperstarResult TurdPolishAudioProcessorEditor::toggleSuperstarFromShortcut()
 {
     if (processor.isSuperstarEnabled())
     {
@@ -4148,7 +4148,7 @@ StandaloneShortcutTarget::SuperstarResult MicForgeAudioProcessorEditor::toggleSu
     return SuperstarResult::enabled;
 }
 
-void MicForgeAudioProcessorEditor::updateMicStatus()
+void TurdPolishAudioProcessorEditor::updateMicStatus()
 {
     const auto status = processor.getStandaloneMicStatus();
     const auto* output = processor.getAPVTS().getRawParameterValue (pid::monitorEnabled);
@@ -4170,7 +4170,7 @@ void MicForgeAudioProcessorEditor::updateMicStatus()
     resized();
 }
 
-void MicForgeAudioProcessorEditor::updateSuperstarView()
+void TurdPolishAudioProcessorEditor::updateSuperstarView()
 {
     showingSuperstar = processor.isSuperstarEnabled();
     superstarGlowStartMs = superstarGlowFrameMs = juce::Time::getMillisecondCounterHiRes();
@@ -4199,7 +4199,7 @@ void MicForgeAudioProcessorEditor::updateSuperstarView()
     repaint();
 }
 
-void MicForgeAudioProcessorEditor::updatePanelVisibility()
+void TurdPolishAudioProcessorEditor::updatePanelVisibility()
 {
     const bool showAnalysis = ! showingSuperstar && analysisHeader.getToggleState();
     const bool showProcessing = ! showingSuperstar && processingHeader.getToggleState();
@@ -4212,14 +4212,14 @@ void MicForgeAudioProcessorEditor::updatePanelVisibility()
         modules[(size_t) i]->setVisible (showProcessing && i == selectedModule);
 }
 
-void MicForgeAudioProcessorEditor::setAnalysisExpanded (bool expanded)
+void TurdPolishAudioProcessorEditor::setAnalysisExpanded (bool expanded)
 {
     analysisHeader.setToggleState (expanded || calPhase == CalPhase::loudChoice, juce::dontSendNotification);
     updatePanelVisibility();
     if (getWidth() > 0) resized();
 }
 
-void MicForgeAudioProcessorEditor::revealPanel (const DisclosureButton& header, int belowHeader)
+void TurdPolishAudioProcessorEditor::revealPanel (const DisclosureButton& header, int belowHeader)
 {
     const int viewTop = consoleViewport.getViewPositionY();
     const int viewHeight = consoleViewport.getHeight();
@@ -4229,7 +4229,7 @@ void MicForgeAudioProcessorEditor::revealPanel (const DisclosureButton& header, 
             juce::jmin (header.getY() - 10, requestedBottom - viewHeight)));
 }
 
-void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
+void TurdPolishAudioProcessorEditor::paint (juce::Graphics& g)
 {
     if (showingSuperstar)
     {
@@ -4283,7 +4283,7 @@ void MicForgeAudioProcessorEditor::paint (juce::Graphics& g)
     g.fillAll (kBg);
 }
 
-void MicForgeAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
+void TurdPolishAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
 {
     const auto header = juce::Rectangle<float> (14.0f, 10.0f, (float) getWidth() - 28.0f,
                                                owner.muteMicAttachment != nullptr ? 98.0f : 76.0f);
@@ -4313,14 +4313,14 @@ void MicForgeAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
 
     g.setFont (uiFont (22.0f, true));
     g.setColour (kText);
-    g.drawText ("MicForge", 80, 19, 132, 28, juce::Justification::centredLeft, false);
+    g.drawText ("TurdPolish", 80, 19, 132, 28, juce::Justification::centredLeft, false);
 
     g.setFont (capsFont (9.5f));
     g.setColour (kTextDim);
     g.drawText ("VOICE CONSOLE", 81, 46, 128, 16, juce::Justification::centredLeft, false);
 }
 
-void MicForgeAudioProcessorEditor::resized()
+void TurdPolishAudioProcessorEditor::resized()
 {
     const auto window = getLocalBounds();
     calModal.setBounds (window);

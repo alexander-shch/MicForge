@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace micforge
+namespace turdpolish
 {
 
 struct AutoValues
@@ -120,4 +120,4 @@ float calibrationTakeTargetSeconds (CalibrationTake take, float speechSeconds);
 /** Shortest usable captured length for a take. */
 float calibrationTakeMinimumSeconds (CalibrationTake take);
 
-} // namespace micforge
+} // namespace turdpolish

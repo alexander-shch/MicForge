@@ -10,7 +10,7 @@
 #include <mutex>
 #include <cstdint>
 
-namespace micforge
+namespace turdpolish
 {
 
 inline float dbToGain (float db) noexcept { return std::pow (10.0f, db * 0.05f); }
@@ -986,5 +986,5 @@ private:
     float grDb = 0.0f;
 };
 
-} // namespace micforge
+} // namespace turdpolish
 
