@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory = $true)][string]$InstallerPath
+    [Parameter(Mandatory = $true)][string]$InstallerPath,
+    [string]$ExpectedVst3Binary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,20 +26,28 @@ if ($runKey -ne $null) {
     $runKey.Close()
 }
 $hadPreviousRun = $null -ne $previousRun
+$silentArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+$vst3Task = if ($ExpectedVst3Binary) { 'vst3' } else { '!vst3' }
 
 try {
-    # Keep both the driver and startup tasks out of CI while exercising the
-    # ordinary per-user application install path.
-    $installerProcess = Start-Process -FilePath $installer `
-        -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"", '/TASKS=!startup,!vbcable' `
-        -Wait -PassThru
-    if ($installerProcess.ExitCode -ne 0) { throw "Installer exited with code $($installerProcess.ExitCode)." }
+    # Keep driver installation and startup registration out of CI.
+    $setupArgs = $silentArgs + @(('/DIR="{0}"' -f $installDir), "/TASKS=!startup,!vbcable,$vst3Task")
+    $setupProcess = Start-Process -FilePath $installer -ArgumentList $setupArgs -WindowStyle Hidden -Wait -PassThru
+    if ($setupProcess.ExitCode -ne 0) { throw "Installer exited with code $($setupProcess.ExitCode)." }
     $installed = $true
 
     $exe = Join-Path $installDir 'MicForge.exe'
     $uninstaller = Join-Path $installDir 'unins000.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed MicForge.exe was not found.' }
     if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'The uninstaller was not created.' }
+
+    if ($ExpectedVst3Binary) {
+        $vst3 = Join-Path $env:CommonProgramW6432 'VST3/MicForge.vst3/Contents/x86_64-win/MicForge.vst3'
+        if ((Get-FileHash -LiteralPath $ExpectedVst3Binary).Hash -ne (Get-FileHash -LiteralPath $vst3).Hash) {
+            throw 'The installed VST3 does not match the release build.'
+        }
+        Write-Host 'Installer VST3 copy passed.'
+    }
 
     $process = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit(30000)) {
@@ -47,19 +56,18 @@ try {
     }
     if ($process.ExitCode -ne 0) { throw "Installed app exited with code $($process.ExitCode)." }
 
-    $uninstallerProcess = Start-Process -FilePath $uninstaller `
-        -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' `
-        -Wait -PassThru
-    if ($uninstallerProcess.ExitCode -ne 0) { throw "Uninstaller exited with code $($uninstallerProcess.ExitCode)." }
+    $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList $silentArgs -WindowStyle Hidden -Wait -PassThru
+    if ($uninstallProcess.ExitCode -ne 0) { throw "Uninstaller exited with code $($uninstallProcess.ExitCode)." }
     $installed = $false
     if (Test-Path -LiteralPath $exe) { throw 'The uninstaller did not remove MicForge.exe.' }
+    if ($ExpectedVst3Binary -and -not (Test-Path -LiteralPath $vst3 -PathType Leaf)) {
+        throw 'Removing the standalone app also removed the separately installed VST3.'
+    }
     Write-Host 'Installer install, launch and uninstall smoke test passed.'
 }
 finally {
     if ($installed -and (Test-Path -LiteralPath (Join-Path $installDir 'unins000.exe') -PathType Leaf)) {
-        $cleanupProcess = Start-Process -FilePath (Join-Path $installDir 'unins000.exe') `
-            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' `
-            -Wait -PassThru
+        $cleanupProcess = Start-Process -FilePath (Join-Path $installDir 'unins000.exe') -ArgumentList $silentArgs -WindowStyle Hidden -Wait -PassThru
         if ($cleanupProcess.ExitCode -ne 0) {
             Write-Warning "Installer cleanup exited with code $($cleanupProcess.ExitCode)."
         }

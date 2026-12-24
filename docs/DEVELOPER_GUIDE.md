@@ -56,4 +56,4 @@ request administrator approval and a restart.
 - [Release process](RELEASING.md)
 
 To build the Windows setup locally, install Inno Setup 6 and run
-`./tools/build-installer.ps1 -Version X.Y.Z` after building the Release standalone.
+`./tools/build-installer.ps1 -Version X.Y.Z` after building the Release standalone and VST3.

@@ -80,7 +80,8 @@ jobs:
 
       - name: Smoke test installed app
         shell: pwsh
-        run: ./tools/test-installer.ps1 -InstallerPath "build/installer/MicForge-${{ steps.version.outputs.version }}-Windows-x64-Setup.exe"
+        run: |
+          ./tools/test-installer.ps1 -InstallerPath "build/installer/MicForge-${{ steps.version.outputs.version }}-Windows-x64-Setup.exe" -ExpectedVst3Binary 'build/MicForge_artefacts/Release/VST3/MicForge.vst3/Contents/x86_64-win/MicForge.vst3'
 
       - name: Package downloads
         shell: pwsh
