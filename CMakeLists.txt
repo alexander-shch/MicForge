@@ -62,8 +62,12 @@ target_link_libraries(TurdPolish PRIVATE
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
+juce_add_binary_data(TurdPolishIcons SOURCES
+    assets/TurdPolishTray.png
+    assets/TurdPolishLogo.png)
+target_link_libraries(TurdPolish PRIVATE TurdPolishIcons)
+
 if(WIN32)
-    juce_add_binary_data(TurdPolishIcons SOURCES assets/TurdPolishTray.png)
     # JUCE's generated .rc rule does not depend on its version info file.
     # Regenerate it when reconfiguring an existing build for a new version.
     get_target_property(turdpolish_juce_dir TurdPolish JUCE_GENERATED_SOURCES_DIRECTORY)
@@ -92,7 +96,7 @@ target_compile_definitions(TurdPolishProcessorTest PRIVATE
     JUCE_MODAL_LOOPS_PERMITTED=1) # lets the UI walk pump button clicks and the editor timer
 target_include_directories(TurdPolishProcessorTest PRIVATE Source)
 target_link_libraries(TurdPolishProcessorTest PRIVATE
-    juce::juce_audio_utils juce::juce_dsp
+    TurdPolishIcons juce::juce_audio_utils juce::juce_dsp
     juce::juce_recommended_config_flags)
 
 # Real-voice integration test (uses clipper/voices/Recording (76).wav when present; optional argv[1] override).
@@ -105,7 +109,7 @@ target_compile_definitions(TurdPolishIntegrationTest PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
 target_include_directories(TurdPolishIntegrationTest PRIVATE Source)
 target_link_libraries(TurdPolishIntegrationTest PRIVATE
-    juce::juce_audio_utils juce::juce_dsp
+    TurdPolishIcons juce::juce_audio_utils juce::juce_dsp
     juce::juce_recommended_config_flags)
 
 # Headless DSP smoke test (no audio device needed).

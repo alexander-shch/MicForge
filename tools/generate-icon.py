@@ -25,5 +25,6 @@ y1 = min(source.height, y0 + side)
 image = source.crop((x0, y0, x1, y1)).resize((1024, 1024), Image.Resampling.LANCZOS)
 
 image.save(ASSETS / "TurdPolishIcon.png", optimize=True)
+image.resize((256, 256), Image.Resampling.LANCZOS).save(ASSETS / "TurdPolishLogo.png", optimize=True)
 image.resize((64, 64), Image.Resampling.LANCZOS).save(ASSETS / "TurdPolishTray.png", optimize=True)
 image.save(ASSETS / "TurdPolish.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)])

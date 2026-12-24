@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include <BinaryData.h>
 #include <cstring>
 #include <iterator>
 #include <utility>
@@ -4298,18 +4299,24 @@ void TurdPolishAudioProcessorEditor::ConsolePage::paint (juce::Graphics& g)
     g.drawRoundedRectangle (header.reduced (0.5f), kCardRadius, 1.0f);
 
     const auto logo = juce::Rectangle<float> (24.0f, 19.0f, 44.0f, 44.0f);
-    g.setGradientFill (juce::ColourGradient::vertical (kAccent.interpolatedWith (kAccentLight, 0.55f),
-                                                      logo.getY(), kAccent, logo.getBottom()));
-    g.fillRoundedRectangle (logo, 15.0f);
-
-    static const float barH[] = { 8.0f, 15.0f, 22.0f, 14.0f, 9.0f };
-    g.setColour (kDark);
-    for (int i = 0; i < 5; ++i)
+    const auto logoImage = juce::ImageCache::getFromMemory (BinaryData::TurdPolishLogo_png,
+                                                            BinaryData::TurdPolishLogo_pngSize);
+    if (logoImage.isValid())
     {
-        const float x = logo.getX() + 11.0f + (float) i * 5.6f;
-        const float hh = barH[i];
-        g.fillRoundedRectangle (x - 1.3f, logo.getCentreY() - hh * 0.5f, 2.6f, hh, 1.3f);
+        juce::Graphics::ScopedSaveState clipState (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (logo, 13.0f);
+        g.reduceClipRegion (clip);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (logoImage, logo, juce::RectanglePlacement::fillDestination);
     }
+    else
+    {
+        g.setColour (kAccent);
+        g.fillRoundedRectangle (logo, 13.0f);
+    }
+    g.setColour (kCardBorder);
+    g.drawRoundedRectangle (logo.reduced (0.5f), 13.0f, 1.0f);
 
     g.setFont (uiFont (22.0f, true));
     g.setColour (kText);
