@@ -28,6 +28,16 @@ inline bool isMicrophoneCandidate (const juce::String& name)
         && ! name.containsIgnoreCase ("what u hear");
 }
 
+inline bool shouldMaintainVirtualRoute (bool hasSavedSetup, bool setupRequested, const juce::String& savedOutput)
+{
+    return ! hasSavedSetup || setupRequested || isVbCablePlayback (savedOutput);
+}
+
+inline bool hasSavedMicrophone (const juce::String& preferred, const juce::StringArray& inputs)
+{
+    return preferred.isEmpty() || inputs.contains (preferred);
+}
+
 // Prefer the current physical input. If Windows made the cable the default,
 // select a replacement only when there is exactly one plausible input.
 inline juce::String chooseMicrophone (const juce::String& current, const juce::StringArray& inputs)

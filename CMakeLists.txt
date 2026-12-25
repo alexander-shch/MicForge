@@ -80,8 +80,8 @@ if(WIN32)
         endif()
     endif()
     # Keep the VST3 wrapper unchanged. The standalone wrapper uses a tray application.
-    target_sources(TurdPolish_Standalone PRIVATE Source/StandaloneApp.cpp)
-    target_link_libraries(TurdPolish_Standalone PRIVATE TurdPolishIcons shell32)
+    target_sources(TurdPolish_Standalone PRIVATE Source/StandaloneApp.cpp Source/WindowsDefaultMic.cpp)
+    target_link_libraries(TurdPolish_Standalone PRIVATE TurdPolishIcons shell32 ole32 propsys uuid)
     target_compile_definitions(TurdPolish_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
 endif()
 

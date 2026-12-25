@@ -9,6 +9,7 @@
 #include "PluginProcessor.h"
 #include "WindowsTray.h"
 #include "StandaloneRouting.h"
+#include "WindowsDefaultMic.h"
 #include "StandaloneMonitorControl.h"
 #include "Parameters.h"
 
@@ -513,7 +514,7 @@ private:
     juce::AudioDeviceManager manager;
 };
 
-class TurdPolishDesktopApp final : public juce::JUCEApplication
+class TurdPolishDesktopApp final : public juce::JUCEApplication, private juce::Timer
 {
 public:
     const juce::String getApplicationName() override { return "TurdPolish"; }
@@ -532,15 +533,33 @@ public:
         const auto savedDevices = settings != nullptr ? settings->getXmlValue ("audioSetup") : nullptr;
         const auto savedOutput = savedDevices != nullptr ? savedDevices->getStringAttribute ("audioOutputDeviceName")
                                                         : juce::String();
-        preferredMic = savedDevices != nullptr ? savedDevices->getStringAttribute ("audioInputDeviceName")
-                                              : juce::String();
+        preferredMic = settings != nullptr ? settings->getValue ("virtualRouteMic") : juce::String();
+        if (savedDevices != nullptr && turdpolish::routing::isVbCablePlayback (savedOutput))
+        {
+            const auto savedMic = savedDevices->getStringAttribute ("audioInputDeviceName");
+            if (turdpolish::routing::isMicrophoneCandidate (savedMic)) preferredMic = savedMic;
+        }
+        if (! turdpolish::routing::isMicrophoneCandidate (preferredMic)) preferredMic.clear();
+        maintainVirtualRoute = settings != nullptr && turdpolish::routing::shouldMaintainVirtualRoute (
+            savedDevices != nullptr, virtualSetupFlag().existsAsFile()
+                || settings->getBoolValue ("virtualMicSetupPending", false), savedOutput);
+        if (maintainVirtualRoute)
+        {
+            // JUCE can fall back to speakers while a saved device is starting.
+            // Open muted until the intended route has been verified.
+            recoveryMuteSaved = true;
+            muteBeforeRecovery = savedDevices != nullptr && (settings->containsKey ("virtualRouteRecoveryMute")
+                ? settings->getBoolValue ("virtualRouteRecoveryMute") : settings->getBoolValue ("shouldMuteInput", true));
+            settings->setValue ("virtualRouteRecoveryMute", muteBeforeRecovery);
+            if (preferredMic.isNotEmpty()) settings->setValue ("virtualRouteMic", preferredMic);
+            settings->setValue ("shouldMuteInput", true);
+        }
         window = std::make_unique<TurdPolishWindow> (settings, [this] { hideWindow(); },
                                                    [this] { attachProcessorHandlers(); });
-        if (settings != nullptr
-            && (savedDevices == nullptr || virtualSetupFlag().existsAsFile()
-                || settings->getBoolValue ("virtualMicSetupPending", false)
-                || (turdpolish::routing::isVbCablePlayback (savedOutput) && ! hasWorkingCableRoute())))
-            routeToCable();
+        if (maintainVirtualRoute && ! hasPreferredCableRoute())
+            attemptAutomaticRoute();
+        else if (maintainVirtualRoute)
+            finishRouteRecovery();
 
         localMonitor = std::make_unique<CableLocalMonitor>();
         tray = std::make_unique<TurdPolishTray>();
@@ -553,6 +572,7 @@ public:
         tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
         if (! smokeTest) tray->initialiseShortcuts (settings);
         attachProcessorHandlers();
+        if (maintainVirtualRoute) startTimer (3000);
 
         if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
         if (smokeTest)
@@ -581,6 +601,7 @@ public:
 
     void shutdown() override
     {
+        stopTimer();
         if (processor != nullptr)
         {
             processor->setLocalMonitorHandler ({});
@@ -658,6 +679,12 @@ private:
         const auto setup = window->getDeviceManager().getAudioDeviceSetup();
         return hasWorkingAudio() && turdpolish::routing::isVbCablePlayback (setup.outputDeviceName)
             && turdpolish::routing::isMicrophoneCandidate (setup.inputDeviceName);
+    }
+
+    bool hasPreferredCableRoute() const
+    {
+        return hasWorkingCableRoute() && (preferredMic.isEmpty()
+            || window->getDeviceManager().getAudioDeviceSetup().inputDeviceName == preferredMic);
     }
 
     bool isAudioInputMuted() const
@@ -889,6 +916,11 @@ private:
         if (window != nullptr)
         {
             // Opening manual settings cancels a pending automatic setup.
+            maintainVirtualRoute = false;
+            stopTimer();
+            recoveryMuteSaved = false;
+            if (auto* settings = appProperties.getUserSettings())
+                settings->removeValue ("virtualRouteRecoveryMute");
             virtualSetupFlag().deleteFile();
             preferredMic.clear();
             setMicSetup (MicSetup::ready);
@@ -902,6 +934,84 @@ private:
         micSetup = state;
         if (auto* settings = appProperties.getUserSettings())
             settings->setValue ("virtualMicSetupPending", state != MicSetup::ready);
+    }
+
+    void attemptAutomaticRoute()
+    {
+        if (! recoveryMuteSaved)
+        {
+            auto* settings = appProperties.getUserSettings();
+            muteBeforeRecovery = settings != nullptr && settings->containsKey ("virtualRouteRecoveryMute")
+                ? settings->getBoolValue ("virtualRouteRecoveryMute") : isAudioInputMuted();
+            recoveryMuteSaved = true;
+        }
+        if (routeToCable())
+            finishRouteRecovery();
+        else
+        {
+            // JUCE may have opened a fallback speaker when the cable was absent.
+            // Never send the microphone there while waiting for the cable.
+            window->pluginHolder->getMuteInputValue().setValue (true);
+            if (auto* settings = appProperties.getUserSettings())
+                settings->setValue ("virtualRouteRecoveryMute", muteBeforeRecovery);
+            appProperties.saveIfNeeded();
+        }
+    }
+
+    void finishRouteRecovery()
+    {
+        window->pluginHolder->getMuteInputValue().setValue (muteBeforeRecovery);
+        recoveryMuteSaved = false;
+        setMicSetup (MicSetup::ready);
+        virtualSetupFlag().deleteFile();
+        if (auto* settings = appProperties.getUserSettings())
+        {
+            settings->removeValue ("virtualRouteRecoveryMute");
+            const auto input = window->getDeviceManager().getAudioDeviceSetup().inputDeviceName;
+            if (turdpolish::routing::isMicrophoneCandidate (input))
+            {
+                preferredMic = input;
+                settings->setValue ("virtualRouteMic", input);
+            }
+        }
+        window->pluginHolder->saveAudioDeviceState();
+        appProperties.saveIfNeeded();
+    }
+
+    void timerCallback() override
+    {
+        if (! maintainVirtualRoute || window == nullptr) { stopTimer(); return; }
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (! hasPreferredCableRoute())
+        {
+            defaultRepairUntil = 0.0;
+            if (micSetup == MicSetup::chooseMic) { stopTimer(); return; }
+            if (now >= nextRouteAttempt)
+            {
+                attemptAutomaticRoute();
+                nextRouteAttempt = now + 9000.0;
+            }
+            return;
+        }
+
+        auto* settings = appProperties.getUserSettings();
+        if (settings == nullptr || ! settings->getBoolValue ("restoreWindowsDefaultMic", true))
+        {
+            stopTimer();
+            return;
+        }
+        // Windows can change its default again while the audio service finishes
+        // starting. Check for a short startup window, then leave user choices alone.
+        if (defaultRepairUntil == 0.0) defaultRepairUntil = now + 60000.0;
+        if (now >= defaultRepairUntil)
+        {
+            stopTimer();
+            if (lastDefaultResult != turdpolish::windows_audio::DefaultMicResult::alreadyDefault
+                && lastDefaultResult != turdpolish::windows_audio::DefaultMicResult::restored && tray != nullptr)
+                tray->showInfoBubble ("TurdPolish", "Windows couldn't select the virtual mic. Choose CABLE Output in Sound settings.");
+            return;
+        }
+        lastDefaultResult = turdpolish::windows_audio::restoreVbCableDefaultMic();
     }
 
     bool routeToCable (const juce::String& requestedMic = {})
@@ -931,6 +1041,14 @@ private:
                 if (turdpolish::routing::isMicrophoneCandidate (input))
                     microphoneChoices.addIfNotAlreadyThere (input);
 
+            // A saved physical microphone may appear after the cable. Keep
+            // waiting for it instead of silently selecting a different mic.
+            if (requestedMic.isEmpty() && ! turdpolish::routing::hasSavedMicrophone (preferredMic, inputs))
+            {
+                failure = MicSetup::noMic;
+                continue;
+            }
+
             const auto input = turdpolish::routing::chooseMicrophone (currentMic, inputs);
             if (input.isEmpty() || (requestedMic.isNotEmpty() && input != requestedMic))
             {
@@ -958,12 +1076,20 @@ private:
 
             if (manager.setAudioDeviceSetup (setup, true).isEmpty() && hasWorkingCableRoute())
             {
-                preferredMic.clear();
+                preferredMic = input;
+                maintainVirtualRoute = true;
                 mute.setValue (false);
                 setMicSetup (MicSetup::ready);
+                if (auto* settings = appProperties.getUserSettings())
+                {
+                    settings->setValue ("virtualRouteMic", input);
+                    settings->removeValue ("virtualRouteRecoveryMute");
+                }
                 virtualSetupFlag().deleteFile();
                 window->pluginHolder->saveAudioDeviceState();
                 appProperties.saveIfNeeded();
+                defaultRepairUntil = 0.0;
+                if (! smokeTest) startTimer (3000);
                 return true;
             }
 
@@ -986,7 +1112,11 @@ private:
         menu.addItem (1, "Route to installed VB-CABLE");
         menu.addItem (2, "Open VB-CABLE website");
         menu.addItem (3, "Choose audio devices manually...");
-        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int choice)
+        const auto* settings = appProperties.getUserSettings();
+        const bool restoreDefault = settings != nullptr && settings->getBoolValue ("restoreWindowsDefaultMic", true);
+        menu.addSeparator();
+        menu.addItem (4, "Use VB-CABLE as Windows default microphone", true, restoreDefault);
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, restoreDefault] (int choice)
         {
             if (choice == 1)
             {
@@ -996,11 +1126,29 @@ private:
             }
             if (choice == 2) juce::URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser();
             if (choice == 3) showAudioSettings();
+            if (choice == 4)
+            {
+                if (auto* userSettings = appProperties.getUserSettings())
+                    userSettings->setValue ("restoreWindowsDefaultMic", ! restoreDefault);
+                appProperties.saveIfNeeded();
+                if (! restoreDefault && (maintainVirtualRoute || hasWorkingCableRoute()))
+                {
+                    maintainVirtualRoute = true;
+                    defaultRepairUntil = 0.0;
+                    lastDefaultResult = turdpolish::windows_audio::DefaultMicResult::unavailable;
+                    startTimer (3000);
+                }
+                else if (hasWorkingCableRoute())
+                    stopTimer();
+            }
         });
     }
 
     juce::ApplicationProperties appProperties;
     bool smokeTest = false;
+    bool maintainVirtualRoute = false, recoveryMuteSaved = false, muteBeforeRecovery = false;
+    double defaultRepairUntil = 0.0, nextRouteAttempt = 0.0;
+    turdpolish::windows_audio::DefaultMicResult lastDefaultResult = turdpolish::windows_audio::DefaultMicResult::unavailable;
     MicSetup micSetup = MicSetup::ready;
     juce::String preferredMic;
     juce::StringArray microphoneChoices;
