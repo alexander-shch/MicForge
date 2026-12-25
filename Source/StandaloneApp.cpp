@@ -873,8 +873,8 @@ private:
         if (target == nullptr) return;
         const auto result = target->toggleSuperstarFromShortcut();
         using Result = StandaloneShortcutTarget::SuperstarResult;
-        if (result == Result::calibrationNeeded)
-            tray->showInfoBubble ("TurdPolish", "Complete mic calibration to unlock Superstar.");
+        if (result == Result::unavailable)
+            tray->showInfoBubble ("TurdPolish", "Superstar is available in the Windows standalone app.");
         else if (result == Result::busy)
             tray->showInfoBubble ("TurdPolish", "Finish the current task before switching to Superstar.");
         else if (! window->isVisible())

@@ -71,9 +71,10 @@ VB-Audio's setup utility if you no longer need it.
 
 ## I'm a Superstar
 
-Complete mic calibration to unlock **I'm a Superstar**. Turn it on for a warmer
+Turn on **I'm a Superstar** for a warmer
 singing sound with saturation, vocal doubling and an echo that gets quieter
-while you sing. **Dry/Wet** blends your calibrated mic with the singing preset.
+while you sing. **Dry/Wet** blends your speaking sound with the singing preset.
+Superstar works with or without mic calibration.
 Turn it off to return to your speaking controls and settings.
 
 ## Rename the microphone in Windows
