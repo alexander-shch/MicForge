@@ -1,10 +1,19 @@
 const modules = {
-  gate: { number: '01', title: 'Gate', description: 'Control sound between phrases with threshold, hold, release and lookahead settings.', alt: 'TurdPolish gate controls' },
-  denoise: { number: '02', title: 'Denoise', description: 'Reduce steady background noise automatically. A calibration profile can improve consistency.', alt: 'TurdPolish denoise amount control' },
-  eq: { number: '03', title: 'Visual EQ', description: 'Shape the frequency balance with editable filter points and clearly labeled frequency zones.', alt: 'TurdPolish visual EQ controls' },
-  compressor: { number: '04', title: 'Compressor', description: 'Manage dynamic range and compare the input, compressed signal and final output.', alt: 'TurdPolish compressor controls and response graph' },
-  'de-esser': { number: '05', title: 'De-esser', description: 'Tame harsh sibilance with adjustable frequency, threshold and maximum reduction.', alt: 'TurdPolish de-esser controls' },
-  limiter: { number: '06', title: 'Limiter', description: 'Set an output ceiling to keep peaks under control at the end of the chain.', alt: 'TurdPolish limiter ceiling control' }
+  gate: { number: '01', title: 'Gate', description: 'Control sound between phrases with threshold, hold, release and lookahead settings.' },
+  denoise: { number: '02', title: 'Denoise', description: 'Reduce steady background noise automatically. A calibration profile can improve consistency.' },
+  plosive: { number: '03', title: 'Plosive Filter', description: 'Reduce low-frequency bursts from P and B sounds. Adjust the amount to protect low notes.', optional: true },
+  'de-click': { number: '04', title: 'De-Click', description: 'Suppress isolated sample spikes with adjustable sensitivity.', optional: true },
+  eq: { number: '05', title: 'EQ', description: 'Shape the frequency balance with editable filter points and clearly labeled frequency zones.' },
+  'dynamic-eq': { number: '06', title: 'Dynamic EQ', description: 'Reduce a frequency range when its level crosses the threshold.', optional: true },
+  compressor: { number: '07', title: 'Compressor', description: 'Manage dynamic range and compare the input, compressed signal and final output.' },
+  'de-esser': { number: '08', title: 'De-Esser', description: 'Tame harsh sibilance with adjustable frequency, threshold and maximum reduction.' },
+  'gain-rider': { number: '09', title: 'Gain Rider', description: 'Adjust speech level toward a target while limiting gain and avoiding quiet background noise.', optional: true },
+  clarity: { number: '10', title: 'Clarity', description: 'Add a gentle presence boost for speech intelligibility.', optional: true },
+  'room-echo': { number: '11', title: 'Room Echo Reduction', description: 'Attenuate decaying room tails with a light, adjustable reduction.', optional: true },
+  pitch: { number: '12', title: 'Pitch Correction', description: 'Correct monophonic singing toward a selected key and scale. Adjust the correction strength.', effect: true },
+  'voice-fx': { number: '13', title: 'Voice FX', description: 'Blend Radio, Telephone, Robot or Cinematic character effects with the original voice.', effect: true },
+  reverb: { number: '14', title: 'Reverb', description: 'Add a short room sound with adjustable size and dry/wet mix.', effect: true },
+  limiter: { number: '15', title: 'Limiter', description: 'Set an output ceiling to keep peaks under control at the end of the chain.' }
 };
 
 const tabs = [...document.querySelectorAll('[data-module]')];
@@ -21,9 +30,15 @@ function selectModule(tab, focus = false) {
   document.querySelector('#module-number').textContent = module.number;
   document.querySelector('#module-title').textContent = module.title;
   document.querySelector('#module-description').textContent = module.description;
+  document.querySelector('#module-context').textContent = module.effect
+    ? 'Open Superstar → Effects and select this effect to edit its controls.'
+    : module.optional ? 'Shown after adding it to the processing chain with +.' : 'Shown in the default processing chain.';
   const image = document.querySelector('#module-image');
   image.src = `assets/${key}.png`;
-  image.alt = module.alt;
+  image.alt = `TurdPolish ${module.title} controls`;
+  image.width = module.effect ? 500 : 880;
+  image.height = module.effect ? 500 : 560;
+  image.parentElement.classList.toggle('effect-panel', Boolean(module.effect));
   if (focus) tab.focus();
 }
 for (const tab of tabs) {
@@ -43,7 +58,7 @@ for (const tab of tabs) {
 
 const mobile = window.matchMedia('(max-width: 700px)');
 const tabList = document.querySelector('.chain-tabs');
-function updateOrientation() { tabList.setAttribute('aria-orientation', mobile.matches ? 'horizontal' : 'vertical'); }
+function updateOrientation() { tabList.setAttribute('aria-orientation', 'vertical'); }
 mobile.addEventListener('change', updateOrientation);
 updateOrientation();
 

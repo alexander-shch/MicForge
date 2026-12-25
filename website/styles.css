@@ -99,8 +99,8 @@ h1 span { color: var(--accent); }
 .section-heading { margin-bottom: 32px; }
 .section-heading h2, .download-card h2 { margin-top: 13px; font-size: clamp(32px, 3.7vw, 52px); font-weight: 720; line-height: 1.1; letter-spacing: -.055em; }
 .section-heading p, .download-card p { margin-top: 12px; color: var(--muted); font-size: 17px; line-height: 1.55; }
-.chain-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; }
-.chain-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+.chain-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); align-items: start; gap: 18px; }
+.chain-stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
 .chain-stages div { display: flex; flex-direction: column; gap: 5px; padding: 14px; background: #17181b; border: 1px solid var(--line); border-radius: 12px; }
 .chain-stages small { color: var(--accent-light); font: 600 10px var(--mono); }
 .chain-stages strong { color: var(--text); }
@@ -117,22 +117,27 @@ h1 span { color: var(--accent); }
 .superstar-image img { display: block; width: 100%; max-height: 560px; object-fit: contain; }
 .superstar-image figcaption { margin-top: 8px; color: var(--muted); text-align: center; font-size: 12px; }
 .chain-tabs { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 15px; padding: 8px; background: #17181b; }
-.chain-tabs button { display: flex; align-items: center; gap: 13px; text-align: left; width: 100%; padding: 15px 13px; border: 1px solid transparent; border-radius: 8px; color: #c1c1c5; background: transparent; cursor: pointer; font-weight: 650; }
+.chain-tab-heading { padding: 12px 10px 5px; color: var(--muted); font: 600 11px var(--mono); }
+.chain-tabs button { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 10px 9px; border: 1px solid transparent; border-radius: 8px; color: #c1c1c5; background: transparent; cursor: pointer; font-weight: 650; }
 .chain-tabs button span { color: #7e8188; font: 600 11px var(--mono); }
+.chain-tabs button small { margin-left: auto; color: var(--muted); font: 500 9px var(--mono); }
+.chain-tabs button:has(small) b { display: none; }
 .chain-tabs button b { margin-left: auto; font-size: 16px; font-weight: 400; opacity: 0; }
 .chain-tabs button:hover { background: #222328; }
 .chain-tabs button[aria-selected="true"] { color: var(--accent-light); background: #302319; border-color: #65432a; }
 .chain-tabs button[aria-selected="true"] span { color: var(--accent-light); }
 .chain-tabs button[aria-selected="true"] b { opacity: 1; }
-.chain-panel { border: 1px solid var(--line); border-radius: 15px; padding: 23px; background: linear-gradient(135deg, #202125, #17181b); overflow: hidden; }
+.chain-panel { position: sticky; top: 90px; border: 1px solid var(--line); border-radius: 15px; padding: 23px; background: linear-gradient(135deg, #202125, #17181b); overflow: hidden; }
 .panel-top { display: flex; justify-content: space-between; align-items: center; }
 .panel-kicker { color: #9d9da2; font: 600 10px var(--mono); letter-spacing: .12em; }
 .panel-kicker strong { color: var(--accent-light); }
 .panel-mark { color: var(--accent-light); }
 .chain-panel h3 { margin-top: 5px; font-size: 26px; letter-spacing: -.04em; }
 .chain-panel p { margin-top: 5px; color: var(--muted); line-height: 1.5; }
+.chain-panel .module-context { margin-top: 8px; color: var(--accent-light); font-size: 13px; }
 .panel-image { margin-top: 18px; border: 1px solid #35363a; border-radius: 10px; overflow: hidden; background: #101113; }
 .panel-image img { display: block; width: 100%; height: auto; }
+.panel-image.effect-panel img { width: min(100%, 500px); margin: 0 auto; }
 .how-section { border-block: 1px solid var(--line); background: #16171a; }
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 23px; }
 .steps article { border: 1px solid var(--line); border-radius: 14px; background: #1c1d20; padding: 22px; }
@@ -156,6 +161,7 @@ footer { border-top: 1px solid var(--line); color: var(--muted); }
   .capability { gap: 10px; padding: 20px 12px; }
   .cap-icon { width: 36px; height: 36px; }
   .chain-layout { grid-template-columns: 205px minmax(0, 1fr); }
+  .chain-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 700px) {
   html { scroll-padding-top: 12px; }
@@ -187,10 +193,9 @@ footer { border-top: 1px solid var(--line); color: var(--muted); }
   .chain-layout { grid-template-columns: 1fr; gap: 10px; }
   .chain-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .superstar-layout { grid-template-columns: 1fr; gap: 18px; }
-  .chain-tabs { flex-direction: row; overflow-x: auto; gap: 4px; border-radius: 10px; }
-  .chain-tabs button { width: auto; white-space: nowrap; padding: 9px 10px; gap: 6px; font-size: 13px; }
-  .chain-tabs button b { display: none; }
-  .chain-panel { padding: 16px; }
+  .chain-tabs { max-height: 330px; overflow-y: auto; border-radius: 10px; }
+  .chain-tabs button { padding: 9px 10px; gap: 6px; font-size: 13px; }
+  .chain-panel { position: static; padding: 16px; }
   .steps { grid-template-columns: 1fr; gap: 9px; }
   .steps article { padding: 18px; }
   .steps h3 { margin-top: 9px; }

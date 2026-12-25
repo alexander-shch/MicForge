@@ -422,8 +422,15 @@ static int testSuperstarPitch()
         && proc->getAPVTS().getRawParameterValue (pid::pitchEnabled)->load() > .5f;
     if (editor)
     {
-        for (auto* id : { pid::plosiveEnabled, pid::clickEnabled, pid::dynamicEqEnabled, pid::riderEnabled,
-                          pid::clarityEnabled, pid::echoEnabled }) enable (id);
+        // Website processing screenshots show the default chain. Optional effects
+        // are exercised separately by the grouped-order and removal tests.
+        ChainCard defaultChain (*proc);
+        defaultChain.setSize (204, 500);
+        for (auto id : { Module::plosive, Module::click, Module::dynamicEq, Module::rider,
+                         Module::clarity, Module::echo, Module::pitch, Module::voiceFx, Module::reverb })
+            ok = defaultChain.rowBounds ((int) id).isEmpty() && ok;
+        for (auto id : { Module::gate, Module::denoise, Module::eq, Module::compressor, Module::deEsser, Module::limiter })
+            ok = ! defaultChain.rowBounds ((int) id).isEmpty() && ok;
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         editor->selectModule ((int) Module::eq);
         ok = snapshot ("ui_superstar_chain.png") && ok;
@@ -437,6 +444,36 @@ static int testSuperstarPitch()
         {
             editor->selectModule ((int) item.id);
             ok = siteSnapshot (item.file, { 0, 420, 880, 560 }) && ok;
+        }
+        // Optional processors are shown after adding that processor to the chain.
+        for (auto item : { SiteModule { Module::plosive, "ui_site_plosive.png" },
+                           SiteModule { Module::click, "ui_site_de-click.png" },
+                           SiteModule { Module::dynamicEq, "ui_site_dynamic-eq.png" },
+                           SiteModule { Module::rider, "ui_site_gain-rider.png" },
+                           SiteModule { Module::clarity, "ui_site_clarity.png" },
+                           SiteModule { Module::echo, "ui_site_room-echo.png" } })
+        {
+            auto* enabled = proc->getAPVTS().getParameter (moduleEnabledId ((int) item.id));
+            enabled->setValueNotifyingHost (1);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            editor->selectModule ((int) item.id);
+            ok = siteSnapshot (item.file, { 0, 420, 880, 560 }) && ok;
+            enabled->setValueNotifyingHost (0);
+        }
+        // Superstar opens these controls in a separate panel.
+        struct SiteEffect { Module id; const char* file; const char* description; };
+        for (auto item : { SiteEffect { Module::pitch, "ui_site_pitch.png", "Corrects monophonic singing toward the selected scale. Enabled processing adds 40 ms of latency." },
+                           SiteEffect { Module::voiceFx, "ui_site_voice-fx.png", "Choose a character effect and blend it with the original voice." },
+                           SiteEffect { Module::reverb, "ui_site_reverb.png", "Adds a short, soft room sound. Start at 5% Dry/Wet and raise Size for a slightly longer decay." } })
+        {
+            ModulePanel panel (*proc, moduleNames[(size_t) item.id], item.description);
+            panel.setSize (500, panel.getMinimumHeight());
+            auto image = panel.createComponentSnapshot (panel.getLocalBounds(), true);
+            auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build").getChildFile (item.file);
+            file.deleteFile();
+            juce::FileOutputStream stream (file);
+            juce::PNGImageFormat png;
+            ok = stream.openedOk() && png.writeImageToStream (image, stream) && ok;
         }
     }
     editor.reset();
@@ -470,6 +507,10 @@ static int saveCurrentConsoleSnapshot()
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     auto proc = std::make_unique<TurdPolishAudioProcessor>();
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    proc->setMicStatusHandlers ([]
+    {
+        return StandaloneMicStatus { "In Discord or a recorder, choose CABLE Output (VB-Audio Virtual Cable)", {}, false };
+    }, {});
     proc->setPlayConfigDetails (2, 2, sr, 256);
     proc->prepareToPlay (sr, 256);
     for (int n = (int) sr; ok && n < (int) (sr * 1.75); n += 256)

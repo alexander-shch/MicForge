@@ -84,27 +84,43 @@
       </div>
     </section>
     <section class="section shell" id="features">
-      <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> THE PROCESSING CHAIN</div><h2>Shape every part of your sound.</h2><p>Explore the controls that take your mic from raw input to a finished signal. Add processors with + and reorder them within their group using the arrows.</p></div>
+      <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> THE PROCESSING CHAIN</div><h2>Shape every part of your sound.</h2><p>Explore every processor and effect. Screenshots use example settings. Add optional processors with + and reorder them within their group using the arrows.</p></div>
       <div class="chain-stages" aria-label="Processing groups in signal order">
         <div><small>01 / INPUT</small><strong>Input cleanup</strong><span>Gate, Denoise, Plosive Filter, De-Click</span></div>
         <div><small>02 / TONE</small><strong>Tone and dynamics</strong><span>EQ, Dynamic EQ, Compressor, De-Esser</span></div>
         <div><small>03 / FINISH</small><strong>Finishing</strong><span>Gain Rider, Clarity, Room Echo Reduction</span></div>
-        <div><small>04 / OUTPUT</small><strong>Final safety</strong><span>Limiter stays last</span></div>
+        <div><small>04 / EFFECTS</small><strong>Superstar</strong><span>Pitch Correction, Voice FX, Reverb</span></div>
+        <div><small>05 / OUTPUT</small><strong>Final safety</strong><span>Limiter stays last</span></div>
       </div>
       <div class="chain-layout">
         <div class="chain-tabs" role="tablist" aria-label="Processing modules" aria-orientation="vertical">
+          <div class="chain-tab-heading" role="presentation">Input cleanup</div>
           <button role="tab" id="tab-gate" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="gate"><span>01</span> Gate <b>↗</b></button>
           <button role="tab" id="tab-denoise" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="denoise"><span>02</span> Denoise <b>↗</b></button>
-          <button role="tab" id="tab-eq" aria-controls="chain-panel" aria-selected="true" data-module="eq"><span>03</span> Visual EQ <b>↗</b></button>
-          <button role="tab" id="tab-compressor" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="compressor"><span>04</span> Compressor <b>↗</b></button>
-          <button role="tab" id="tab-de-esser" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="de-esser"><span>05</span> De-esser <b>↗</b></button>
-          <button role="tab" id="tab-limiter" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="limiter"><span>06</span> Limiter <b>↗</b></button>
+          <button role="tab" id="tab-plosive" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="plosive"><span>03</span> Plosive Filter <small>Optional</small><b>↗</b></button>
+          <button role="tab" id="tab-de-click" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="de-click"><span>04</span> De-Click <small>Optional</small><b>↗</b></button>
+          <div class="chain-tab-heading" role="presentation">Tone and dynamics</div>
+          <button role="tab" id="tab-eq" aria-controls="chain-panel" aria-selected="true" data-module="eq"><span>05</span> EQ <b>↗</b></button>
+          <button role="tab" id="tab-dynamic-eq" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="dynamic-eq"><span>06</span> Dynamic EQ <small>Optional</small><b>↗</b></button>
+          <button role="tab" id="tab-compressor" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="compressor"><span>07</span> Compressor <b>↗</b></button>
+          <button role="tab" id="tab-de-esser" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="de-esser"><span>08</span> De-Esser <b>↗</b></button>
+          <div class="chain-tab-heading" role="presentation">Finishing</div>
+          <button role="tab" id="tab-gain-rider" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="gain-rider"><span>09</span> Gain Rider <small>Optional</small><b>↗</b></button>
+          <button role="tab" id="tab-clarity" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="clarity"><span>10</span> Clarity <small>Optional</small><b>↗</b></button>
+          <button role="tab" id="tab-room-echo" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="room-echo"><span>11</span> Room Echo Reduction <small>Optional</small><b>↗</b></button>
+          <div class="chain-tab-heading" role="presentation">Superstar effects</div>
+          <button role="tab" id="tab-pitch" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="pitch"><span>12</span> Pitch Correction <b>↗</b></button>
+          <button role="tab" id="tab-voice-fx" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="voice-fx"><span>13</span> Voice FX <b>↗</b></button>
+          <button role="tab" id="tab-reverb" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="reverb"><span>14</span> Reverb <b>↗</b></button>
+          <div class="chain-tab-heading" role="presentation">Final safety</div>
+          <button role="tab" id="tab-limiter" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="limiter"><span>15</span> Limiter <b>↗</b></button>
         </div>
         <div class="chain-panel" id="chain-panel" role="tabpanel" aria-labelledby="tab-eq" tabindex="0">
-          <div class="panel-top"><span class="panel-kicker">MODULE / <strong id="module-number">03</strong></span><span class="panel-mark"><svg class="icon"><use href="#i-sliders"/></svg></span></div>
-          <h3 id="module-title">Visual EQ</h3>
+          <div class="panel-top"><span class="panel-kicker">MODULE / <strong id="module-number">05</strong></span><span class="panel-mark"><svg class="icon"><use href="#i-sliders"/></svg></span></div>
+          <h3 id="module-title">EQ</h3>
           <p id="module-description">Shape the frequency balance with editable filter points and clearly labeled frequency zones.</p>
-          <div class="panel-image"><img id="module-image" src="assets/eq.png" alt="TurdPolish visual EQ controls" width="880" height="560" loading="lazy"></div>
+          <p class="module-context" id="module-context">Shown in the default processing chain.</p>
+          <div class="panel-image"><img id="module-image" src="assets/eq.png" alt="TurdPolish EQ controls in the default processing chain" width="880" height="560" loading="lazy"></div>
         </div>
       </div>
     </section>
