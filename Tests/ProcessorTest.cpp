@@ -595,6 +595,21 @@ static int saveCurrentConsoleSnapshot()
         if (! finished) juce::Thread::sleep (10);
     }
     ok = ok && finished && loaded;
+    if (ok)
+    {
+        proc->setSuperstarMix (1.0f);
+        proc->setSuperstarEnabled (true);
+        ok = proc->refreshSessionProcessing();
+        const auto withEffect = proc->getSessionWaveformMinMax (128, true);
+        proc->setSuperstarEnabled (false);
+        ok = proc->refreshSessionProcessing() && ok;
+        const auto withoutEffect = proc->getSessionWaveformMinMax (128, true);
+        double difference = 0.0;
+        if (withEffect.size() == withoutEffect.size())
+            for (size_t i = 0; i < withEffect.size(); ++i)
+                difference += std::abs (withEffect[i] - withoutEffect[i]);
+        ok = ok && difference > 0.01;
+    }
     std::unique_ptr<TurdPolishAudioProcessorEditor> editor (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
     if (editor && ok)
     {
@@ -1403,6 +1418,41 @@ int main()
             std::printf ("FAIL: mono->stereo bus layout\n");
             ++fails;
         }
+
+        // A right-only stereo signal must reach the mono output at half amplitude.
+        auto stereo = std::make_unique<TurdPolishAudioProcessor>();
+        auto mono = std::make_unique<TurdPolishAudioProcessor>();
+        const bool layoutsOk = stereo->setBusesLayout (mkLayout (2, 1))
+                            && mono->setBusesLayout (mkLayout (1, 1));
+        stereo->prepareToPlay (sr, block);
+        mono->prepareToPlay (sr, block);
+        double monoEnergy = 0.0, errorEnergy = 0.0;
+        for (int b = 0; b < 60; ++b)
+        {
+            juce::AudioBuffer<float> stereoBuf (2, block), monoBuf (1, block);
+            stereoBuf.clear();
+            for (int i = 0; i < block; ++i)
+            {
+                const float x = 0.4f * std::sin (2.0f * 3.14159265f * 330.0f * (float) (b * block + i) / (float) sr);
+                stereoBuf.setSample (1, i, x);
+                monoBuf.setSample (0, i, 0.5f * x);
+            }
+            stereo->processBlock (stereoBuf, midi);
+            mono->processBlock (monoBuf, midi);
+            if (b >= 20)
+                for (int i = 0; i < block; ++i)
+                {
+                    const double ref = monoBuf.getSample (0, i);
+                    const double diff = stereoBuf.getSample (0, i) - ref;
+                    monoEnergy += ref * ref;
+                    errorEnergy += diff * diff;
+                }
+        }
+        if (! layoutsOk || monoEnergy < 1.0 || errorEnergy > monoEnergy * 1.0e-8)
+        {
+            std::printf ("FAIL: stereo->mono right channel fold-down (energy %.4f, error %.4g)\n", monoEnergy, errorEnergy);
+            ++fails;
+        }
     }
 
     // ---- session captured at 48 kHz played while the host runs at 44.1 kHz ----
@@ -2159,6 +2209,19 @@ int main()
             std::printf ("FAIL: recalibration without re-apply kept a stale reference overlay\n");
             ++fails;
         }
+        // An unrelated parameter change must not discard a valid calibration.
+        const bool changedStarted = proc->startCalibrationAnalysis (false);
+        auto* monitor = proc->getAPVTS().getParameter (pid::monitorEnabled);
+        monitor->setValueNotifyingHost (monitor->getValue() > 0.5f ? 0.0f : 1.0f);
+        for (int ms = 0; changedStarted && proc->isCalibrationAnalysisRunning() && ms < 60000; ms += 10)
+            juce::Thread::sleep (10);
+        const auto changedResult = proc->collectCalibrationAnalysis();
+        if (! changedStarted || ! changedResult || ! changedResult->valid)
+        { std::printf ("FAIL: transport change discarded calibration\n"); ++fails; }
+        for (int ms = 0; proc->isSessionRefreshRunning() && ms < 60000; ms += 10)
+            juce::Thread::sleep (10);
+        if (proc->hasPendingSessionRefresh()) proc->collectSessionRefresh();
+
         // A retake or reset while the worker runs must invalidate its old result.
         const bool started = proc->startCalibrationAnalysis (false);
         proc->clearCalibrationTake (CalibrationTake::loud);

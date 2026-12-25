@@ -201,6 +201,8 @@ juce::String formatSeconds (double seconds)
 uint64_t computeParameterSignature (TurdPolishAudioProcessor& p)
 {
     uint64_t h = 1469598103934665603ull;
+    h ^= p.isSuperstarEnabled() ? (uint64_t) (p.getSuperstarMix() * 1000000.0f) + 1 : 0;
+    h *= 1099511628211ull;
     h ^= p.getReferenceRevision();
     h *= 1099511628211ull;
     for (auto* param : p.getParameters())
