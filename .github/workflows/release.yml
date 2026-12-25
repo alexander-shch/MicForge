@@ -21,14 +21,56 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      SCCACHE_BASEDIRS: ${{ github.workspace }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
+
+      - name: Identify pinned JUCE revision
+        id: juce
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD:third_party/JUCE).Trim()
+          if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw 'Invalid JUCE revision.' }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Cache JUCE source
+        id: juce-cache
+        uses: actions/cache@v4
+        with:
+          path: third_party/JUCE
+          key: juce-source-v1-${{ runner.os }}-${{ steps.juce.outputs.sha }}
+
+      - name: Download pinned JUCE source
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'juce-source.tar.gz'
+          curl.exe --fail --location --retry 3 --output $archive 'https://codeload.github.com/juce-framework/JUCE/tar.gz/${{ steps.juce.outputs.sha }}'
+          if ($LASTEXITCODE -ne 0) { throw 'JUCE download failed.' }
+          New-Item -ItemType Directory -Force -Path third_party/JUCE | Out-Null
+          tar.exe -xzf $archive -C third_party/JUCE --strip-components=1
+          if ($LASTEXITCODE -ne 0) { throw 'JUCE extraction failed.' }
+
+      - name: Verify JUCE source is available
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath 'third_party/JUCE/CMakeLists.txt')) { throw 'JUCE source is missing.' }
+
+      - name: Configure MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Enable compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.16.0"
 
       - name: Test release versioning
         shell: pwsh
@@ -45,10 +87,23 @@ jobs:
 
       - name: Configure CMake
         shell: pwsh
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DTURDPOLISH_VERSION=${{ steps.version.outputs.version }}"
+        run: >
+          cmake -S . -B build -G "Ninja Multi-Config"
+          "-DCMAKE_CONFIGURATION_TYPES=Release"
+          "-DCMAKE_C_COMPILER_LAUNCHER=sccache"
+          "-DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
+          "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+          "-DTURDPOLISH_VERSION=${{ steps.version.outputs.version }}"
 
       - name: Build standalone, VST3 and tests
         run: cmake --build build --config Release --target TurdPolish_Standalone TurdPolish_VST3 TurdPolishTests TurdPolishProcessorTest --parallel 2
+
+      - name: Show compiler cache statistics
+        if: always()
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) { sccache --show-stats }
 
       - name: Run tests
         shell: pwsh
