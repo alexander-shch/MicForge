@@ -139,7 +139,8 @@ ChainParams paramsWithAutoValues (ChainParams p, const AutoValues& av)
 
 /** Offline render of the raw voice through the chain (no smoothing warm-up, latency trimmed). */
 std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampleRate, const ChainParams& params,
-                                     bool hasNoise, const std::array<float, 513>& noisePsd)
+                                     bool hasNoise, const std::array<float, 513>& noisePsd,
+                                     float superstarMix = -1.0f)
 {
     const int n = (int) dry.size();
     std::vector<float> wet ((size_t) n, 0.0f);
@@ -149,6 +150,9 @@ std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampl
     constexpr int renderBlock = 512;
     Pipeline pipeline;
     pipeline.prepare (sampleRate, 1, renderBlock);
+    Superstar superstar;
+    if (superstarMix >= 0.0f)
+        superstar.prepare (sampleRate);
     if (hasNoise)
         pipeline.setNoiseProfile (noisePsd);
     const int latency = pipeline.getLatencySamples (params);
@@ -163,7 +167,7 @@ std::vector<float> renderWetOffline (const std::vector<float>& dry, double sampl
             const int src = offset + i;
             block.setSample (0, i, src < n ? dry[(size_t) src] : 0.0f);
         }
-        pipeline.process (block, len, params);
+        pipeline.process (block, len, params, superstarMix >= 0.0f ? &superstar : nullptr, superstarMix);
         for (int i = 0; i < len; ++i)
         {
             const int outIndex = offset + i - latency;
@@ -291,9 +295,18 @@ bool writeWavPair (const std::vector<float>& dry, const std::vector<float>& wet,
         return writer->writeFromAudioSampleBuffer (ab, 0, (int) samples.size());
     };
 
-    bool ok = writeOne (dryFile, dry);
+    // Keep incomplete writes out of the session list. Publish only after both files are complete.
+    juce::TemporaryFile dryTemp (dryFile), wetTemp (wetFile);
+    bool ok = writeOne (dryTemp.getFile(), dry) && writeOne (wetTemp.getFile(), wet);
     if (ok)
-        ok = writeOne (wetFile, wet);
+    {
+        ok = dryTemp.overwriteTargetFileWithTemporary();
+        if (ok && ! wetTemp.overwriteTargetFileWithTemporary())
+        {
+            dryFile.deleteFile();
+            ok = false;
+        }
+    }
 
     if (statusMessage != nullptr)
     {
@@ -494,13 +507,17 @@ void TurdPolishAudioProcessor::setSuperstarEnabled (bool enabled)
     if (enabled && ! canEnableSuperstar()) return;
     if (enabled) requestSessionStopPlayback();
     superstarEnabled.store (enabled);
+    parameterRevision.fetch_add (1, std::memory_order_relaxed);
     triggerAsyncUpdate();
 }
 
 void TurdPolishAudioProcessor::setSuperstarMix (float mix) noexcept
 {
     if (std::isfinite (mix))
+    {
         superstarMix.store (juce::jlimit (0.0f, 1.0f, mix));
+        parameterRevision.fetch_add (1, std::memory_order_relaxed);
+    }
 }
 
 void TurdPolishAudioProcessor::releaseResources()
@@ -534,7 +551,7 @@ void TurdPolishAudioProcessor::handleAsyncUpdate()
 
 void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float)
 {
-    calibrationGeneration.fetch_add (1, std::memory_order_relaxed);
+    parameterRevision.fetch_add (1, std::memory_order_relaxed);
     referenceEpoch->fetch_add (1, std::memory_order_relaxed);
     // Host latency notifications belong on the message thread; AsyncUpdater also cancels
     // safely if the processor is destroyed before the message runs.
@@ -793,7 +810,7 @@ CalibrationResult TurdPolishAudioProcessor::runCalibrationAnalysis (bool reapply
             ChainParams base;
             readEffectiveParams (nullptr, &base);
             const auto params = paramsWithAutoValues (base, result.values);
-            wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
+            wet = renderWetOffline (dry, sr, params, true, result.noisePsd, getOfflineSuperstarMix());
             applyEdgeFades (wet, sr);
             sessionReady = true;
         }
@@ -820,6 +837,7 @@ bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
     const auto noise = calTakes[0];
     const auto speech = calTakes[1];
     const auto loud = calTakes[2];
+    const auto renderedRevision = parameterRevision.load();
     ChainParams baseParams;
     readEffectiveParams (nullptr, &baseParams);
 
@@ -829,12 +847,14 @@ bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
     job->hasResult.store (false, std::memory_order_relaxed);   // previous job is finished (running == false)
     job->reapplyReference = reapplyReference;
     job->generation = generation;
+    job->parameterRevision = renderedRevision;
+    const float offlineMix = getOfflineSuperstarMix();
     job->running.store (true, std::memory_order_release);
     calAnalysisReady.store (false);
 
     const bool launched = juce::Thread::launch (
         [job, noise = std::move (noise), speech = std::move (speech), loud = std::move (loud),
-         sr, baseParams]() mutable
+         sr, baseParams, offlineMix]() mutable
         {
             const float* loudPtr = loud.empty() ? nullptr : loud.data();
             const int loudCount = loud.empty() ? 0 : (int) loud.size();
@@ -849,7 +869,7 @@ bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
                                               loudPtr, loudCount, sr);
                 applyEdgeFades (dry, sr);
                 const auto params = paramsWithAutoValues (baseParams, result.values);
-                wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
+                wet = renderWetOffline (dry, sr, params, true, result.noisePsd, offlineMix);
                 applyEdgeFades (wet, sr);
             }
             {
@@ -893,6 +913,7 @@ std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::collectCalibr
     double sr = 48000.0;
     bool reapply = false;
     unsigned long long generation = 0;
+    unsigned long long renderedRevision = 0;
     {
         const std::lock_guard<std::mutex> lock (analysisJob->mutex);
         if (! analysisJob->hasResult.exchange (false, std::memory_order_acq_rel))
@@ -903,6 +924,7 @@ std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::collectCalibr
         sr = analysisJob->sampleRate;
         reapply = analysisJob->reapplyReference;
         generation = analysisJob->generation;
+        renderedRevision = analysisJob->parameterRevision;
     }
     if (generation != calibrationGeneration.load())
     {
@@ -911,7 +933,10 @@ std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::collectCalibr
         return std::make_shared<CalibrationResult> (std::move (discarded));
     }
     const bool sessionReady = result.valid && ! dry.empty() && wet.size() == dry.size();
+    const bool refresh = renderedRevision != parameterRevision.load();
     commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady, reapply);
+    if (sessionReady && refresh)
+        startSessionRefresh();
     return getLatestResult();
 }
 
@@ -1001,13 +1026,14 @@ bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vecto
         return false;
 
     const auto params = readEffectiveParams();
+    const float offlineMix = getOfflineSuperstarMix();
     const auto noise = savedNoisePsd;
     const bool hasNoise = hasCalibrationProfile;
     auto job = std::make_shared<SessionImportJob>();
     job->epoch = referenceEpoch->load();
     sessionImportJob = job;
     const bool launched = juce::Thread::launch (
-        [job, wav = std::move (wav), dry = std::move (dry), sampleRate, params, noise, hasNoise]() mutable
+        [job, wav = std::move (wav), dry = std::move (dry), sampleRate, params, noise, hasNoise, offlineMix]() mutable
         {
             try
             {
@@ -1063,7 +1089,7 @@ bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vecto
                     if (job->error.isEmpty())
                     {
                         job->sampleRate = sampleRate;
-                        job->wet = renderWetOffline (dry, sampleRate, params, hasNoise, noise);
+                        job->wet = renderWetOffline (dry, sampleRate, params, hasNoise, noise, offlineMix);
                         applyEdgeFades (job->wet, sampleRate);
                         job->dry = std::move (dry);
                     }
@@ -1433,7 +1459,8 @@ ChainParams TurdPolishAudioProcessor::readEffectiveParams (bool* active, ChainPa
 
 std::vector<float> TurdPolishAudioProcessor::renderSessionWet (const std::vector<float>& dry, double sampleRate) const
 {
-    return renderWetOffline (dry, sampleRate, readEffectiveParams(), hasCalibrationProfile, savedNoisePsd);
+    return renderWetOffline (dry, sampleRate, readEffectiveParams(), hasCalibrationProfile, savedNoisePsd,
+                             getOfflineSuperstarMix());
 }
 
 bool TurdPolishAudioProcessor::writeSessionFiles (const SessionBuffers& buffers, juce::String* statusMessage) const
@@ -1564,15 +1591,16 @@ bool TurdPolishAudioProcessor::startSessionRefresh()
     const std::array<float, 513> noisePsd = savedNoisePsd;
     const double sr = current->sampleRate;
     const int baseGen = sessionGeneration.load();
+    const float offlineMix = getOfflineSuperstarMix();
     auto dry = current->dry;
     job->hasResult.store (false, std::memory_order_relaxed);
     job->running.store (true, std::memory_order_release);
 
     // The background thread works on snapshots only and never dereferences the processor.
     const bool launched = juce::Thread::launch (
-        [job, dry = std::move (dry), sr, params, hasNoise, noisePsd, baseGen]() mutable
+        [job, dry = std::move (dry), sr, params, hasNoise, noisePsd, baseGen, offlineMix]() mutable
         {
-            auto wet = renderWetOffline (dry, sr, params, hasNoise, noisePsd);
+            auto wet = renderWetOffline (dry, sr, params, hasNoise, noisePsd, offlineMix);
             applyEdgeFades (wet, sr);
             const auto gains = computeMatchGains (dry, wet);
             {
@@ -1840,6 +1868,17 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     // whole chain, the A/B dry ring and the meters run dual-mono and both outputs are filled.
     if (getTotalNumInputChannels() == 1 && numCh >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
+    else if (getTotalNumInputChannels() == 2 && getTotalNumOutputChannels() == 1 && numCh >= 2)
+    {
+        // JUCE exposes both input channels in the process buffer. The host reads channel 0
+        // for mono output, so fold down before detection and processing.
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const float mono = 0.5f * (buffer.getSample (0, n) + buffer.getSample (1, n));
+            buffer.setSample (0, n, mono);
+            buffer.setSample (1, n, mono);
+        }
+    }
 
     const double sr = currentSampleRate.load();
 

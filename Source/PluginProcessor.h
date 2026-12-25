@@ -113,6 +113,10 @@ public:
     bool isSuperstarEnabled() const noexcept { return superstarEnabled.load(); }
     void setSuperstarEnabled (bool enabled);
     float getSuperstarMix() const noexcept { return superstarMix.load(); }
+    float getOfflineSuperstarMix() const noexcept
+    {
+        return supportsSuperstar() && superstarEnabled.load() ? superstarMix.load() : -1.0f;
+    }
     void setSuperstarMix (float mix) noexcept;
 
     // ---- calibration API (message thread) ----
@@ -369,12 +373,14 @@ private:
         double sampleRate = 48000.0;
         bool reapplyReference = false;
         unsigned long long generation = 0;
+        unsigned long long parameterRevision = 0;
     };
     void commitCalibrationResult (const turdpolish::CalibrationResult& result, std::vector<float> dry,
                                   std::vector<float> wet, double sampleRate, bool sessionReady,
                                   bool reapplyReference = false);
     std::shared_ptr<AnalysisJob> analysisJob;
     std::atomic<unsigned long long> calibrationGeneration { 0 };
+    std::atomic<unsigned long long> parameterRevision { 0 };
 
     // Background session re-render (parameter edits) and WAV save; shared with detached threads.
     struct SessionRefreshJob

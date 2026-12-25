@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Superstar.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <cmath>
@@ -421,7 +423,8 @@ struct Pipeline
         return chainLatencySamples (sr, p.gateLookaheadMs, p.pitchEnabled);
     }
 
-    void process (juce::AudioBuffer<float>& buffer, int numSamples, const ChainParams& input)
+    void process (juce::AudioBuffer<float>& buffer, int numSamples, const ChainParams& input,
+                  Superstar* superstar = nullptr, float superstarMix = 0.0f)
     {
         const auto p = safeChainParams (input);
         if (numSamples <= 0)
@@ -455,6 +458,8 @@ struct Pipeline
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
 
+        if (superstar != nullptr)
+            superstar->process (buffer, numSamples, superstarMix);
         limiter.setParams (p.limiterEnabled, p.limiterCeilingDb);
         limiter.process (buffer, numSamples);
     }
