@@ -448,6 +448,63 @@ static int testSuperstarPitch()
    #endif
 }
 
+static int saveCurrentConsoleSnapshot()
+{
+   #if JUCE_WINDOWS
+    constexpr double sr = 48000;
+    juce::TemporaryFile wavFile (".wav");
+    auto speech = makeSyntheticSpeech (sr);
+    bool ok = false;
+    {
+        std::unique_ptr<juce::OutputStream> stream (wavFile.getFile().createOutputStream().release());
+        juce::WavAudioFormat wav;
+        auto options = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24);
+        auto writer = stream != nullptr ? wav.createWriterFor (stream, options) : nullptr;
+        if (writer)
+        {
+            juce::AudioBuffer<float> data (1, (int) speech.size());
+            data.copyFrom (0, 0, speech.data(), data.getNumSamples());
+            ok = writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples());
+        }
+    }
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    proc->setPlayConfigDetails (2, 2, sr, 256);
+    proc->prepareToPlay (sr, 256);
+    for (int n = (int) sr; ok && n < (int) (sr * 1.75); n += 256)
+        ok = feedBlock (*proc, speech.data(), n, 256);
+    bool loaded = false, finished = false;
+    juce::String status;
+    ok = ok && proc->startSessionImport (wavFile.getFile());
+    for (int i = 0; ok && ! finished && i < 6000; ++i)
+    {
+        finished = proc->collectSessionImport (status, loaded);
+        if (! finished) juce::Thread::sleep (10);
+    }
+    ok = ok && finished && loaded;
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor && ok)
+    {
+        editor->setSize (880, 640);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build/ui_site_console.png");
+        file.deleteFile();
+        juce::FileOutputStream stream (file);
+        juce::PNGImageFormat png;
+        ok = stream.openedOk() && png.writeImageToStream (image, stream);
+    }
+    else ok = false;
+    editor.reset();
+    proc->releaseResources();
+    std::printf ("CONSOLE website snapshot: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+   #else
+    return 0;
+   #endif
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -456,6 +513,7 @@ int main()
     fails += testGroupedOrder();
     fails += testEffectCardRemoval();
     fails += testSuperstarPitch();
+    fails += saveCurrentConsoleSnapshot();
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
 

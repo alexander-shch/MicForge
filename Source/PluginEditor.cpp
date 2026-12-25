@@ -900,7 +900,7 @@ void WaveformView::paint (juce::Graphics& g)
         }
         g.setColour (kTextSoft);
         g.setFont (uiFont (11.0f));
-        g.drawText ("30 s input activity  ·  amber = clipping", inner.toNearestInt(), juce::Justification::topLeft, false);
+        g.drawText (juce::String ("30 s input activity") + kDot + "amber = clipping", inner.toNearestInt(), juce::Justification::topLeft, false);
         return;
     }
     const auto& plot = proc.getReferencePlot();
@@ -1833,8 +1833,9 @@ void MeterCard::paint (juce::Graphics& g)
             g.setFont (capsFont (9.5f)); g.setColour (kTextDim);
             g.drawText ("LOUDNESS", x, 12, (int) barW, 14, juce::Justification::centredLeft, false);
             g.setFont (numFont (10.5f, false)); g.setColour (kTextSoft);
-            const auto text = (lufs <= -90 ? juce::String ("—") : juce::String (lufs, 1))
-                + " LUFS / " + (truePeak <= -90 ? juce::String ("—") : juce::String (truePeak, 1)) + " dBTP";
+            const auto unavailable = juce::String::charToString (0x2014);
+            const auto text = (lufs <= -90 ? unavailable : juce::String (lufs, 1))
+                + " LUFS / " + (truePeak <= -90 ? unavailable : juce::String (truePeak, 1)) + " dBTP";
             g.drawFittedText (text, x, 29, (int) barW, 17, juce::Justification::centredLeft, 1);
             continue;
         }
@@ -1871,7 +1872,7 @@ ChainCard::ChainCard (TurdPolishAudioProcessor& p, bool effects)
     : proc (p), effectsOnly (effects)
 {
     refreshEnabledStates();
-    setTooltip (effectsOnly ? "Select an effect to edit it. Use × to remove it or the arrows to reorder."
+    setTooltip (effectsOnly ? "Select an effect to edit it. Use the remove button or the arrows to reorder."
                             : "Select a processor to edit it. Use the arrows to move it within its group.");
 }
 

@@ -6,7 +6,7 @@ This is a static product site. Open `index.html` directly or serve this director
 
 Create a separate Vercel project with the **Other** framework preset. Set the root directory to `website` if importing the TurdPolish repository. Leave the build command empty and serve the root directory. For a CLI deployment, run `vercel` from this directory, then `vercel --prod` when ready to publish.
 
-The website uses a flat SVG mark in `assets/dial-mark.svg`. Product screenshots come from the repository. Update `assets/` when the product interface changes. Download links point to the GitHub Releases page.
+The website uses a flat SVG mark in `assets/dial-mark.svg`. On Windows, run `tools/update-website-screenshots.ps1` from the repository after changing the interface. It rebuilds and runs the UI test, then copies the current captures into `assets/`. The console capture uses synthetic test audio. Download links point to the GitHub Releases page.
 
 ## Public project metrics
 
