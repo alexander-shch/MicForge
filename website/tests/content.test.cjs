@@ -29,32 +29,49 @@ test('all local image references and module tabs have matching assets', () => {
 test('Superstar documents the effects and links to its section', () => {
   assert.match(html, /href="#superstar"/);
   assert.match(html, /id="superstar"/);
-  for (const effect of ['Pitch Correction', 'Voice FX', 'Reverb']) assert.ok(html.includes(effect), effect);
+  const chain = html.slice(html.indexOf('id="features"'), html.indexOf('id="superstar"'));
+  const superstar = html.slice(html.indexOf('id="superstar"'), html.indexOf('id="how-it-works"'));
+  for (const key of ['pitch', 'voice-fx', 'reverb']) {
+    assert.doesNotMatch(chain, new RegExp(`data-module="${key}"`));
+    assert.match(superstar, new RegExp(`aria-controls="effect-panel"[^>]*data-module="${key}"`));
+  }
+  assert.match(chain, /data-module="limiter"/);
+  assert.doesNotMatch(superstar, /data-module="limiter"/);
 });
 
 test('every processor tab opens its own capture and supports keyboard navigation', () => {
-  const tabs = [...html.matchAll(/id="(tab-[^"]+)"[^>]*data-module="([^"]+)"/g)].map(([, id, key]) => ({
-    id, dataset: { module: key }, attrs: {}, events: {},
+  const tabs = [...html.matchAll(/id="(tab-[^"]+)" aria-controls="([^"]+)"[^>]*data-module="([^"]+)"/g)].map(([, id, controls, key]) => ({
+    id, dataset: { module: key }, attrs: { 'aria-controls': controls }, events: {},
+    getAttribute(name) { return this.attrs[name]; },
     setAttribute(name, value) { this.attrs[name] = value; },
     addEventListener(name, fn) { this.events[name] = fn; },
     focus() { this.focused = true; }
   }));
   const elements = Object.fromEntries(['#chain-panel', '#module-number', '#module-title', '#module-description',
-    '#module-context', '#module-image'].map(key => [key, { setAttribute(name, value) { this[name] = value; } }]));
-  elements['#module-image'].parentElement = { classList: { toggle(name, value) { this[name] = value; } } };
+    '#module-context', '#module-image', '#effect-panel', '#effect-title', '#effect-description', '#effect-image']
+    .map(key => [key, { setAttribute(name, value) { this[name] = value; } }]));
   const document = { querySelectorAll: () => tabs, querySelector: key => elements[key] };
   vm.runInNewContext(js.slice(0, js.indexOf('const mobile =')), { document });
   for (const tab of tabs) {
+    const controls = tab.getAttribute('aria-controls');
+    const group = tabs.filter(item => item.getAttribute('aria-controls') === controls);
+    const otherSelection = tabs.filter(item => !group.includes(item)).map(item => item.attrs['aria-selected']);
     tab.events.click();
-    assert.equal(elements['#module-image'].src, `assets/${tab.dataset.module}.png`);
-    assert.equal(elements['#chain-panel']['aria-labelledby'], tab.id);
-    assert.equal(tabs.filter(item => item.attrs['aria-selected'] === 'true').length, 1);
+    const effect = controls === 'effect-panel';
+    assert.equal(elements[effect ? '#effect-image' : '#module-image'].src, `assets/${tab.dataset.module}.png`);
+    assert.equal(elements[`#${controls}`]['aria-labelledby'], tab.id);
+    assert.equal(group.filter(item => item.attrs['aria-selected'] === 'true').length, 1);
+    assert.deepEqual(tabs.filter(item => !group.includes(item)).map(item => item.attrs['aria-selected']), otherSelection);
   }
   let prevented = false;
   tabs.at(-1).events.keydown({ key: 'Home', preventDefault() { prevented = true; } });
-  assert.ok(prevented && tabs[0].focused);
-  tabs[0].events.keydown({ key: 'ArrowUp', preventDefault() {} });
-  assert.ok(tabs.at(-1).focused);
+  const effects = tabs.filter(tab => tab.getAttribute('aria-controls') === 'effect-panel');
+  assert.ok(prevented && effects[0].focused);
+  effects[0].events.keydown({ key: 'ArrowLeft', preventDefault() {} });
+  assert.ok(effects.at(-1).focused);
+  const chain = tabs.filter(tab => tab.getAttribute('aria-controls') === 'chain-panel');
+  chain[0].events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.ok(chain.at(-1).focused);
 });
 
 test('product captures have the expected dimensions', () => {

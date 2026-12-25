@@ -10,49 +10,50 @@ const modules = {
   'gain-rider': { number: '09', title: 'Gain Rider', description: 'Adjust speech level toward a target while limiting gain and avoiding quiet background noise.', optional: true },
   clarity: { number: '10', title: 'Clarity', description: 'Add a gentle presence boost for speech intelligibility.', optional: true },
   'room-echo': { number: '11', title: 'Room Echo Reduction', description: 'Attenuate decaying room tails with a light, adjustable reduction.', optional: true },
-  pitch: { number: '12', title: 'Pitch Correction', description: 'Correct monophonic singing toward a selected key and scale. Adjust the correction strength.', effect: true },
-  'voice-fx': { number: '13', title: 'Voice FX', description: 'Blend Radio, Telephone, Robot or Cinematic character effects with the original voice.', effect: true },
-  reverb: { number: '14', title: 'Reverb', description: 'Add a short room sound with adjustable size and dry/wet mix.', effect: true },
-  limiter: { number: '15', title: 'Limiter', description: 'Set an output ceiling to keep peaks under control at the end of the chain.' }
+  pitch: { title: 'Pitch Correction', description: 'Correct monophonic singing toward a selected key and scale. Adjust the correction strength.', effect: true },
+  'voice-fx': { title: 'Voice FX', description: 'Blend Radio, Telephone, Robot or Cinematic character effects with the original voice.', effect: true },
+  reverb: { title: 'Reverb', description: 'Add a short room sound with adjustable size and dry/wet mix.', effect: true },
+  limiter: { number: '12', title: 'Limiter', description: 'Set an output ceiling to keep peaks under control at the end of the chain.' }
 };
 
 const tabs = [...document.querySelectorAll('[data-module]')];
-const panel = document.querySelector('#chain-panel');
-function selectModule(tab, focus = false) {
+function selectModule(tab, group, focus = false) {
   const key = tab.dataset.module;
   const module = modules[key];
-  for (const item of tabs) {
+  const isEffect = Boolean(module.effect);
+  for (const item of group) {
     const active = item === tab;
     item.setAttribute('aria-selected', String(active));
     item.tabIndex = active ? 0 : -1;
   }
-  panel.setAttribute('aria-labelledby', tab.id);
-  document.querySelector('#module-number').textContent = module.number;
-  document.querySelector('#module-title').textContent = module.title;
-  document.querySelector('#module-description').textContent = module.description;
-  document.querySelector('#module-context').textContent = module.effect
-    ? 'Open Superstar → Effects and select this effect to edit its controls.'
-    : module.optional ? 'Shown after adding it to the processing chain with +.' : 'Shown in the default processing chain.';
-  const image = document.querySelector('#module-image');
+  document.querySelector(isEffect ? '#effect-panel' : '#chain-panel').setAttribute('aria-labelledby', tab.id);
+  document.querySelector(isEffect ? '#effect-title' : '#module-title').textContent = module.title;
+  document.querySelector(isEffect ? '#effect-description' : '#module-description').textContent = module.description;
+  if (!isEffect) {
+    document.querySelector('#module-number').textContent = module.number;
+    document.querySelector('#module-context').textContent = module.optional
+      ? 'Shown after adding it to the processing chain with +.' : 'Shown in the default processing chain.';
+  }
+  const image = document.querySelector(isEffect ? '#effect-image' : '#module-image');
   image.src = `assets/${key}.png`;
   image.alt = `TurdPolish ${module.title} controls`;
   image.width = module.effect ? 500 : 880;
   image.height = module.effect ? 500 : 560;
-  image.parentElement.classList.toggle('effect-panel', Boolean(module.effect));
   if (focus) tab.focus();
 }
 for (const tab of tabs) {
-  tab.addEventListener('click', () => selectModule(tab));
+  const group = tabs.filter(item => item.getAttribute('aria-controls') === tab.getAttribute('aria-controls'));
+  tab.addEventListener('click', () => selectModule(tab, group));
   tab.addEventListener('keydown', event => {
-    const index = tabs.indexOf(tab);
+    const index = group.indexOf(tab);
     const directions = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
     let next;
-    if (event.key in directions) next = (index + directions[event.key] + tabs.length) % tabs.length;
+    if (event.key in directions) next = (index + directions[event.key] + group.length) % group.length;
     else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = tabs.length - 1;
+    else if (event.key === 'End') next = group.length - 1;
     else return;
     event.preventDefault();
-    selectModule(tabs[next], true);
+    selectModule(group[next], group, true);
   });
 }
 

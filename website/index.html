@@ -84,13 +84,12 @@
       </div>
     </section>
     <section class="section shell" id="features">
-      <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> THE PROCESSING CHAIN</div><h2>Shape every part of your sound.</h2><p>Explore every processor and effect. Screenshots use example settings. Add optional processors with + and reorder them within their group using the arrows.</p></div>
+      <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> THE PROCESSING CHAIN</div><h2>Shape every part of your sound.</h2><p>Explore the main processors. Screenshots use example settings. Add optional processors with + and reorder them within their group using the arrows. Creative effects have their own <a class="text-link" href="#superstar">Superstar section</a>.</p></div>
       <div class="chain-stages" aria-label="Processing groups in signal order">
         <div><small>01 / INPUT</small><strong>Input cleanup</strong><span>Gate, Denoise, Plosive Filter, De-Click</span></div>
         <div><small>02 / TONE</small><strong>Tone and dynamics</strong><span>EQ, Dynamic EQ, Compressor, De-Esser</span></div>
         <div><small>03 / FINISH</small><strong>Finishing</strong><span>Gain Rider, Clarity, Room Echo Reduction</span></div>
-        <div><small>04 / EFFECTS</small><strong>Superstar</strong><span>Pitch Correction, Voice FX, Reverb</span></div>
-        <div><small>05 / OUTPUT</small><strong>Final safety</strong><span>Limiter stays last</span></div>
+        <div><small>04 / OUTPUT</small><strong>Final safety</strong><span>Limiter stays last</span></div>
       </div>
       <div class="chain-layout">
         <div class="chain-tabs" role="tablist" aria-label="Processing modules" aria-orientation="vertical">
@@ -108,12 +107,8 @@
           <button role="tab" id="tab-gain-rider" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="gain-rider"><span>09</span> Gain Rider <small>Optional</small><b>↗</b></button>
           <button role="tab" id="tab-clarity" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="clarity"><span>10</span> Clarity <small>Optional</small><b>↗</b></button>
           <button role="tab" id="tab-room-echo" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="room-echo"><span>11</span> Room Echo Reduction <small>Optional</small><b>↗</b></button>
-          <div class="chain-tab-heading" role="presentation">Superstar effects</div>
-          <button role="tab" id="tab-pitch" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="pitch"><span>12</span> Pitch Correction <b>↗</b></button>
-          <button role="tab" id="tab-voice-fx" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="voice-fx"><span>13</span> Voice FX <b>↗</b></button>
-          <button role="tab" id="tab-reverb" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="reverb"><span>14</span> Reverb <b>↗</b></button>
           <div class="chain-tab-heading" role="presentation">Final safety</div>
-          <button role="tab" id="tab-limiter" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="limiter"><span>15</span> Limiter <b>↗</b></button>
+          <button role="tab" id="tab-limiter" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="limiter"><span>12</span> Limiter <b>↗</b></button>
         </div>
         <div class="chain-panel" id="chain-panel" role="tabpanel" aria-labelledby="tab-eq" tabindex="0">
           <div class="panel-top"><span class="panel-kicker">MODULE / <strong id="module-number">05</strong></span><span class="panel-mark"><svg class="icon"><use href="#i-sliders"/></svg></span></div>
@@ -134,6 +129,17 @@
           <p>These effects work without calibration. In a plugin host, find the Effects card below the processing controls.</p>
         </div>
         <figure class="superstar-image"><img src="assets/superstar.png" alt="TurdPolish Superstar screen with Pitch Correction, Voice FX and Reverb in the Effects card" width="880" height="660" loading="lazy"><figcaption>Standalone Superstar screen</figcaption></figure>
+      </div>
+      <div class="shell superstar-effects">
+        <div class="effect-tabs" role="tablist" aria-label="Superstar effects" aria-orientation="horizontal">
+          <button role="tab" id="tab-pitch" aria-controls="effect-panel" aria-selected="true" tabindex="0" data-module="pitch">Pitch Correction</button>
+          <button role="tab" id="tab-voice-fx" aria-controls="effect-panel" aria-selected="false" tabindex="-1" data-module="voice-fx">Voice FX</button>
+          <button role="tab" id="tab-reverb" aria-controls="effect-panel" aria-selected="false" tabindex="-1" data-module="reverb">Reverb</button>
+        </div>
+        <div class="effect-preview" id="effect-panel" role="tabpanel" aria-labelledby="tab-pitch" tabindex="0">
+          <div><div class="panel-kicker">SUPERSTAR EFFECT</div><h3 id="effect-title">Pitch Correction</h3><p id="effect-description">Correct monophonic singing toward a selected key and scale. Adjust the correction strength.</p></div>
+          <div class="panel-image effect-panel"><img id="effect-image" src="assets/pitch.png" alt="TurdPolish Pitch Correction controls" width="500" height="500" loading="lazy"></div>
+        </div>
       </div>
     </section>
     <section class="how-section" id="how-it-works">
