@@ -613,7 +613,14 @@ static int testStandaloneRouting()
         && chooseMicrophone (mic, { mic, cable }) == mic
         && chooseMicrophone (cable, { cable, renamed, mic }) == mic
         && chooseMicrophone (cable, { cable, renamed }).isEmpty()
-        && chooseMicrophone (cable, { mic, "USB Microphone", cable }).isEmpty();
+        && chooseMicrophone (cable, { mic, "USB Microphone", cable }).isEmpty()
+        && shouldMaintainVirtualRoute (false, false, {})
+        && shouldMaintainVirtualRoute (true, true, "Speakers")
+        && shouldMaintainVirtualRoute (true, false, "CABLE Input (VB-Audio Virtual Cable)")
+        && ! shouldMaintainVirtualRoute (true, false, "Speakers")
+        && hasSavedMicrophone ({}, { mic })
+        && hasSavedMicrophone (mic, { cable, mic })
+        && ! hasSavedMicrophone (mic, { cable, "USB Microphone" });
     std::printf ("STANDALONE routing: %s\n", ok ? "ok" : "failed");
     return ok ? 0 : 1;
 }

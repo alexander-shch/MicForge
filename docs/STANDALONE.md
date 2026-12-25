@@ -22,6 +22,24 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
 Click **Live** to mute and **Muted** to unmute. If TurdPolish needs help connecting,
 the button under the logo shows the action to take.
 
+## Windows startup and the default microphone
+
+When using VB-CABLE, TurdPolish retries the saved microphone and cable route if
+Windows is still starting its audio devices. It keeps the input muted while the
+route is unavailable and restores the previous mute state after reconnecting.
+It also selects the active **CABLE Output** as the Windows default recording and
+communications microphone during the first minute after the route is ready.
+This changes the system-wide recording default. It leaves the playback default
+alone. Apps with their own microphone selection may still need to be set to
+CABLE Output once, and some apps need to be restarted to pick up a change.
+
+To turn off automatic Windows default selection, right-click the TurdPolish tray
+icon, open **Virtual microphone setup**, and uncheck **Use VB-CABLE as Windows
+default microphone**. This leaves the current Windows default unchanged. You can
+choose another default in Windows Sound settings. TurdPolish will still retry
+its saved virtual route. If Windows cannot change the default, choose CABLE
+Output in Sound settings or directly in the receiving app.
+
 ## Audio settings and troubleshooting
 
 Open **Help → Signal Check** to see live levels and the devices TurdPolish uses.
