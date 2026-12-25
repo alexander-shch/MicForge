@@ -7,3 +7,6 @@ build/
 RESPECT - Markiplier.mp3
 __pycache__/
 *.pyc
+
+# Local Vercel project links
+.vercel/

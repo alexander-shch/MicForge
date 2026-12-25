@@ -274,6 +274,9 @@ static int testGroupedOrder()
     }
     const auto order = resolveModuleOrder (positions, 0);
     check (order.back() == (int) Module::limiter, "limiter is always last");
+    check (moduleGroup ((int) Module::pitch) == 3, "pitch belongs to effects");
+    check (resolveModuleOrder (previousDefaultModulePositions, 2)
+           == resolveModuleOrder (defaultModulePositions, 2), "legacy default order preserved");
     for (int i = 0; i < moduleCount; ++i)
     {
         check (moduleGroup (order[(size_t) i]) == moduleGroup (defaultModuleOrder[(size_t) i]), "group boundaries preserved");
@@ -326,12 +329,191 @@ static int testGroupedOrder()
     return failures;
 }
 
+static int testEffectCardRemoval()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    auto& state = proc->getAPVTS();
+    auto set = [&] (const char* id, float value)
+    {
+        auto* p = state.getParameter (id);
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
+    auto value = [&] (const char* id) { return state.getRawParameterValue (id)->load(); };
+    set (pid::pitchStrength, .42f); set (pid::pitchEnabled, 1);
+    set (pid::fxMode, 1); set (pid::fxEnabled, 1);
+    set (pid::reverbMix, 8); set (pid::reverbEnabled, 1);
+    ChainCard card (*proc, true);
+    card.setSize (500, 120);
+    ChainCard mainChain (*proc);
+    mainChain.setSize (204, 500);
+    auto click = [&] (int module)
+    {
+        const auto row = card.rowBounds (module);
+        if (row.isEmpty()) return false;
+        const juce::Point<float> point ((float) row.getRight() - 12, (float) row.getCentreY());
+        const auto now = juce::Time::getCurrentTime();
+        juce::MouseEvent event (juce::Desktop::getInstance().getMainMouseSource(), point,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0,
+            &card, &card, now, point, now, 1, false);
+        card.mouseDown (event);
+        return true;
+    };
+    bool ok = mainChain.rowBounds ((int) Module::pitch).isEmpty()
+        && ! card.rowBounds ((int) Module::pitch).isEmpty()
+        && click ((int) Module::pitch) && value (pid::pitchEnabled) < .5f
+        && std::abs (value (pid::pitchStrength) - .42f) < .01f;
+    ok = click ((int) Module::voiceFx) && ok && value (pid::fxEnabled) < .5f
+        && card.rowBounds ((int) Module::voiceFx).isEmpty() && ! card.rowBounds ((int) Module::reverb).isEmpty()
+        && std::abs (value (pid::fxMode) - 1) < .01f;
+    ok = click ((int) Module::reverb) && ok && value (pid::reverbEnabled) < .5f
+        && std::abs (value (pid::reverbMix) - 8) < .01f;
+    set (pid::fxEnabled, 1); card.refreshEnabledStates();
+    ok = ok && ! card.rowBounds ((int) Module::voiceFx).isEmpty() && std::abs (value (pid::fxMode) - 1) < .01f;
+    std::printf ("EFFECT CARD removal and retained settings: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+static int testSuperstarPitch()
+{
+   #if JUCE_WINDOWS
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    auto* pitch = proc->getAPVTS().getParameter (pid::pitchEnabled);
+    pitch->setValueNotifyingHost (1);
+    proc->setPlayConfigDetails (2, 2, 48000, 256);
+    proc->prepareToPlay (48000, 256);
+    const int dryLatency = proc->getLatencySamples();
+    bool ok = proc->supportsSuperstar() && ! proc->getDisplayedChainParams().pitchEnabled;
+    proc->setSuperstarEnabled (true);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    ok = ok && proc->getDisplayedChainParams().pitchEnabled
+        && proc->getLatencySamples() == dryLatency + PitchCorrector::latency (48000);
+    auto enable = [&] (const char* id) { proc->getAPVTS().getParameter (id)->setValueNotifyingHost (1); };
+    enable (pid::fxEnabled); enable (pid::reverbEnabled);
+    proc->getAPVTS().getParameter (pid::fxMode)->setValueNotifyingHost (.25f);
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    auto snapshot = [&] (const char* filename)
+    {
+        if (! editor) return false;
+        editor->setSize (880, 1040);
+        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        juce::File file = juce::File::getCurrentWorkingDirectory().getChildFile ("build").getChildFile (filename);
+        file.deleteFile();
+        juce::FileOutputStream stream (file);
+        juce::PNGImageFormat png;
+        return stream.openedOk() && png.writeImageToStream (image, stream);
+    };
+    ok = snapshot ("ui_superstar.png") && ok;
+    auto siteSnapshot = [&] (const char* filename, juce::Rectangle<int> area)
+    {
+        if (! editor) return false;
+        auto image = editor->createComponentSnapshot (area, true);
+        auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build").getChildFile (filename);
+        file.deleteFile();
+        juce::FileOutputStream stream (file);
+        juce::PNGImageFormat png;
+        return stream.openedOk() && png.writeImageToStream (image, stream);
+    };
+    ok = siteSnapshot ("ui_site_superstar.png", { 0, 200, 880, 660 }) && ok;
+    proc->setSuperstarEnabled (false);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    ok = ok && ! proc->getDisplayedChainParams().pitchEnabled && proc->getLatencySamples() == dryLatency
+        && proc->getAPVTS().getRawParameterValue (pid::pitchEnabled)->load() > .5f;
+    if (editor)
+    {
+        for (auto* id : { pid::plosiveEnabled, pid::clickEnabled, pid::dynamicEqEnabled, pid::riderEnabled,
+                          pid::clarityEnabled, pid::echoEnabled }) enable (id);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        editor->selectModule ((int) Module::eq);
+        ok = snapshot ("ui_superstar_chain.png") && ok;
+        struct SiteModule { Module id; const char* file; };
+        for (auto item : { SiteModule { Module::gate, "ui_site_gate.png" },
+                           SiteModule { Module::denoise, "ui_site_denoise.png" },
+                           SiteModule { Module::eq, "ui_site_eq.png" },
+                           SiteModule { Module::compressor, "ui_site_compressor.png" },
+                           SiteModule { Module::deEsser, "ui_site_de-esser.png" },
+                           SiteModule { Module::limiter, "ui_site_limiter.png" } })
+        {
+            editor->selectModule ((int) item.id);
+            ok = siteSnapshot (item.file, { 0, 420, 880, 560 }) && ok;
+        }
+    }
+    editor.reset();
+    proc->releaseResources();
+    std::printf ("SUPERSTAR pitch activation and latency: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+   #else
+    return 0;
+   #endif
+}
+
+static int saveCurrentConsoleSnapshot()
+{
+   #if JUCE_WINDOWS
+    constexpr double sr = 48000;
+    juce::TemporaryFile wavFile (".wav");
+    auto speech = makeSyntheticSpeech (sr);
+    bool ok = false;
+    {
+        std::unique_ptr<juce::OutputStream> stream (wavFile.getFile().createOutputStream().release());
+        juce::WavAudioFormat wav;
+        auto options = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24);
+        auto writer = stream != nullptr ? wav.createWriterFor (stream, options) : nullptr;
+        if (writer)
+        {
+            juce::AudioBuffer<float> data (1, (int) speech.size());
+            data.copyFrom (0, 0, speech.data(), data.getNumSamples());
+            ok = writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples());
+        }
+    }
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    proc->setPlayConfigDetails (2, 2, sr, 256);
+    proc->prepareToPlay (sr, 256);
+    for (int n = (int) sr; ok && n < (int) (sr * 1.75); n += 256)
+        ok = feedBlock (*proc, speech.data(), n, 256);
+    bool loaded = false, finished = false;
+    juce::String status;
+    ok = ok && proc->startSessionImport (wavFile.getFile());
+    for (int i = 0; ok && ! finished && i < 6000; ++i)
+    {
+        finished = proc->collectSessionImport (status, loaded);
+        if (! finished) juce::Thread::sleep (10);
+    }
+    ok = ok && finished && loaded;
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor && ok)
+    {
+        editor->setSize (880, 640);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+        auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build/ui_site_console.png");
+        file.deleteFile();
+        juce::FileOutputStream stream (file);
+        juce::PNGImageFormat png;
+        ok = stream.openedOk() && png.writeImageToStream (image, stream);
+    }
+    else ok = false;
+    editor.reset();
+    proc->releaseResources();
+    std::printf ("CONSOLE website snapshot: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+   #else
+    return 0;
+   #endif
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
     int fails = testVoiceDynamicsIntegration();
     fails += testExpandedChain();
     fails += testGroupedOrder();
+    fails += testEffectCardRemoval();
+    fails += testSuperstarPitch();
+    fails += saveCurrentConsoleSnapshot();
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
 
