@@ -366,10 +366,11 @@ public:
         pendingVersion.fetch_add (1);
     }
 
-    void setParams (bool en, float strength01)
+    void setParams (bool en, float strength01, int modeIn = 0)
     {
         enabled = en;
         strength = clampf (strength01, 0.0f, 1.0f);
+        mode = std::max (0, std::min (3, modeIn));
     }
 
     int getLatencySamples() const noexcept { return fftSize - 1; }
@@ -443,7 +444,12 @@ private:
                 const float re = fftData[(size_t) (2 * k)];
                 const float im = fftData[(size_t) (2 * k + 1)];
                 const float pow = re * re + im * im;
-                const float noise = noisePsd[(size_t) k] * alpha;
+                const float hz = (float) k * (float) sr / (float) fftSize;
+                float weight = 1.0f;
+                if (mode == 1) weight = .65f + .85f / (1.0f + hz / 500.0f);
+                if (mode == 2) weight = .65f + .85f * hz / (hz + 1800.0f);
+                if (mode == 3) weight = .7f + .7f / (1.0f + std::abs (hz - 1000.0f) / 1200.0f);
+                const float noise = noisePsd[(size_t) k] * alpha * weight;
                 float g2 = 1.0f;
                 if (pow > 1.0e-20f)
                     g2 = 1.0f - noise / std::max (pow, 1.0e-20f);
@@ -501,6 +507,7 @@ private:
     bool profileValid = false;
     bool enabled = true;
     float strength = 0.5f;
+    int mode = 0;
 };
 
 /** Independent spectral processing preserves stereo channels and their phase. */
@@ -514,8 +521,8 @@ public:
     void reset() { for (auto& channel : channels) channel.reset(); }
     void setNoiseProfile (const std::array<float, numBins>& psd)
     { for (auto& channel : channels) channel.setNoiseProfile (psd); }
-    void setParams (bool enabled, float strength)
-    { for (auto& channel : channels) channel.setParams (enabled, strength); }
+    void setParams (bool enabled, float strength, int mode = 0)
+    { for (auto& channel : channels) channel.setParams (enabled, strength, mode); }
     void process (juce::AudioBuffer<float>& buffer, int numSamples)
     {
         for (int c = 0; c < std::min (2, buffer.getNumChannels()); ++c)

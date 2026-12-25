@@ -13,6 +13,7 @@
 #include "Dsp.h"
 #include "Calibration.h"
 #include "Pipeline.h"
+#include "AudioMeters.h"
 #include "ReferenceOverlay.h"
 #include "StandaloneMonitorControl.h"
 #include "Superstar.h"
@@ -57,6 +58,7 @@ public:
     // User presets include the complete plugin state, including the learned noise profile.
     std::unique_ptr<juce::XmlElement> createPresetXml();
     bool restorePresetXml (const juce::XmlElement&, juce::String& error);
+    bool applyFactoryPreset (int index);
     void resetToDefaults(); // Message thread. Keeps the calibrated noise profile.
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
@@ -258,6 +260,10 @@ public:
     float getDeEssGrDb() const noexcept { return deessGrDb.load(); }
     float getLimiterGrDb() const noexcept { return limiterGrDb.load(); }
     double getCurrentSampleRate() const noexcept { return currentSampleRate.load(); }
+    float getIntegratedLoudness() const noexcept { return loudness.integrated(); }
+    float getTruePeak() const noexcept { return loudness.truePeak(); }
+    void resetLoudness() noexcept { loudness.requestReset(); }
+    auto getActivityHistory() const noexcept { return activity.snapshot(); }
 
 private:
     struct SessionBuffers;
@@ -303,7 +309,7 @@ private:
         std::atomic<float>* value = nullptr;
         float fallback = 0, minimum = 0, maximum = 1;
     };
-    std::array<RawParameter, 96> rawParameters {};
+    std::array<RawParameter, 192> rawParameters {};
     int rawParameterCount = 0;
     float rawValue (const char* id) const noexcept
     {
@@ -405,11 +411,22 @@ private:
     turdpolish::GateReleaseLink gateReleaseLink;
     turdpolish::SpectralDenoiser denoiser;
     turdpolish::AutoEq eq;
+    turdpolish::DynamicEq dynamicEq;
+    turdpolish::GainRider rider;
+    turdpolish::SpeechEffects speechEffects;
+    turdpolish::LoudnessMeter loudness;
+    turdpolish::ActivityHistory activity;
+    turdpolish::PitchCorrector pitch;
+    turdpolish::VoiceFx voiceFx;
     turdpolish::Compressor compressor;
     turdpolish::DeEsser deEsser;
     turdpolish::RoomReverb reverb;
     turdpolish::Limiter limiter;
     turdpolish::AutoEq matchedEq;
+    turdpolish::DynamicEq matchedDynamicEq;
+    turdpolish::GainRider matchedRider;
+    turdpolish::PitchCorrector matchedPitch;
+    turdpolish::VoiceFx matchedVoiceFx;
     turdpolish::Compressor matchedCompressor;
     turdpolish::DeEsser matchedDeEsser;
     turdpolish::RoomReverb matchedReverb;

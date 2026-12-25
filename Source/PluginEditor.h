@@ -157,6 +157,8 @@ public:
     void setFailureText (const juce::String& text);
     void showReference (bool show) { referenceVisible = show; hoveredCurve = -1; repaint(); }
     void showDynamics (bool show) { dynamicsVisible = show; repaint(); }
+    void showActivity (bool show) { activityVisible = show; repaint(); }
+    bool isActivityVisible() const noexcept { return activityVisible; }
     bool isDynamicsVisible() const noexcept { return dynamicsVisible && ! referenceVisible; }
     void setCompareBefore (bool before) { compareBefore = before; repaint(); }
     void paint (juce::Graphics& g) override;
@@ -169,7 +171,7 @@ private:
     juce::String failureText;
     GuidedPrompt guided;
     bool referenceVisible = false;
-    bool dynamicsVisible = true, compareBefore = false;
+    bool dynamicsVisible = true, compareBefore = false, activityVisible = false;
     int hoveredCurve = -1;
 };
 
@@ -201,7 +203,7 @@ private:
     TurdPolishAudioProcessor& proc;
     WaveformView wave;
     void chooseProfile (bool save);
-    ConsoleButton beforeBtn, afterBtn, curveButton, profileButton;
+    ConsoleButton beforeBtn, afterBtn, curveButton, profileButton, activityButton;
     ConsoleButton retakeNoiseButton, retakeSpeechButton, loudButton, skipLoudButton;
     juce::ToggleButton dynamicsButton;
     juce::Slider amountSlider;
@@ -258,11 +260,13 @@ class MeterCard : public CardComponent, public juce::SettableTooltipClient
 {
 public:
     MeterCard();
-    void setState (float inDb, float outDb, float grDb);
+    void setState (float inDb, float outDb, float grDb, float lufs, float tp);
+    std::function<void()> onReset;
+    void mouseDown (const juce::MouseEvent&) override { if (onReset) onReset(); }
     void paint (juce::Graphics& g) override;
 
 private:
-    float inDb = -120.0f, outDb = -120.0f, grDb = 0.0f;
+    float inDb = -120.0f, outDb = -120.0f, grDb = 0.0f, lufs = -120.0f, truePeak = -120.0f;
 };
 
 class ChainCard : public CardComponent
@@ -282,7 +286,8 @@ public:
 private:
     TurdPolishAudioProcessor& proc;
     int selected = 0;
-    std::array<bool, 7> enabledCache { { true, true, true, true, true, false, true } };
+    std::array<bool, 15> enabledCache {};
+    int displayedIndex (int row) const;
 };
 
 // Interactive EQ response and controls for the selected band.
@@ -346,13 +351,15 @@ public:
 
     void resized() override;
     void paint (juce::Graphics& g) override;
-    int getMinimumHeight() const noexcept { return 368 + (compressorCurve ? CompressorCurve::height + 12 : 0); }
+    int getMinimumHeight() const noexcept { return 500 + (compressorCurve ? CompressorCurve::height + 12 : 0); }
 
 private:
     struct Control
     {
         juce::Label label;
         juce::Slider slider;
+        std::unique_ptr<juce::ComboBox> choice;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttach;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
     };
 
@@ -451,6 +458,14 @@ private:
     void startStopCalibration();
     void resetAllParameters();
     void choosePreset (bool save);
+    std::vector<float> captureHistory() const;
+    void pollHistory (double now);
+    void commitHistory();
+    void moveHistory (int direction);
+    std::vector<std::vector<float>> historyStates;
+    std::vector<float> pendingHistory;
+    size_t historyIndex = 0;
+    double historyChangedAt = 0, nextHistoryPoll = 0;
     void checkForUpdates();
     void startGuidedCalibration();
     void enterStepPrep (turdpolish::CalibrationTake take, const juce::String& errorMessage = {});

@@ -52,6 +52,33 @@ inline constexpr const char* compareMatch = "compareMatch";
 inline constexpr const char* monitorEnabled = "monitorEnabled";
 inline constexpr const char* referenceAmount = "referenceAmount";
 inline constexpr const char* referenceBypass = "referenceBypass";
+inline constexpr const char* dynamicEqEnabled = "dynamicEqEnabled";
+inline constexpr const char* dynamicEqFreq = "dynamicEqFreq";
+inline constexpr const char* dynamicEqQ = "dynamicEqQ";
+inline constexpr const char* dynamicEqThreshold = "dynamicEqThreshold";
+inline constexpr const char* dynamicEqRange = "dynamicEqRange";
+inline constexpr const char* riderEnabled = "riderEnabled";
+inline constexpr const char* riderTarget = "riderTarget";
+inline constexpr const char* riderRange = "riderRange";
+inline constexpr const char* riderResponse = "riderResponse";
+inline constexpr const char* riderFloor = "riderFloor";
+inline constexpr const char* plosiveEnabled = "plosiveEnabled";
+inline constexpr const char* plosiveAmount = "plosiveAmount";
+inline constexpr const char* clickEnabled = "clickEnabled";
+inline constexpr const char* clickAmount = "clickAmount";
+inline constexpr const char* clarityEnabled = "clarityEnabled";
+inline constexpr const char* clarityAmount = "clarityAmount";
+inline constexpr const char* echoEnabled = "echoEnabled";
+inline constexpr const char* echoAmount = "echoAmount";
+inline constexpr const char* noiseMode = "noiseMode";
+inline constexpr const char* pitchEnabled = "pitchEnabled";
+inline constexpr const char* pitchStrength = "pitchStrength";
+inline constexpr const char* pitchKey = "pitchKey";
+inline constexpr const char* pitchScale = "pitchScale";
+inline constexpr const char* fxEnabled = "fxEnabled";
+inline constexpr const char* fxMode = "fxMode";
+inline constexpr const char* fxAmount = "fxAmount";
+inline constexpr const char* chainOrder = "chainOrder";
 } // namespace pid
 
 using APVTS = juce::AudioProcessorValueTreeState;
@@ -113,6 +140,25 @@ inline const std::vector<ParamInfo>& getParamTable()
         { pid::reverbSize,     "Size",           0.0f,100.0f, 25.0f, 1.0f, "%",  "Reverb" },
         { pid::reverbMix,      "Dry/Wet",        0.0f, 12.0f,  5.0f, 0.1f, "%",  "Reverb" },
         { pid::calSeconds,     "Cal Length",      5.0f, 15.0f,  8.0f, 1.0f, "s",  "Calibration" },
+        { pid::dynamicEqFreq, "Frequency", 120.0f, 6000.0f, 350.0f, 1.0f, "Hz", "Dynamic EQ" },
+        { pid::dynamicEqQ, "Q", 0.3f, 5.0f, 1.2f, 0.01f, "", "Dynamic EQ" },
+        { pid::dynamicEqThreshold, "Threshold", -60.0f, 0.0f, -26.0f, 0.1f, "dB", "Dynamic EQ" },
+        { pid::dynamicEqRange, "Max cut", 0.0f, 12.0f, 4.0f, 0.1f, "dB", "Dynamic EQ" },
+        { pid::riderTarget, "Target", -30.0f, -10.0f, -18.0f, 0.1f, "dB", "Gain Rider" },
+        { pid::riderRange, "Max gain", 0.0f, 12.0f, 6.0f, 0.1f, "dB", "Gain Rider" },
+        { pid::riderResponse, "Response", 0.25f, 5.0f, 1.5f, 0.05f, "s", "Gain Rider" },
+        { pid::riderFloor, "Noise floor", -70.0f, -30.0f, -50.0f, 0.1f, "dB", "Gain Rider" },
+        { pid::plosiveAmount, "Amount", 0, 1, .5f, .01f, "", "Plosive Filter" },
+        { pid::clickAmount, "Sensitivity", 0, 1, .5f, .01f, "", "De-Click" },
+        { pid::clarityAmount, "Amount", 0, 1, .35f, .01f, "", "Clarity" },
+        { pid::echoAmount, "Amount", 0, 1, .4f, .01f, "", "Room Echo Reduction" },
+        { pid::noiseMode, "Noise mode", 0, 3, 0, 1, "", "Denoise" },
+        { pid::pitchStrength, "Strength", 0, 1, .7f, .01f, "", "Pitch Correction" },
+        { pid::pitchKey, "Key", 0, 11, 0, 1, "", "Pitch Correction" },
+        { pid::pitchScale, "Scale", 0, 2, 0, 1, "", "Pitch Correction" },
+        { pid::fxMode, "Effect", 0, 4, 0, 1, "", "Voice FX" },
+        { pid::fxAmount, "Mix", 0, 1, .5f, .01f, "", "Voice FX" },
+        { pid::chainOrder, "Processor order", 0, 5, 0, 1, "", "Global" },
     };
     return table;
 }
@@ -200,6 +246,27 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         if (info.id == pid::reverbSize || info.id == pid::reverbMix)
             addFloat (info.id, info.id == pid::reverbSize ? "Reverb Size" : "Reverb Dry/Wet",
                       info.min, info.max, info.def, info.step, info.unit);
+
+    // Append new host parameters to preserve existing parameter indices.
+    addBool (pid::dynamicEqEnabled, "Dynamic EQ Enabled", false);
+    addBool (pid::riderEnabled, "Gain Rider Enabled", false);
+    for (const auto& info : getParamTable())
+        if (juce::String (info.group) == "Dynamic EQ" || juce::String (info.group) == "Gain Rider")
+            addFloat (info.id, info.name, info.min, info.max, info.def, info.step, info.unit);
+
+    for (const auto& pair : { std::pair { pid::plosiveEnabled, "Plosive Filter Enabled" },
+                              std::pair { pid::clickEnabled, "De-Click Enabled" },
+                              std::pair { pid::clarityEnabled, "Clarity Enabled" },
+                              std::pair { pid::echoEnabled, "Room Echo Reduction Enabled" },
+                              std::pair { pid::pitchEnabled, "Pitch Correction Enabled" },
+                              std::pair { pid::fxEnabled, "Voice FX Enabled" } })
+        addBool (pair.first, pair.second, false);
+    for (const auto& info : getParamTable())
+        if (info.id == pid::plosiveAmount || info.id == pid::clickAmount || info.id == pid::clarityAmount
+            || info.id == pid::echoAmount || info.id == pid::noiseMode || info.id == pid::pitchStrength
+            || info.id == pid::pitchKey || info.id == pid::pitchScale || info.id == pid::fxMode
+            || info.id == pid::fxAmount || info.id == pid::chainOrder)
+            addFloat (info.id, info.name, info.min, info.max, info.def, info.step, info.unit);
 
     return { params.begin(), params.end() };
 }

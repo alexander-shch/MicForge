@@ -1,4 +1,8 @@
 #include "Dsp.h"
+#include "VoiceDynamics.h"
+#include "SpeechEffects.h"
+#include "VoiceCreative.h"
+#include "AudioMeters.h"
 #include "Calibration.h"
 #include "ReferenceMatch.h"
 #include "StandaloneRouting.h"
@@ -604,6 +608,144 @@ static int testGuidedCalibration()
     return failures;
 }
 
+static int testNewVoiceTools()
+{
+    int failures = 0;
+    auto check = [&] (bool ok, const char* name)
+    {
+        if (! ok) { std::printf ("NEW TOOLS FAILED: %s\n", name); ++failures; }
+    };
+    constexpr int n = 48000;
+    constexpr double sr = 48000;
+    juce::AudioBuffer<float> dry (2, n), wet (2, n);
+    for (int i = 0; i < n; ++i)
+        for (int c = 0; c < 2; ++c) dry.setSample (c, i, sine (sr, i, 350, .15f));
+    auto difference = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        double sum = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double d = a.getSample (0, i) - b.getSample (0, i);
+            sum += d * d;
+        }
+        return sum / n;
+    };
+    SpeechEffects speech;
+    speech.prepare (sr);
+    wet.makeCopyOf (dry);
+    speech.process (wet, n, {});
+    check (difference (dry, wet) == 0, "speech bypass is exact");
+    for (int mode = 0; mode < 4; ++mode)
+    {
+        SpeechEffectsSettings settings;
+        if (mode == 0) settings.plosive = true;
+        if (mode == 1) settings.click = true;
+        if (mode == 2) settings.clarity = true;
+        if (mode == 3) settings.echo = true;
+        wet.makeCopyOf (dry);
+        if (mode == 1) wet.setSample (0, 1000, 1.0f);
+        speech.reset();
+        speech.process (wet, n, settings);
+        if (mode == 1) check (std::abs (wet.getSample (0, 1000)) < .5f, "click removed");
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) check (std::isfinite (wet.getSample (c, i)), "finite speech");
+        if (mode == 2) check (difference (dry, wet) > 1e-7, "clarity changes signal");
+    }
+    PitchCorrector pitch;
+    pitch.prepare (sr);
+    wet.makeCopyOf (dry);
+    pitch.process (wet, n, true, 0, 0, 0);
+    const int latency = PitchCorrector::latency (sr);
+    float maxError = 0;
+    for (int i = latency; i < n; ++i)
+        maxError = std::max (maxError, std::abs (wet.getSample (0, i) - dry.getSample (0, i - latency)));
+    check (maxError < 1e-6f, "pitch zero strength has exact reported delay");
+    check (std::abs (PitchCorrector::correction (440, 1, 0, 0) - 1) < 1e-5f, "in tune pitch");
+    check (PitchCorrector::correction (430, 1, 0, 0) > 1, "flat pitch corrected up");
+    check (PitchCorrector::correction (440, 1, 0, 1) > 0, "major scale correction finite");
+    for (int mode = 0; mode <= 4; ++mode)
+    {
+        VoiceFx fx; fx.prepare (sr); wet.makeCopyOf (dry);
+        fx.process (wet, n, mode, .75f);
+        check (mode == 0 ? difference (dry, wet) == 0 : difference (dry, wet) > 1e-7, "voice effect modes");
+    }
+    LoudnessMeter meter;
+    meter.prepare (sr);
+    meter.process (dry, n);
+    check (meter.integrated() > -25 && meter.integrated() < -16, "loudness in expected range");
+    check (meter.truePeak() > -17 && meter.truePeak() < -15, "true peak near sine peak");
+    meter.requestReset(); wet.clear(); meter.process (wet, n);
+    check (meter.integrated() == -120 && meter.truePeak() <= -119, "meter reset and silence");
+    ActivityHistory activity; activity.prepare (sr);
+    activity.process (dry, n, -30);
+    auto history = activity.snapshot();
+    check (history.back() == 1, "activity speech");
+    wet.clear(); wet.setSample (0, 0, 1.0f);
+    activity.process (wet, n, -30); history = activity.snapshot();
+    check (history[(size_t) (ActivityHistory::size - 4)] == 2, "activity clipping");
+    std::printf ("NEW TOOLS: %d failures\n", failures);
+    return failures;
+}
+
+static int testVoiceDynamics()
+{
+    constexpr double sr = 48000.0;
+    constexpr int length = 144000;
+    auto tone = [sr] (juce::AudioBuffer<float>& b, float hz, float amplitude)
+    {
+        for (int n = 0; n < b.getNumSamples(); ++n)
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                b.setSample (c, n, sine (sr, n, hz, amplitude));
+    };
+    auto rmsTail = [] (const juce::AudioBuffer<float>& b)
+    {
+        double sum = 0.0;
+        const int start = b.getNumSamples() - 4800;
+        for (int n = start; n < b.getNumSamples(); ++n)
+        {
+            const double x = b.getSample (0, n);
+            sum += x * x;
+        }
+        return (float) std::sqrt (sum / 4800.0);
+    };
+
+    juce::AudioBuffer<float> center (2, length), outside (2, length), bypass (2, length);
+    tone (center, 350.0f, .2f);
+    tone (outside, 3000.0f, .2f);
+    tone (bypass, 350.0f, .2f);
+    const float original = rmsTail (bypass);
+    DynamicEq eq;
+    eq.prepare (sr, 2);
+    eq.process (center, length, true, 350, 1.2f, -30, 6);
+    const float centerDb = gainToDb (rmsTail (center) / original);
+    eq.reset();
+    eq.process (outside, length, true, 350, 1.2f, -30, 6);
+    const float outsideDb = gainToDb (rmsTail (outside) / original);
+    eq.reset();
+    eq.process (bypass, length, false, 350, 1.2f, -30, 6);
+    const bool eqOk = centerDb < -5.0f && std::abs (outsideDb) < 1.0f
+        && std::abs (rmsTail (bypass) - original) < 1.0e-6f;
+
+    GainRider rider;
+    rider.prepare (sr);
+    juce::AudioBuffer<float> quiet (2, length), loud (2, length), noise (2, length);
+    tone (quiet, 440, .03f);
+    tone (loud, 440, .5f);
+    tone (noise, 440, .0001f);
+    rider.process (quiet, length, true, -18, 6, .25f, -50);
+    const float boost = rider.getGainDb();
+    rider.reset();
+    rider.process (loud, length, true, -18, 6, .25f, -50);
+    const float cut = rider.getGainDb();
+    rider.reset();
+    rider.process (noise, length, true, -18, 6, .25f, -50);
+    const bool riderOk = boost > 5.5f && boost <= 6.001f && cut < -5.5f && cut >= -6.001f
+        && std::abs (rider.getGainDb()) < 0.001f;
+    std::printf ("VOICE DYNAMICS: EQ center %.2f dB, off-band %.2f dB, rider %.2f / %.2f dB, noise %.3f dB (%s)\n",
+                 centerDb, outsideDb, boost, cut, rider.getGainDb(), eqOk && riderOk ? "ok" : "failed");
+    return eqOk && riderOk ? 0 : 1;
+}
+
 static int testStandaloneRouting()
 {
     using namespace turdpolish::routing;
@@ -654,6 +796,8 @@ int main (int argc, char** argv)
         return valid ? 0 : 1;
     }
     int fails = 0;
+    fails += testNewVoiceTools();
+    fails += testVoiceDynamics();
     fails += testStandaloneRouting();
     fails += testReleaseVersions();
     fails += testGate();

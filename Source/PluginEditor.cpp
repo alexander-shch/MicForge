@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "ReleaseCheck.h"
+#include "FactoryPresets.h"
 #include "ReleaseVersion.h"
 #include <BinaryData.h>
 #include <cstring>
@@ -13,7 +14,9 @@ namespace
 {
 const juce::String kDot = juce::String::fromUTF8 (" \xC2\xB7 ");
 const juce::String kDash = juce::String::fromUTF8 (" \xE2\x80\x94 ");
-constexpr const char* chainGroups[] = { "Gate", "Denoise", "EQ", "Compressor", "De-Esser", "Reverb", "Limiter", "Global" };
+constexpr const char* chainGroups[] = { "Gate", "Denoise", "Plosive Filter", "De-Click", "Clarity",
+    "Room Echo Reduction", "EQ", "Dynamic EQ", "Compressor", "De-Esser", "Gain Rider",
+    "Pitch Correction", "Voice FX", "Reverb", "Limiter", "Global" };
 constexpr int numEffects = (int) std::size (chainGroups) - 1;
 constexpr auto levelMatchHelp = "Evens out the loudness of Before and After so you can compare how "
                                 "the processing sounds at similar volume. Applies to live A/B and session playback.";
@@ -95,11 +98,30 @@ void drawSuperstarBackdrop (juce::Graphics& g, juce::Rectangle<float> area, floa
     g.drawRoundedRectangle (rim, 15.0f, 2.0f);
 }
 
+juce::StringArray choiceLabels (const char* id)
+{
+    if (id == pid::noiseMode) return { "Balanced", "Fan", "Keyboard", "Room" };
+    if (id == pid::pitchKey) return { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    if (id == pid::pitchScale) return { "Chromatic", "Major", "Minor" };
+    if (id == pid::fxMode) return { "Off", "Radio", "Telephone", "Robot", "Cinematic" };
+    if (id == pid::chainOrder) return { "EQ > Comp > De-Esser", "EQ > De-Esser > Comp",
+        "Comp > EQ > De-Esser", "Comp > De-Esser > EQ", "De-Esser > EQ > Comp", "De-Esser > Comp > EQ" };
+    return {};
+}
+
 const char* enableParamForGroup (const juce::String& g)
 {
     if (g == "Gate") return pid::gateEnabled;
     if (g == "Denoise") return pid::nrEnabled;
     if (g == "EQ") return pid::eqEnabled;
+    if (g == "Plosive Filter") return pid::plosiveEnabled;
+    if (g == "De-Click") return pid::clickEnabled;
+    if (g == "Clarity") return pid::clarityEnabled;
+    if (g == "Room Echo Reduction") return pid::echoEnabled;
+    if (g == "Pitch Correction") return pid::pitchEnabled;
+    if (g == "Voice FX") return pid::fxEnabled;
+    if (g == "Dynamic EQ") return pid::dynamicEqEnabled;
+    if (g == "Gain Rider") return pid::riderEnabled;
     if (g == "Compressor") return pid::compEnabled;
     if (g == "De-Esser") return pid::deessEnabled;
     if (g == "Reverb") return pid::reverbEnabled;
@@ -112,9 +134,19 @@ juce::String descriptionForGroup (const juce::String& g)
     if (g == "Gate")
         return "Reduce background noise between phrases. Adjust the opening and closing response to keep speech natural.";
     if (g == "Denoise")
-        return "Spectral noise reduction driven by the noise profile captured during calibration. Raise Amount for a quieter background, lower it if speech sounds watery.";
+        return "Choose a noise mode to weight the captured spectral profile. Spectral noise reduction driven by the noise profile captured during calibration. Raise Amount for a quieter background, lower it if speech sounds watery.";
     if (g == "EQ")
         return "High-pass filter and four peaking bands. Calibration proposes broad tone corrections from your voice spectrum; every value stays editable.";
+    if (g == "Plosive Filter") return "Reduces low-frequency bursts from P and B sounds. Increase Amount for stronger protection.";
+    if (g == "De-Click") return "Suppresses isolated sample spikes. Higher sensitivity can affect bright consonants.";
+    if (g == "Clarity") return "Adds a gentle presence boost for speech intelligibility.";
+    if (g == "Room Echo Reduction") return "Attenuates decaying room tails. Use a light setting to preserve natural word endings.";
+    if (g == "Pitch Correction") return "Corrects monophonic singing toward the selected scale. Enabled processing adds 40 ms of latency.";
+    if (g == "Voice FX") return "Choose a character effect and blend it with the original voice.";
+    if (g == "Dynamic EQ")
+        return "Cuts a frequency range only when its band level exceeds the threshold. Start with a low-mid frequency and adjust Max cut to taste.";
+    if (g == "Gain Rider")
+        return "Slowly adjusts speech level toward Target. Noise floor prevents boosting quiet background sound. Max gain limits both boost and cut.";
     if (g == "Compressor")
         return "Evens out level differences so quiet words stay audible. Calibration sets threshold, ratio and makeup from the dynamics of your captured speech.";
     if (g == "De-Esser")
@@ -833,6 +865,22 @@ void WaveformView::paint (juce::Graphics& g)
         return;
     }
 
+    if (activityVisible)
+    {
+        const auto history = proc.getActivityHistory();
+        const float width = inner.getWidth() / (float) history.size();
+        for (size_t i = 0; i < history.size(); ++i)
+        {
+            const float x = inner.getX() + (float) i * width;
+            g.setColour (history[i] == 2 ? kAmber : history[i] == 1 ? kAccent : kTrack);
+            const float h = history[i] == 2 ? inner.getHeight() * .85f : history[i] == 1 ? inner.getHeight() * .55f : 3.0f;
+            g.fillRoundedRectangle (x, inner.getBottom() - h, std::max (1.0f, width - 1), h, 1.0f);
+        }
+        g.setColour (kTextSoft);
+        g.setFont (uiFont (11.0f));
+        g.drawText ("30 s input activity  ·  amber = clipping", inner.toNearestInt(), juce::Justification::topLeft, false);
+        return;
+    }
     const auto& plot = proc.getReferencePlot();
     if (referenceVisible && plot.hasPlot)
     {
@@ -1060,6 +1108,8 @@ AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
     {
         const bool show = curveButton.getToggleState();
         dynamicsButton.setToggleState (! show, juce::dontSendNotification);
+        activityButton.setToggleState (false, juce::dontSendNotification);
+        wave.showActivity (false);
         wave.showDynamics (! show);
         wave.showReference (show);
     };
@@ -1072,6 +1122,8 @@ AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
                                "audio audible below threshold. Range sets the attenuation when fully closed.");
     dynamicsButton.onClick = [this]
     {
+        activityButton.setToggleState (false, juce::dontSendNotification);
+        wave.showActivity (false);
         if (dynamicsButton.getToggleState())
         {
             curveButton.setToggleState (false, juce::dontSendNotification);
@@ -1080,6 +1132,19 @@ AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
         wave.showDynamics (dynamicsButton.getToggleState());
     };
     addAndMakeVisible (dynamicsButton);
+    activityButton.setButtonText ("Activity");
+    activityButton.setClickingTogglesState (true);
+    activityButton.setTooltip ("Show 30 seconds of input activity. Amber marks clipping.");
+    activityButton.onClick = [this]
+    {
+        const bool show = activityButton.getToggleState();
+        curveButton.setToggleState (false, juce::dontSendNotification);
+        dynamicsButton.setToggleState (! show, juce::dontSendNotification);
+        wave.showReference (false);
+        wave.showDynamics (! show);
+        wave.showActivity (show);
+    };
+    addAndMakeVisible (activityButton);
 
     profileButton.setButtonText ("Profile");
     profileButton.setTooltip ("Load, save, or clear a reference match");
@@ -1185,6 +1250,7 @@ void AnalyzerCard::resized()
     amountSlider.setBounds (536, 18, std::max (80, getWidth()-536-96), 28);
     bypassMatch.setBounds (getWidth()-88, 18, 76, 28);
     dynamicsButton.setBounds (142, 59, 120, 22);
+    activityButton.setBounds (272, 59, 92, 22);
 
     const int statsH = 56;
     wave.setBounds (16, 84, getWidth() - 32, std::max (80, getHeight() - 84 - 16 - statsH - 8));
@@ -1261,7 +1327,7 @@ void AnalyzerCard::setCompareBefore (bool before) { setCompare (before); }
 void AnalyzerCard::tickLive()
 {
     if (guided.stage == GuidedPrompt::off
-        && (wave.isDynamicsVisible() || result == nullptr || ! result->valid))
+        && (wave.isDynamicsVisible() || wave.isActivityVisible() || result == nullptr || ! result->valid))
         wave.repaint();
 }
 
@@ -1709,29 +1775,30 @@ void SessionBar::paint (juce::Graphics& g)
 //==============================================================================
 MeterCard::MeterCard()
 {
-    setTooltip ("Input and output show peak levels. Peak reduction sums the compressor, de-esser and limiter. "
+    setTooltip ("Input and output show peak levels. Loudness shows integrated LUFS and estimated true peak. Click to reset loudness and peak hold. Peak reduction sums the compressor, de-esser and limiter. "
                 "See the gate's reduction in Dynamics.");
 }
 
-void MeterCard::setState (float inDbIn, float outDbIn, float grDbIn)
+void MeterCard::setState (float inDbIn, float outDbIn, float grDbIn, float lufsIn, float tpIn)
 {
     const float inC = juce::jlimit (-120.0f, 12.0f, inDbIn);
     const float outC = juce::jlimit (-120.0f, 12.0f, outDbIn);
     const float grC = juce::jmax (0.0f, grDbIn);
-    if (std::abs (inC - inDb) < 0.05f && std::abs (outC - outDb) < 0.05f && std::abs (grC - grDb) < 0.05f)
+    if (std::abs (inC - inDb) < 0.05f && std::abs (outC - outDb) < 0.05f && std::abs (grC - grDb) < 0.05f
+        && std::abs (lufsIn - lufs) < .05f && std::abs (tpIn - truePeak) < .05f)
         return;
-    inDb = inC; outDb = outC; grDb = grC;
+    inDb = inC; outDb = outC; grDb = grC; lufs = lufsIn; truePeak = tpIn;
     repaint();
 }
 
 void MeterCard::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
-    const int colW = (getWidth() - 20) / 3;
+    const int colW = (getWidth() - 20) / 4;
     struct M { const char* label; float value; bool isGr; };
     const M ms[3] = { { "INPUT", inDb, false }, { "OUTPUT", outDb, false }, { "PEAK REDUCTION", grDb, true } };
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const auto tile = juce::Rectangle<int> (10 + i * colW, 7, colW, getHeight() - 14).reduced (3, 0);
         const int x = tile.getX() + 10;
@@ -1739,6 +1806,16 @@ void MeterCard::paint (juce::Graphics& g)
         g.setColour (kInset);
         g.fillRoundedRectangle (tile.toFloat(), 13.0f);
 
+        if (i == 3)
+        {
+            g.setFont (capsFont (9.5f)); g.setColour (kTextDim);
+            g.drawText ("LOUDNESS", x, 12, (int) barW, 14, juce::Justification::centredLeft, false);
+            g.setFont (numFont (10.5f, false)); g.setColour (kTextSoft);
+            const auto text = (lufs <= -90 ? juce::String ("—") : juce::String (lufs, 1))
+                + " LUFS / " + (truePeak <= -90 ? juce::String ("—") : juce::String (truePeak, 1)) + " dBTP";
+            g.drawFittedText (text, x, 29, (int) barW, 17, juce::Justification::centredLeft, 1);
+            continue;
+        }
         g.setFont (capsFont (9.5f));
         g.setColour (kTextDim);
         g.drawText (ms[i].label, x, 14, (int) (barW * 0.7f), 14, juce::Justification::centredLeft, false);
@@ -1798,9 +1875,19 @@ void ChainCard::refreshEnabledStates()
     if (changed) repaint();
 }
 
+int ChainCard::displayedIndex (int row) const
+{
+    // Keep the dynamic bell next to its EQ block as the three blocks move.
+    constexpr int orders[6][4] { {6,7,8,9}, {6,7,9,8}, {8,6,7,9},
+                                  {8,9,6,7}, {9,6,7,8}, {9,8,6,7} };
+    if (row < 6 || row > 9) return row;
+    const int order = juce::jlimit (0, 5, proc.getDisplayedChainParams().chainOrder);
+    return orders[order][row - 6];
+}
+
 juce::Rectangle<int> ChainCard::rowBounds (int index) const
 {
-    const int rowH = std::max (28, (getHeight() - 38 - 22) / (numEffects + 1));
+    const int rowH = std::max (26, (getHeight() - 38 - 22) / (numEffects + 1));
     const bool global = index == numEffects;
     return { 10, 38 + index * rowH + (global ? 10 : 0), getWidth() - 20, rowH - 4 };
 }
@@ -1811,7 +1898,7 @@ void ChainCard::mouseDown (const juce::MouseEvent& e)
     {
         if (rowBounds (i).contains (e.getPosition()))
         {
-            selected = i;
+            selected = displayedIndex (i);
             repaint();
             if (onSelect) onSelect (i);
             break;
@@ -1837,9 +1924,10 @@ void ChainCard::paint (juce::Graphics& g)
     for (int i = 0; i <= numEffects; ++i)
     {
         const auto r = rowBounds (i);
-        const bool sel = (i == selected);
+        const int module = displayedIndex (i);
+        const bool sel = (module == selected);
         const bool isGlobal = (i == numEffects);
-        const bool moduleOn = isGlobal || enabledCache[(size_t) i];
+        const bool moduleOn = isGlobal || enabledCache[(size_t) module];
 
         if (sel)
         {
@@ -1865,7 +1953,7 @@ void ChainCard::paint (juce::Graphics& g)
 
         g.setFont (uiFont (13.0f, sel));
         g.setColour (sel ? kText : kTextSoft);
-        g.drawText (chainGroups[i], r.getX() + 40, r.getY(), r.getWidth() - 62, r.getHeight(),
+        g.drawText (chainGroups[module], r.getX() + 40, r.getY(), r.getWidth() - 62, r.getHeight(),
                     juce::Justification::centredLeft, false);
 
         g.setColour (moduleOn ? kAccent : kTextMuted);
@@ -2435,6 +2523,16 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         c->label.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (c->label);
 
+        const auto choices = choiceLabels (pi.id);
+        if (! choices.isEmpty())
+        {
+            c->choice = std::make_unique<juce::ComboBox>();
+            c->choice->addItemList (choices, 1);
+            addAndMakeVisible (*c->choice);
+            c->choiceAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, pi.id, *c->choice);
+            controls.push_back (std::move (c));
+            continue;
+        }
         auto& s = c->slider;
         s.setSliderStyle (group == "Reverb" ? juce::Slider::LinearHorizontal
                                            : juce::Slider::RotaryHorizontalVerticalDrag);
@@ -2509,6 +2607,11 @@ void ModulePanel::resized()
         const float top = y + std::max (0.0f, (cellH - blockH) * 0.5f);
 
         c.label.setBounds (juce::Rectangle<float> (x + 2.0f, top, cellW - 4.0f, labelH).toNearestInt());
+        if (c.choice)
+        {
+            c.choice->setBounds (juce::Rectangle<float> (x + 6.0f, top + labelH + 10, cellW - 12, 32).toNearestInt());
+            continue;
+        }
         const int tbW = (int) juce::jmin (96.0f, cellW - 16.0f);
         c.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, tbW, tbH);
         c.slider.setBounds (juce::Rectangle<float> (x + 4.0f, top + labelH, cellW - 8.0f,
@@ -3117,13 +3220,24 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     presetButton.onClick = [this]
     {
         juce::PopupMenu menu;
+        commitHistory();
         menu.addItem (1, "Save current preset...");
         menu.addItem (2, "Load preset...");
+        juce::PopupMenu factory;
+        const auto& presets = factoryPresets();
+        for (int i = 0; i < (int) presets.size(); ++i) factory.addItem (10 + i, presets[(size_t) i].name);
+        menu.addSubMenu ("Factory presets", factory);
+        menu.addSeparator();
+        menu.addItem (3, "Undo parameter changes", historyIndex > 0);
+        menu.addItem (4, "Redo parameter changes", historyIndex + 1 < historyStates.size());
         auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton),
             [safe] (int choice)
             {
-                if (safe != nullptr && choice != 0) safe->choosePreset (choice == 1);
+                if (safe == nullptr || choice == 0) return;
+                if (choice == 1 || choice == 2) safe->choosePreset (choice == 1);
+                else if (choice == 3 || choice == 4) safe->moveHistory (choice == 3 ? -1 : 1);
+                else if (choice >= 10 && safe->processor.applyFactoryPreset (choice - 10)) safe->commitHistory();
             });
     };
     consolePage.addAndMakeVisible (presetButton);
@@ -3219,6 +3333,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     consoleViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, kTrack);
     consoleViewport.setViewedComponent (&consolePage, false);
     addAndMakeVisible (consoleViewport);
+    meters.onReset = [this] { processor.resetLoudness(); };
     consolePage.addAndMakeVisible (chain);
     chain.onSelect = [this] (int index) { selectModule (index); };
     consolePage.addAndMakeVisible (footer);
@@ -3316,6 +3431,8 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     setResizeLimits (800, 640, 1400, 1300);
     setSize (880, 720);
     timerCallback();
+    historyStates.push_back (captureHistory());
+    pendingHistory = historyStates.front();
     startTimerHz (30);
 }
 
@@ -3423,6 +3540,67 @@ void TurdPolishAudioProcessorEditor::checkForUpdates()
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
             "TurdPolish Updates", "Could not start the update check. Please try again.");
     }
+}
+
+std::vector<float> TurdPolishAudioProcessorEditor::captureHistory() const
+{
+    std::vector<float> values;
+    for (auto* p : processor.getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+        const auto id = ranged != nullptr ? ranged->getParameterID() : juce::String();
+        const bool transport = id == pid::monitorEnabled || id == pid::compareDry || id == pid::compareMatch;
+        values.push_back (transport ? 0.0f : p->getValue());
+    }
+    return values;
+}
+
+void TurdPolishAudioProcessorEditor::commitHistory()
+{
+    auto values = captureHistory();
+    pendingHistory = values;
+    if (historyStates.empty()) { historyStates.push_back (values); historyIndex = 0; return; }
+    if (values == historyStates[historyIndex]) return;
+    historyStates.resize (historyIndex + 1);
+    historyStates.push_back (std::move (values));
+    if (historyStates.size() > 40) historyStates.erase (historyStates.begin());
+    historyIndex = historyStates.size() - 1;
+}
+
+void TurdPolishAudioProcessorEditor::pollHistory (double now)
+{
+    if (now < nextHistoryPoll) return;
+    nextHistoryPoll = now + 150;
+    auto values = captureHistory();
+    if (values != pendingHistory)
+    {
+        pendingHistory = std::move (values);
+        historyChangedAt = now;
+    }
+    else if (now - historyChangedAt > 500) commitHistory();
+}
+
+void TurdPolishAudioProcessorEditor::moveHistory (int direction)
+{
+    commitHistory();
+    if (historyStates.empty()) return;
+    const int next = (int) historyIndex + direction;
+    if (next < 0 || next >= (int) historyStates.size()) return;
+    historyIndex = (size_t) next;
+    const auto& values = historyStates[historyIndex];
+    int i = 0;
+    for (auto* p : processor.getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+        const auto id = ranged != nullptr ? ranged->getParameterID() : juce::String();
+        const bool transport = id == pid::monitorEnabled || id == pid::compareDry || id == pid::compareMatch;
+        if (! transport && (size_t) i < values.size() && p->getValue() != values[(size_t) i])
+        {
+            p->beginChangeGesture(); p->setValueNotifyingHost (values[(size_t) i]); p->endChangeGesture();
+        }
+        ++i;
+    }
+    pendingHistory = captureHistory();
 }
 
 void TurdPolishAudioProcessorEditor::choosePreset (bool save)
@@ -3838,6 +4016,7 @@ void TurdPolishAudioProcessorEditor::failCalibrationTake (const juce::String& me
 void TurdPolishAudioProcessorEditor::timerCallback()
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
+    pollHistory (now);
     if (muteMicAttachment != nullptr && now >= nextMicStatusRefresh)
     {
         updateMicStatus();
@@ -4090,7 +4269,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     const float gr = before ? 0.0f
                            : (sessionPlaying ? 0.0f
                                              : (processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb()));
-    meters.setState (inDb, outDb, gr);
+    meters.setState (inDb, outDb, gr, processor.getIntegratedLoudness(), processor.getTruePeak());
     chain.refreshEnabledStates();
 
     // footer

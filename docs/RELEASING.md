@@ -7,6 +7,14 @@ publishes a GitHub Release after the checks pass, with a semantic version tag su
 `v0.1.1`.
 JUCE is checked out from the pinned submodule revision.
 
+Windows CI caches the JUCE source archive by its pinned Git revision and caches
+MSVC compilation results with sccache through GitHub Actions. The workflow uses
+Ninja Multi-Config so CMake can invoke the compiler cache. The build log includes
+cache statistics. A new JUCE revision or compiler toolchain may require a cold
+build. GitHub limits cache visibility by branch, so the first build on `main` can
+also be cold after a pull request. The bundled VB-CABLE archive is already in
+the repository and is verified before packaging.
+
 Use Conventional Commits to choose the next version automatically.
 
 | Commit example | Version change |
