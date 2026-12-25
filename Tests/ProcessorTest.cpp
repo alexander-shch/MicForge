@@ -326,12 +326,50 @@ static int testGroupedOrder()
     return failures;
 }
 
+static int testEffectCardRemoval()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    auto& state = proc->getAPVTS();
+    auto set = [&] (const char* id, float value)
+    {
+        auto* p = state.getParameter (id);
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
+    auto value = [&] (const char* id) { return state.getRawParameterValue (id)->load(); };
+    set (pid::fxMode, 1); set (pid::fxEnabled, 1);
+    set (pid::reverbMix, 8); set (pid::reverbEnabled, 1);
+    ChainCard card (*proc, true);
+    card.setSize (500, 120);
+    auto click = [&] (int module)
+    {
+        const auto row = card.rowBounds (module);
+        if (row.isEmpty()) return false;
+        const juce::Point<float> point ((float) row.getRight() - 12, (float) row.getCentreY());
+        const auto now = juce::Time::getCurrentTime();
+        juce::MouseEvent event (juce::Desktop::getInstance().getMainMouseSource(), point,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0,
+            &card, &card, now, point, now, 1, false);
+        card.mouseDown (event);
+        return true;
+    };
+    bool ok = click ((int) Module::voiceFx) && value (pid::fxEnabled) < .5f
+        && card.rowBounds ((int) Module::voiceFx).isEmpty() && ! card.rowBounds ((int) Module::reverb).isEmpty()
+        && std::abs (value (pid::fxMode) - 1) < .01f;
+    ok = click ((int) Module::reverb) && ok && value (pid::reverbEnabled) < .5f
+        && std::abs (value (pid::reverbMix) - 8) < .01f;
+    set (pid::fxEnabled, 1); card.refreshEnabledStates();
+    ok = ok && ! card.rowBounds ((int) Module::voiceFx).isEmpty() && std::abs (value (pid::fxMode) - 1) < .01f;
+    std::printf ("EFFECT CARD removal and retained settings: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
     int fails = testVoiceDynamicsIntegration();
     fails += testExpandedChain();
     fails += testGroupedOrder();
+    fails += testEffectCardRemoval();
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
 

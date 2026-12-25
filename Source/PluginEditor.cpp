@@ -1871,7 +1871,8 @@ ChainCard::ChainCard (TurdPolishAudioProcessor& p, bool effects)
     : proc (p), effectsOnly (effects)
 {
     refreshEnabledStates();
-    setTooltip ("Select a processor to edit it. Use the arrows to move it within its group.");
+    setTooltip (effectsOnly ? "Select an effect to edit it. Use × to remove it or the arrows to reorder."
+                            : "Select a processor to edit it. Use the arrows to move it within its group.");
 }
 
 void ChainCard::setSelected (int index)
@@ -1902,7 +1903,7 @@ int ChainCard::rowHeight() const
     int headings = 0;
     if (! effectsOnly)
         for (int group = 0; group < 5; ++group) if (groupVisible (group)) ++headings;
-    return juce::jlimit (22, 32, (getHeight() - 42 - headings * 20 - 8) / std::max (1, count));
+    return juce::jlimit (22, 32, (getHeight() - 42 - headings * 27 - 8) / std::max (1, count));
 }
 
 bool ChainCard::groupVisible (int group) const
@@ -1920,7 +1921,7 @@ juce::Rectangle<int> ChainCard::rowBounds (int module) const
     for (int group = 0; group < 5; ++group)
     {
         if (! groupVisible (group)) continue;
-        if (! effectsOnly) y += 20;
+        if (! effectsOnly) y += 27;
         for (int id : orderCache)
         {
             if (moduleGroup (id) != group || (! enabledCache[(size_t) id] && id != (int) Module::limiter)) continue;
@@ -1940,6 +1941,15 @@ void ChainCard::setParameter (const char* id, float value)
         if (std::abs (p->getValue() - normalized) < .00001f) return;
         p->beginChangeGesture(); p->setValueNotifyingHost (normalized); p->endChangeGesture();
     }
+}
+
+void ChainCard::removeEffect (int module)
+{
+    if (! effectsOnly || module < 0 || module >= moduleCount || moduleGroup (module) != 3) return;
+    setParameter (moduleEnabledId (module), 0);
+    if (selected == module) selected = -1;
+    refreshEnabledStates();
+    repaint();
 }
 
 void ChainCard::moveModule (int module, int direction)
@@ -1997,9 +2007,15 @@ void ChainCard::mouseDown (const juce::MouseEvent& e)
     {
         const auto r = rowBounds (id);
         if (r.isEmpty() || ! r.contains (e.getPosition())) continue;
-        if (id < moduleCount && id != (int) Module::limiter && e.x >= r.getRight() - 42)
+        if (effectsOnly && e.x >= r.getRight() - 24)
         {
-            moveModule (id, e.x < r.getRight() - 21 ? -1 : 1);
+            removeEffect (id);
+            return;
+        }
+        const int right = r.getRight() - (effectsOnly ? 24 : 0);
+        if (id < moduleCount && id != (int) Module::limiter && e.x >= right - 42)
+        {
+            moveModule (id, e.x < right - 21 ? -1 : 1);
             return;
         }
         setSelected (id);
@@ -2024,10 +2040,12 @@ void ChainCard::paint (juce::Graphics& g)
         if (! groupVisible (group)) continue;
         if (! effectsOnly)
         {
-            g.setColour (kTextDim); g.setFont (capsFont (9));
-            g.drawText (moduleGroupNames[(size_t) group], 16, y, getWidth() - 32, 18,
+            g.setColour (kCardBorder);
+            g.fillRect (15, y + 1, getWidth() - 30, 1);
+            g.setColour (kTextSoft); g.setFont (uiFont (11.5f, true));
+            g.drawText (moduleGroupNames[(size_t) group], 16, y + 4, getWidth() - 32, 20,
                         juce::Justification::centredLeft, false);
-            y += 20;
+            y += 27;
         }
         for (int id : orderCache)
         {
@@ -2040,8 +2058,15 @@ void ChainCard::paint (juce::Graphics& g)
             if (id != (int) Module::limiter)
             {
                 g.setColour (kTextDim); g.setFont (uiFont (13, true));
-                g.drawText (juce::String::charToString (0x2191), r.getRight() - 42, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
-                g.drawText (juce::String::charToString (0x2193), r.getRight() - 21, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
+                const int right = r.getRight() - (effectsOnly ? 24 : 0);
+                g.drawText (juce::String::charToString (0x2191), right - 42, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
+                g.drawText (juce::String::charToString (0x2193), right - 21, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
+                if (effectsOnly)
+                {
+                    g.setColour (kTextSoft);
+                    g.drawText (juce::String::charToString (0x00d7), r.getRight() - 23, r.getY(), 22, r.getHeight(),
+                                juce::Justification::centred, false);
+                }
             }
             y += rowHeight();
         }

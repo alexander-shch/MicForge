@@ -278,6 +278,7 @@ public:
     void setSelected (int index);
     int getSelected() const noexcept { return selected; }
     void refreshEnabledStates();
+    void removeEffect (int module);
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
 
