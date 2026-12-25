@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "FactoryPresets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,7 @@ bool parseFiniteNumber (const juce::String& text, double& value)
 
 std::optional<CalibrationLevels> readCalibrationLevels (const juce::ValueTree& state)
 {
-    double noise, speech, snr;
+    double noise = 0.0, speech = 0.0, snr = 0.0;
     if (! parseFiniteNumber (state.getProperty ("calNoiseFloorDb").toString(), noise)
         || ! parseFiniteNumber (state.getProperty ("calSpeechLevelDb").toString(), speech)
         || ! parseFiniteNumber (state.getProperty ("calSnrDb").toString(), snr)
@@ -322,7 +323,9 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
     for (const auto& info : getParamTable()) cache (info.id);
     for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
                       pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
-                      pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled }) cache (id);
+                      pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled,
+                      pid::dynamicEqEnabled, pid::riderEnabled, pid::plosiveEnabled, pid::clickEnabled,
+                      pid::clarityEnabled, pid::echoEnabled, pid::pitchEnabled, pid::fxEnabled }) cache (id);
     for (int i = 0; i < 2; ++i)
         for (auto* id : { pid::extraEqEnabled[i], pid::extraEqFreq[i], pid::extraEqGain[i], pid::extraEqQ[i] }) cache (id);
     for (auto* p : getParameters())
@@ -371,11 +374,22 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     if (hasCalibrationProfile)
         denoiser.setNoiseProfile (savedNoisePsd);
     eq.prepare (sampleRate, maxCh);
+    dynamicEq.prepare (sampleRate, maxCh);
+    rider.prepare (sampleRate);
+    speechEffects.prepare (sampleRate);
+    loudness.prepare (sampleRate);
+    activity.prepare (sampleRate);
+    pitch.prepare (sampleRate);
+    voiceFx.prepare (sampleRate);
     compressor.prepare (sampleRate);
     deEsser.prepare (sampleRate, maxCh);
     reverb.prepare (sampleRate);
     limiter.prepare (sampleRate, maxCh);
     matchedEq.prepare (sampleRate, maxCh);
+    matchedDynamicEq.prepare (sampleRate, maxCh);
+    matchedRider.prepare (sampleRate);
+    matchedPitch.prepare (sampleRate);
+    matchedVoiceFx.prepare (sampleRate);
     matchedCompressor.prepare (sampleRate);
     matchedDeEsser.prepare (sampleRate, maxCh);
     matchedReverb.prepare (sampleRate);
@@ -395,7 +409,7 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
 
     // dry comparison ring: long enough for max gate lookahead (50 ms) + STFT + limiter
     maxProcessBlock = std::max (1, samplesPerBlock);
-    const int ringSize = chainLatencySamples (sampleRate, maxGateLookaheadMs) + maxProcessBlock + 16;
+    const int ringSize = chainLatencySamples (sampleRate, maxGateLookaheadMs, true) + maxProcessBlock + 16;
     compareRing.assign ((size_t) maxCh, std::vector<float> ((size_t) ringSize, 0.0f));
     compareDryWritePos = 0;
     baseCompare.mix.reset (sampleRate, 0.015);
@@ -500,7 +514,7 @@ void TurdPolishAudioProcessor::updateReportedLatency()
 {
     const double sr = currentSampleRate.load();
     const float laMs = rawValue (pid::gateLookahead);
-    const int total = chainLatencySamples (sr, laMs);
+    const int total = chainLatencySamples (sr, laMs, rawValue (pid::pitchEnabled) > .5f);
     if (total != lastReportedLatency)
     {
         lastReportedLatency = total;
@@ -518,7 +532,7 @@ void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID
     referenceEpoch->fetch_add (1, std::memory_order_relaxed);
     // Host latency notifications belong on the message thread; AsyncUpdater also cancels
     // safely if the processor is destroyed before the message runs.
-    if (parameterID == pid::gateLookahead)
+    if (parameterID == pid::gateLookahead || parameterID == pid::pitchEnabled)
         triggerAsyncUpdate();
 }
 
@@ -1813,6 +1827,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     for (int c = 0; c < numCh; ++c)
         inPeak = std::max (inPeak, buffer.getMagnitude (c, 0, numSamples));
     inputLevelDb.store (gainToDb (inPeak));
+    activity.process (buffer, numSamples, rawValue (pid::gateThreshold) - rawValue (pid::inputGain));
 
     // ---- live input waveform + digital-silence detector (raw input, pre-processing) ----
     if (liveInputRing != nullptr && liveInputRingSize > 0)
@@ -1936,9 +1951,9 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
                                                            effective.gateEnabled && effective.gateRangeDb > 0.0f);
 
     // ---- spectral denoise ----
-    denoiser.setParams (rawValue (pid::nrEnabled) > 0.5f,
-                        rawValue (pid::nrStrength));
+    denoiser.setParams (effective.nrEnabled, effective.nrStrength, effective.noiseMode);
     denoiser.process (buffer, numSamples);
+    speechEffects.process (buffer, numSamples, effective.speech);
 
     // Keep the calibrated chain running independently, even during a match.
     // Its filter, compressor and limiter histories remain untouched by the overlay.
@@ -1948,6 +1963,10 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         if (! matchedWasActive)
         {
             matchedEq = eq;
+            matchedDynamicEq = dynamicEq;
+            matchedRider = rider;
+            matchedPitch.copyStateFrom (pitch);
+            matchedVoiceFx.copyStateFrom (voiceFx);
             matchedCompressor = compressor;
             matchedDeEsser = deEsser;
             matchedReverb.reset();
@@ -1960,22 +1979,19 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     }
     matchedWasActive = referenceActive;
     auto processVoice = [numSamples, gateClosing] (juce::AudioBuffer<float>& audio, const ChainParams& p,
-                                                    AutoEq& e, Compressor& c, DeEsser& d)
+                                                    AutoEq& e, DynamicEq& dyn, Compressor& c, DeEsser& d,
+                                                    GainRider& r, PitchCorrector& pc, VoiceFx& fx)
     {
-        AutoEq::Settings settings;
-        settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
-        settings.freq = p.eqFreq; settings.gain = p.eqGain; settings.q = p.eqQ;
-        settings.extra = p.extraEq;
-        e.process (audio, numSamples, settings);
-        c.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
-                     p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
-        c.process (audio, numSamples, nullptr, gateClosing);
-        d.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio, p.deessMaxReductionDb);
-        d.process (audio, numSamples);
+        processOrderedVoice (audio, numSamples, p, e, dyn, c, d, gateClosing);
+        r.process (audio, numSamples, p.riderEnabled, p.riderTarget, p.riderRange,
+                   p.riderResponse, p.riderFloor);
+        pc.process (audio, numSamples, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale);
+        fx.process (audio, numSamples, p.fxEnabled ? p.fxMode : 0, p.fxAmount);
     };
-    processVoice (buffer, base, eq, compressor, deEsser);
+    processVoice (buffer, base, eq, dynamicEq, compressor, deEsser, rider, pitch, voiceFx);
     if (referenceActive)
-        processVoice (matchedView, effective, matchedEq, matchedCompressor, matchedDeEsser);
+        processVoice (matchedView, effective, matchedEq, matchedDynamicEq, matchedCompressor, matchedDeEsser,
+                      matchedRider, matchedPitch, matchedVoiceFx);
 
     // ---- output trim ----
     const float outTrim = dbToGain (effective.outputGainDb);
@@ -2024,7 +2040,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         const int ringSize = compareRing.empty() ? 0 : (int) compareRing[0].size();
         if (ringSize > 0 && compareChans > 0)
         {
-            const int totalLat = chainLatencySamples (sr, rawValue (pid::gateLookahead));
+            const int totalLat = chainLatencySamples (sr, rawValue (pid::gateLookahead), rawValue (pid::pitchEnabled) > .5f);
             if (matchOn)
             {
                 // Learn the wet/dry RMS ratio on speech-active blocks only: in pauses the
@@ -2234,6 +2250,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     for (int c = 0; c < numCh; ++c)
         outPeak = std::max (outPeak, buffer.getMagnitude (c, 0, numSamples));
     outputLevelDb.store (gainToDb (outPeak));
+    loudness.process (buffer, numSamples);
     gateOpen.store (gate.isOpen());
     gateState.store (gate.getState());
     gateReductionDb.store (std::max (0.0f, -gainToDb (gate.getCurrentGain())));
@@ -2273,6 +2290,43 @@ void TurdPolishAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
+}
+
+bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
+{
+    const auto& presets = factoryPresets();
+    if (index < 0 || index >= (int) presets.size() || isCalRecording() || isSessionRecording()) return false;
+    const auto& preset = presets[(size_t) index];
+    auto set = [this] (const char* id, float value)
+    {
+        if (auto* p = apvts.getParameter (id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+            p->endChangeGesture();
+        }
+    };
+    // Preserve the input trim, gate and learned noise profile from calibration.
+    for (const auto& info : getParamTable())
+    {
+        const juce::String group (info.group);
+        if (group == "EQ" || group == "Compressor" || group == "De-Esser" || group == "Dynamic EQ"
+            || group == "Gain Rider" || group == "Plosive Filter" || group == "De-Click"
+            || group == "Clarity" || group == "Room Echo Reduction" || group == "Pitch Correction" || group == "Voice FX")
+            if (auto* p = apvts.getParameter (info.id)) set (info.id, p->convertFrom0to1 (p->getDefaultValue()));
+    }
+    for (auto* id : { pid::extraEqEnabled[0], pid::extraEqEnabled[1], pid::plosiveEnabled, pid::clickEnabled,
+                      pid::echoEnabled, pid::fxEnabled, pid::pitchEnabled, pid::riderEnabled, pid::dynamicEqEnabled }) set (id, 0);
+    set (pid::eqEnabled, 1); set (pid::compEnabled, 1); set (pid::deessEnabled, 1);
+    set (pid::referenceBypass, 1); set (pid::chainOrder, 0);
+    set (pid::eqGain[1], preset.lowMid); set (pid::eqGain[2], preset.presence); set (pid::eqGain[3], preset.air);
+    set (pid::compThreshold, preset.compThreshold); set (pid::compRatio, preset.compRatio);
+    set (pid::compMakeup, preset.makeup); set (pid::deessThreshold, preset.deessThreshold);
+    set (pid::riderEnabled, preset.rider ? 1.0f : 0.0f); set (pid::riderTarget, preset.riderTarget);
+    set (pid::riderRange, preset.riderRange); set (pid::dynamicEqEnabled, preset.dynamic ? 1.0f : 0.0f);
+    set (pid::clarityEnabled, preset.clarity > 0 ? 1.0f : 0.0f); set (pid::clarityAmount, preset.clarity);
+    set (pid::pitchEnabled, preset.pitch ? 1.0f : 0.0f); set (pid::fxMode, (float) preset.fx);
+    return true;
 }
 
 std::unique_ptr<juce::XmlElement> TurdPolishAudioProcessor::createPresetXml()

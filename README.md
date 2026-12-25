@@ -1,6 +1,6 @@
 # TurdPolish
 
-TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, visual EQ, compressor, de-esser and limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording.
+TurdPolish is an all-in-one microphone processor for VST3 and AU hosts, with a standalone app. It combines a gate, spectral denoise, visual EQ, dynamic EQ, compressor, de-esser, gain rider and limiter. Calibrate with your microphone or use Reference Match to suggest settings from a clean recording.
 
 ## Screenshots
 

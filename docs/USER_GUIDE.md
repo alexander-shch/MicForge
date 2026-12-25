@@ -18,7 +18,8 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 
 - **Help** opens this guide in plugin hosts. In the standalone app, it also offers **Check for updates**. The Windows app additionally offers **Signal Check** for live levels and device details.
 - **Check for updates** compares your installed version with the latest published GitHub release. If a newer version is available, you can open its release page to download it. The app contacts GitHub only when you choose this action. Updates are installed manually.
-- **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.turdpolish` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/TurdPolish/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
+- **Presets** in the top bar opens save and load actions, factory presets, and parameter undo and redo. Factory presets preserve input trim, gate settings and the learned noise profile. They bypass Reference Match so the selected tone is audible. Undo and redo cover parameter changes during the current editor session. They do not restore captured audio or noise profiles.
+- **Presets** also opens **Save current preset** and **Load preset**. A `.turdpolish` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/TurdPolish/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** in **Sound controls** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** runs guided calibration for room noise, normal speech and an optional loud take. During capture it reads **Done** for speech and **Stop & Use** for the timed takes. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.
 - **Recalibrate** re-runs calibration from the takes already stored in memory, without recording again. It appears once the room noise and speech takes exist. If a Reference Match sample is loaded it is re-applied to the new calibration; otherwise the calibrated values stand alone.
@@ -56,7 +57,7 @@ If the reference is noisy, heavily compressed or clipped, the match may be unrel
 
 Select a row to open its controls. Each processing module has an **Enabled** switch. Drag knobs vertically, use the arrow keys when a knob has focus, double-click a knob to reset it, or double-click its value to type a number.
 
-The signal passes through Input Trim, Gate, Denoise, EQ, Compressor, De-Esser, Output Trim, Reverb and Limiter in that order.
+The default order is Input Trim, Gate, Denoise, speech cleanup, EQ, Dynamic EQ, Compressor, De-Esser, Gain Rider, Pitch Correction, Voice FX, Output Trim, Reverb and Limiter. The optional new effects are off by default. **Global → Processor order** rearranges the EQ block, Compressor and De-Esser. Gate, denoise, the remaining effects and the final limiter stay in their fixed positions.
 
 ### Gate
 
@@ -70,6 +71,32 @@ If word beginnings or endings disappear, lower the threshold or increase hold an
 
 Denoise uses the noise profile captured during calibration to reduce steady background sound. Raise **Amount** for more reduction. Lower it if speech sounds watery or metallic. Capture a new calibration if the background changes substantially.
 
+**Noise mode** selects Balanced, Fan, Keyboard or Room. These modes weight the learned spectral profile by frequency. Keyboard mode also works best with a clean noise capture containing representative key clicks.
+
+### Plosive Filter
+
+Reduces low-frequency bursts from P and B sounds. Increase Amount gradually and check that low notes remain natural.
+
+### De-Click
+
+Suppresses isolated sample spikes. Sensitivity controls how readily a spike is replaced. High settings may soften bright consonants.
+
+### Clarity
+
+Adds a gentle high-frequency presence boost. Use a light setting if the voice already sounds bright.
+
+### Room Echo Reduction
+
+Reduces the level of decaying tails using a short and long envelope comparison. This can help mild room reflections. It cannot fully remove reverberation from a recording.
+
+### Pitch Correction
+
+For monophonic singing, select a key, scale and correction strength. Chromatic mode allows every note. Enabling correction adds 40 ms of nominal latency, which is reported to the host. Unvoiced or uncertain input is left at its delayed original pitch.
+
+### Voice FX
+
+Choose Radio, Telephone, Robot or Cinematic and adjust Mix. Off leaves the voice unchanged. Pitch Correction and Voice FX can be used together.
+
 ### EQ
 
 The high-pass filter (**HPF**) removes low-frequency energy below its cutoff. The four main bell bands adjust the tone at a chosen frequency. **Gain** boosts or cuts, **Frequency** moves the center, and **Q** controls width. A higher Q makes a narrower adjustment.
@@ -77,6 +104,14 @@ The high-pass filter (**HPF**) removes low-frequency energy below its cutoff. Th
 Select a band in the menu or click its dot on the graph. Drag a dot horizontally to change frequency and vertically to change gain. The labels above the graph describe common sound regions such as rumble, boxiness, nasal tone, presence and air. Their boundaries are approximate.
 
 The optional **5 - Mid bell** and **6 - High shelf** provide extra manual shaping. Enable them individually. The shelf affects frequencies above its transition. Reference Match fits the four main bands; the optional bands remain under manual control.
+
+### Dynamic EQ
+
+A downward dynamic bell cuts a frequency range only when the band detector exceeds **Threshold**. Set **Frequency** to the troublesome area and **Q** to its width. **Max cut** limits the attenuation. For a starting point, try 350 Hz and 2–4 dB of cut for intermittent low-mid buildup. The detector measures the band before the cut, in dBFS.
+
+### Gain Rider
+
+The rider slowly adjusts the overall level toward **Target**, measured as RMS dBFS. **Max gain** limits both boost and cut. **Response** controls how slowly the gain follows speech, with faster reduction than boost. **Noise floor** prevents the rider from turning up quiet background sound. It holds its gain through short pauses and gradually returns to unity in silence. Try a target of -18 dBFS, a 6 dB limit and a 1.5 s response.
 
 ### Compressor
 
@@ -102,6 +137,16 @@ The lookahead limiter controls final peaks. **Ceiling** sets the maximum output 
 ### Global
 
 **Input Trim** changes the level entering the chain and affects gate and compressor behavior. **Output Trim** changes the level just before the limiter. Use the meters to leave headroom and avoid clipping upstream.
+
+## Loudness and activity
+
+The Loudness tile shows integrated LUFS and an estimated four-times oversampled true peak. Click the meter card to reset the accumulated readings. These are monitoring estimates and are not a certified loudness measurement.
+
+Open **Analyze & compare → Activity** for the last 30 seconds of raw input. Amber marks clipping, and the other bars distinguish active and quiet input using the gate threshold.
+
+## Microphone profiles on Windows
+
+Right-click the tray icon and open **Virtual microphone setup → Microphone profiles**. Save or load settings for the current input device there. Enable **Auto restore on microphone change** to save the previous device's settings and restore a saved profile for the newly selected device. Automatic restoration preserves the live mute and A/B selection. Profiles are stored in the standalone app settings.
 
 ## Troubleshooting
 

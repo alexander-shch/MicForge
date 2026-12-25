@@ -4,8 +4,14 @@
 
 ```
 Input -> Input Trim -> Pre-Open Gate -> Spectral Denoise -> EQ (HPF + 4 peaking bands + optional mid bell and high shelf)
-      -> Compressor -> De-Esser -> Output Trim -> Lookahead Limiter -> Output
+      -> Dynamic EQ -> Compressor -> De-Esser -> Gain Rider -> Output Trim -> Reverb -> Lookahead Limiter -> Output
 ```
+
+Optional speech cleanup runs after denoise. The EQ, compressor and de-esser blocks can be reordered through the Global control. Gain Rider, Pitch Correction and Voice FX follow them. Pitch Correction adds 40 ms of nominal delay when enabled, and the host latency and A/B alignment include that delay.
+
+Loudness metering uses K-weighting, a 400 ms window, absolute and relative gating, and a four-times oversampled peak estimate. The meter is intended for monitoring.
+
+Dynamic EQ is a single downward bell with a band-limited, stereo-linked detector. Its gain is smoothed and coefficients are updated at a fixed sample interval. The Gain Rider follows speech RMS slowly, limits boost and cut, and holds its gain during short pauses. Both are off by default and add no lookahead.
 
 Everything is bypassable per module; every auto value can be tweaked by hand afterwards.
 

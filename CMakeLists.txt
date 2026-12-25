@@ -123,3 +123,15 @@ target_include_directories(TurdPolishTests PRIVATE Source)
 target_link_libraries(TurdPolishTests PRIVATE
     juce::juce_audio_basics juce::juce_dsp juce::juce_core
     juce::juce_recommended_config_flags)
+
+
+# Run with ctest --test-dir build -C Release --output-on-failure.
+enable_testing()
+add_test(NAME dsp COMMAND TurdPolishTests)
+add_test(NAME processor_ui COMMAND TurdPolishProcessorTest)
+set_tests_properties(dsp processor_ui PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+set(TURDPOLISH_VOICE_FIXTURE "" CACHE FILEPATH "Optional 48 kHz voice WAV for the real-voice integration test")
+if(TURDPOLISH_VOICE_FIXTURE)
+    add_test(NAME real_voice COMMAND TurdPolishIntegrationTest "${TURDPOLISH_VOICE_FIXTURE}")
+    set_tests_properties(real_voice PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()

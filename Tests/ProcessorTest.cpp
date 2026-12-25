@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "MicProfiles.h"
+#include "FactoryPresets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -103,10 +105,166 @@ static bool feedBlock (juce::AudioProcessor& proc, const float* mono, int start,
     return true;
 }
 
+static int testVoiceDynamicsIntegration()
+{
+    constexpr double sr = 48000.0;
+    constexpr int block = 256;
+    auto sourceOwner = std::make_unique<TurdPolishAudioProcessor>();
+    auto& source = *sourceOwner;
+    auto& state = source.getAPVTS();
+    auto set = [&] (const char* id, float value)
+    {
+        if (auto* p = state.getParameter (id))
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
+    for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
+                      pid::deessEnabled, pid::limiterEnabled }) set (id, 0);
+    set (pid::dynamicEqEnabled, 1);
+    set (pid::dynamicEqThreshold, -35);
+    set (pid::dynamicEqRange, 3);
+    set (pid::riderEnabled, 1);
+    set (pid::riderResponse, .25f);
+
+    juce::MemoryBlock saved;
+    source.getStateInformation (saved);
+    auto liveOwner = std::make_unique<TurdPolishAudioProcessor>();
+    auto& live = *liveOwner;
+    live.setStateInformation (saved.getData(), (int) saved.getSize());
+    const auto p = live.getDisplayedChainParams();
+    bool ok = p.dynamicEqEnabled && p.riderEnabled && std::abs (p.riderResponse - .25f) < .001f;
+    live.setPlayConfigDetails (2, 2, sr, block);
+    live.prepareToPlay (sr, block);
+    auto offlineOwner = std::make_unique<Pipeline>();
+    auto& offline = *offlineOwner;
+    offline.prepare (sr, 2, block);
+    juce::AudioBuffer<float> a (2, block), b (2, block);
+    juce::MidiBuffer midi;
+    double error = 0, energy = 0, inputEnergy = 0;
+    for (int k = 0; k < 375; ++k)
+    {
+        for (int n = 0; n < block; ++n)
+        {
+            const float x = .04f * std::sin (2.0 * juce::MathConstants<double>::pi * 350.0 * (k * block + n) / sr);
+            for (int c = 0; c < 2; ++c) { a.setSample (c, n, x); b.setSample (c, n, x); }
+            if (k > 300) inputEnergy += (double) x * x;
+        }
+        live.processBlock (a, midi);
+        offline.process (b, block, p);
+        if (k > 300)
+            for (int n = 0; n < block; ++n)
+            {
+                const double x = a.getSample (0, n), y = b.getSample (0, n);
+                error += (x - y) * (x - y);
+                energy += y * y;
+            }
+    }
+    const double errorDb = 10.0 * std::log10 (std::max (error, 1e-20) / std::max (energy, 1e-20));
+    const double changeDb = 10.0 * std::log10 (std::max (energy, 1e-20) / std::max (inputEnergy, 1e-20));
+    ok = ok && errorDb < -65 && std::abs (changeDb) > 1;
+    std::printf ("VOICE integration: restored=%d live/offline error=%.1f dB level change=%.1f dB (%s)\n",
+                 p.dynamicEqEnabled && p.riderEnabled, errorDb, changeDb, ok ? "ok" : "failed");
+    live.releaseResources();
+    return ok ? 0 : 1;
+}
+
+static int testExpandedChain()
+{
+    int failures = 0;
+    auto check = [&] (bool ok, const char* name)
+    {
+        if (! ok) { std::printf ("EXPANDED FAILED: %s\n", name); ++failures; }
+    };
+    for (int order = 0; order < 6; ++order)
+    {
+        const double sr = order % 3 == 0 ? 44100 : order % 3 == 1 ? 48000 : 96000;
+        constexpr int block = 256;
+        auto live = std::make_unique<TurdPolishAudioProcessor>();
+        auto& state = live->getAPVTS();
+        auto set = [&] (const char* id, float value)
+        {
+            auto* p = state.getParameter (id);
+            if (p) p->setValueNotifyingHost (p->convertTo0to1 (value));
+        };
+        for (auto* id : { pid::plosiveEnabled, pid::clickEnabled, pid::clarityEnabled, pid::echoEnabled,
+                          pid::dynamicEqEnabled, pid::riderEnabled, pid::pitchEnabled, pid::fxEnabled }) set (id, 1);
+        set (pid::chainOrder, (float) order);
+        set (pid::noiseMode, (float) (order % 4));
+        set (pid::pitchStrength, .7f); set (pid::pitchScale, 1);
+        set (pid::fxMode, (float) (1 + order % 4)); set (pid::fxAmount, .35f);
+        set (pid::riderResponse, .25f);
+        live->setPlayConfigDetails (2, 2, sr, block);
+        live->prepareToPlay (sr, block);
+        std::array<float, 513> noise {};
+        noise.fill (.00001f);
+        live->setNoiseProfile (noise);
+        const auto params = live->getDisplayedChainParams();
+        auto offline = std::make_unique<Pipeline>();
+        offline->prepare (sr, 2, block); offline->setNoiseProfile (noise);
+        check (params.chainOrder == order && params.pitchEnabled && params.fxEnabled
+               && params.speech.plosive && params.speech.click && params.speech.clarity && params.speech.echo,
+               "new parameters reach live chain");
+        check (live->getLatencySamples() == offline->getLatencySamples (params), "pitch latency reported");
+        juce::AudioBuffer<float> a (2, block), b (2, block);
+        juce::MidiBuffer midi;
+        double err = 0, power = 0;
+        bool finite = true;
+        const int blocks = (int) (sr * .45 / block);
+        for (int k = 0; k < blocks; ++k)
+        {
+            for (int n = 0; n < block; ++n)
+            {
+                const double t = (k * block + n) / sr;
+                const float x = (float) (.08 * std::sin (2 * juce::MathConstants<double>::pi * 430 * t)
+                                      + .02 * std::sin (2 * juce::MathConstants<double>::pi * 860 * t));
+                for (int c = 0; c < 2; ++c) { a.setSample (c, n, x); b.setSample (c, n, x); }
+            }
+            live->processBlock (a, midi); offline->process (b, block, params);
+            for (int n = 0; n < block; ++n)
+            {
+                const double x = a.getSample (0, n), y = b.getSample (0, n);
+                finite = finite && std::isfinite (x) && std::isfinite (y);
+                if (k > blocks / 2) { err += (x - y) * (x - y); power += y * y; }
+            }
+        }
+        const double errorDb = 10 * std::log10 (std::max (err, 1e-20) / std::max (power, 1e-20));
+        std::printf ("MATRIX order=%d rate=%.0f noise=%d error=%.1f dB\n", order, sr, order % 4, errorDb);
+        check (finite && errorDb < -55, "live/offline matrix parity");
+        live->releaseResources();
+    }
+
+    auto p = std::make_unique<TurdPolishAudioProcessor>();
+    auto& state = p->getAPVTS();
+    auto* trim = state.getParameter (pid::inputGain);
+    trim->setValueNotifyingHost (trim->convertTo0to1 (4));
+    check (! p->applyFactoryPreset (-1) && ! p->applyFactoryPreset (99), "invalid factory presets rejected");
+    for (int i = 0; i < (int) factoryPresets().size(); ++i)
+    {
+        check (p->applyFactoryPreset (i), "factory preset applied");
+        check (std::abs (state.getRawParameterValue (pid::inputGain)->load() - 4) < .01f, "factory preserves input trim");
+        const auto xml = p->createPresetXml();
+        juce::String error;
+        auto restored = std::make_unique<TurdPolishAudioProcessor>();
+        check (xml != nullptr && restored->restorePresetXml (*xml, error), "factory preset round trip");
+        check (restored->getDisplayedChainParams().pitchEnabled == p->getDisplayedChainParams().pitchEnabled,
+               "preset pitch state preserved");
+    }
+    juce::PropertySet settings;
+    turdpolish::MicProfiles profiles (settings);
+    auto xml = p->createPresetXml();
+    check (xml != nullptr && ! profiles.save ({}, *xml), "empty mic rejected");
+    check (xml != nullptr && profiles.save ("USB Mic", *xml), "mic profile saved");
+    check (profiles.load ("USB Mic") != nullptr && profiles.load ("Other Mic") == nullptr, "mic profiles isolated");
+    profiles.remove ("USB Mic");
+    check (profiles.load ("USB Mic") == nullptr, "mic profile removed");
+    std::printf ("EXPANDED CHAIN: %d failures\n", failures);
+    return failures;
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
-    int fails = 0;
+    int fails = testVoiceDynamicsIntegration();
+    fails += testExpandedChain();
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
 
@@ -513,7 +671,8 @@ int main()
         auto wetWav = wetFiles.size() > 0 ? readWavMono (wetFiles[0]) : std::vector<float>();
         if (! rawWav.empty())
         {
-            TurdPolishAudioProcessor restored;
+            auto restoredOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& restored = *restoredOwner;
             auto saved = proc->createPresetXml();
             juce::String status;
             bool loaded = false;
@@ -1169,8 +1328,8 @@ int main()
         };
 
         ed->setSize (880, 1040);
-        static const char* moduleNames[] = { "Gate", "Denoise", "EQ", "Compressor", "DeEsser", "Limiter", "Global" };
-        for (int i = 0; i < 7; ++i)
+        static const char* moduleNames[] = { "Gate", "Denoise", "Plosive", "DeClick", "Clarity", "EchoReduction", "EQ", "DynamicEq", "Compressor", "DeEsser", "GainRider", "Pitch", "VoiceFx", "Reverb", "Limiter", "Global" };
+        for (int i = 0; i < (int) std::size (moduleNames); ++i)
         {
             ed->selectModule (i);
             auto img = saveSnapshot (juce::String ("ui_") + moduleNames[i] + ".png");
@@ -1388,14 +1547,18 @@ int main()
         const auto json = referenceProfile::toJson (profile);
         for (int mode : { 0, 1, 2, 3 })
         {
-            TurdPolishAudioProcessor baseline, matched;
+            auto baselineOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto matchedOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& baseline = *baselineOwner;
+            auto& matched = *matchedOwner;
             baseline.setPlayConfigDetails (2, 2, sr, 512);
             matched.setPlayConfigDetails (2, 2, sr, 512);
             juce::String warning;
             bool ok = matched.importReferenceProfile (json, warning);
             juce::MemoryBlock stateData;
             matched.getStateInformation (stateData);
-            TurdPolishAudioProcessor restored;
+            auto restoredOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& restored = *restoredOwner;
             restored.setStateInformation (stateData.getData(), (int) stateData.getSize());
             ok = ok && restored.exportReferenceProfile() == matched.exportReferenceProfile();
             auto& state = matched.getAPVTS();
@@ -1501,7 +1664,8 @@ int main()
 
     // Optional manual bands survive host state and remain outside the reference fit.
     {
-        TurdPolishAudioProcessor extra;
+        auto extraOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& extra = *extraOwner;
         auto set = [&] (const char* id, float v)
         {
             auto* p = extra.getAPVTS().getParameter (id);
@@ -1511,7 +1675,8 @@ int main()
         set (pid::extraEqEnabled[1], 1); set (pid::extraEqGain[1], -4);
         juce::MemoryBlock state;
         extra.getStateInformation (state);
-        TurdPolishAudioProcessor restored;
+        auto restoredOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& restored = *restoredOwner;
         restored.setStateInformation (state.getData(), (int) state.getSize());
         const auto p = restored.getDisplayedChainParams();
         if (! p.extraEq.enabled[0] || ! p.extraEq.enabled[1] || std::abs (p.extraEq.gain[0] - 5) > .01f
@@ -1522,7 +1687,8 @@ int main()
     // Editing the visible matched EQ must be audible, and a fresh match must replace
     // those edits while leaving the calibrated chain available for bypass.
     {
-        TurdPolishAudioProcessor matched;
+        auto matchedOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& matched = *matchedOwner;
         ReferenceSettings profile;
         profile.freq = { 180, 450, 2800, 8000 };
         profile.q = { 1, 1.2f, 1, .8f };
@@ -1542,7 +1708,8 @@ int main()
         ok = ok && std::abs (matched.getDisplayedChainParams().eqGain[0] - 9) < .001f;
         ok = ok && matched.getAPVTS().getRawParameterValue (pid::eqGain[0])->load() == baseGain;
         const auto edited = matched.exportReferenceProfile();
-        TurdPolishAudioProcessor restored;
+        auto restoredOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& restored = *restoredOwner;
         ok = ok && restored.importReferenceProfile (edited, warning);
         ok = ok && std::abs (restored.getDisplayedChainParams().eqGain[0] - 9) < .001f;
         ok = ok && matched.importReferenceProfile (original, warning);
@@ -1662,7 +1829,10 @@ int main()
     }
 
     {
-        TurdPolishAudioProcessor source, restored;
+        auto sourceOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto restoredOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& source = *sourceOwner;
+            auto& restored = *restoredOwner;
         std::array<float, 513> noise {};
         noise.fill (0.002f);
         source.setNoiseProfile (noise);
@@ -1718,7 +1888,10 @@ int main()
     }
 
     {
-        TurdPolishAudioProcessor subject, defaults;
+        auto subjectOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto defaultsOwner = std::make_unique<TurdPolishAudioProcessor>();
+            auto& subject = *subjectOwner;
+            auto& defaults = *defaultsOwner;
         std::array<float, 513> noise {};
         noise.fill (0.002f);
         subject.setNoiseProfile (noise);

@@ -5,6 +5,9 @@
 #include <cmath>
 #include "Parameters.h"
 #include "Dsp.h"
+#include "VoiceDynamics.h"
+#include "SpeechEffects.h"
+#include "VoiceCreative.h"
 
 namespace turdpolish
 {
@@ -18,6 +21,11 @@ struct ChainParams
     float gateAttackMs = 15.0f, gateHoldMs = 120.0f, gateReleaseMs = 180.0f;
     float gateLookaheadMs = 20.0f, gateScFreq = 100.0f;
 
+    SpeechEffectsSettings speech;
+    bool pitchEnabled = false, fxEnabled = false;
+    float pitchStrength = .7f, fxAmount = .5f;
+    int pitchKey = 0, pitchScale = 0, fxMode = 0, noiseMode = 0, chainOrder = 0;
+
     bool nrEnabled = true;
     float nrStrength = 0.5f;
 
@@ -27,6 +35,11 @@ struct ChainParams
     std::array<float, 4> eqGain { 0.0f, 0.0f, 0.0f, 0.0f };
     std::array<float, 4> eqQ { 1.0f, 1.2f, 1.0f, 0.8f };
     ExtraEqBands extraEq;
+
+    bool dynamicEqEnabled = false;
+    float dynamicEqFreq = 350.0f, dynamicEqQ = 1.2f, dynamicEqThreshold = -26.0f, dynamicEqRange = 4.0f;
+    bool riderEnabled = false;
+    float riderTarget = -18.0f, riderRange = 6.0f, riderResponse = 1.5f, riderFloor = -50.0f;
 
     bool compEnabled = true;
     float compThresholdDb = -20.0f, compRatio = 3.0f, compAttackMs = 20.0f;
@@ -81,6 +94,23 @@ struct ChainParams
 
         p.nrEnabled = get (pid::nrEnabled) > 0.5f;
         p.nrStrength = get (pid::nrStrength);
+        p.noiseMode = (int) std::round (get (pid::noiseMode));
+        p.speech.plosive = get (pid::plosiveEnabled) > .5f;
+        p.speech.click = get (pid::clickEnabled) > .5f;
+        p.speech.clarity = get (pid::clarityEnabled) > .5f;
+        p.speech.echo = get (pid::echoEnabled) > .5f;
+        p.speech.plosiveAmount = get (pid::plosiveAmount);
+        p.speech.clickAmount = get (pid::clickAmount);
+        p.speech.clarityAmount = get (pid::clarityAmount);
+        p.speech.echoAmount = get (pid::echoAmount);
+        p.pitchEnabled = get (pid::pitchEnabled) > .5f;
+        p.pitchStrength = get (pid::pitchStrength);
+        p.pitchKey = (int) std::round (get (pid::pitchKey));
+        p.pitchScale = (int) std::round (get (pid::pitchScale));
+        p.fxEnabled = get (pid::fxEnabled) > .5f;
+        p.fxMode = (int) std::round (get (pid::fxMode));
+        p.fxAmount = get (pid::fxAmount);
+        p.chainOrder = (int) std::round (get (pid::chainOrder));
 
         p.eqEnabled = get (pid::eqEnabled) > 0.5f;
         p.hpfHz = get (pid::eqHpfFreq);
@@ -97,6 +127,17 @@ struct ChainParams
             p.extraEq.gain[i] = get (pid::extraEqGain[i]);
             p.extraEq.q[i] = get (pid::extraEqQ[i]);
         }
+
+        p.dynamicEqEnabled = get (pid::dynamicEqEnabled) > 0.5f;
+        p.dynamicEqFreq = get (pid::dynamicEqFreq);
+        p.dynamicEqQ = get (pid::dynamicEqQ);
+        p.dynamicEqThreshold = get (pid::dynamicEqThreshold);
+        p.dynamicEqRange = get (pid::dynamicEqRange);
+        p.riderEnabled = get (pid::riderEnabled) > 0.5f;
+        p.riderTarget = get (pid::riderTarget);
+        p.riderRange = get (pid::riderRange);
+        p.riderResponse = get (pid::riderResponse);
+        p.riderFloor = get (pid::riderFloor);
 
         p.compEnabled = get (pid::compEnabled) > 0.5f;
         p.compThresholdDb = get (pid::compThreshold);
@@ -141,6 +182,17 @@ inline ChainParams safeChainParams (ChainParams p)
     p.gateLookaheadMs = safe (p.gateLookaheadMs, d.gateLookaheadMs, 0, 50);
     p.gateScFreq = safe (p.gateScFreq, d.gateScFreq, 30, 300);
     p.nrStrength = safe (p.nrStrength, d.nrStrength, 0, 1);
+    p.noiseMode = std::max (0, std::min (3, p.noiseMode));
+    p.speech.plosiveAmount = safe (p.speech.plosiveAmount, .5f, 0, 1);
+    p.speech.clickAmount = safe (p.speech.clickAmount, .5f, 0, 1);
+    p.speech.clarityAmount = safe (p.speech.clarityAmount, .35f, 0, 1);
+    p.speech.echoAmount = safe (p.speech.echoAmount, .4f, 0, 1);
+    p.pitchStrength = safe (p.pitchStrength, .7f, 0, 1);
+    p.pitchKey = std::max (0, std::min (11, p.pitchKey));
+    p.pitchScale = std::max (0, std::min (2, p.pitchScale));
+    p.fxMode = std::max (0, std::min (4, p.fxMode));
+    p.fxAmount = safe (p.fxAmount, .5f, 0, 1);
+    p.chainOrder = std::max (0, std::min (5, p.chainOrder));
     p.hpfHz = safe (p.hpfHz, d.hpfHz, 20, 200);
     constexpr float lo[] {60,250,1000,4000}, hi[] {350,1500,6000,16000};
     for (int i = 0; i < 4; ++i)
@@ -154,6 +206,14 @@ inline ChainParams safeChainParams (ChainParams p)
     for (int i = 0; i < 2; ++i) p.extraEq.gain[i] = safe (p.extraEq.gain[i], 0, -12, 12);
     p.extraEq.q[0] = safe (p.extraEq.q[0], 1, .3f, 5);
     p.extraEq.q[1] = safe (p.extraEq.q[1], .707f, .5f, 1.2f);
+    p.dynamicEqFreq = safe (p.dynamicEqFreq, d.dynamicEqFreq, 120, 6000);
+    p.dynamicEqQ = safe (p.dynamicEqQ, d.dynamicEqQ, .3f, 5);
+    p.dynamicEqThreshold = safe (p.dynamicEqThreshold, d.dynamicEqThreshold, -60, 0);
+    p.dynamicEqRange = safe (p.dynamicEqRange, d.dynamicEqRange, 0, 12);
+    p.riderTarget = safe (p.riderTarget, d.riderTarget, -30, -10);
+    p.riderRange = safe (p.riderRange, d.riderRange, 0, 12);
+    p.riderResponse = safe (p.riderResponse, d.riderResponse, .25f, 5);
+    p.riderFloor = safe (p.riderFloor, d.riderFloor, -70, -30);
     p.compThresholdDb = safe (p.compThresholdDb, d.compThresholdDb, -60, 0);
     p.compRatio = safe (p.compRatio, d.compRatio, 1, 10);
     p.compAttackMs = safe (p.compAttackMs, d.compAttackMs, .5f, 100);
@@ -171,14 +231,49 @@ inline ChainParams safeChainParams (ChainParams p)
     return p;
 }
 
+// EQ includes its dynamic bell. Gate, denoise, rider and final limiter stay fixed.
+inline void processOrderedVoice (juce::AudioBuffer<float>& b, int n, const ChainParams& p,
+                                 AutoEq& eq, DynamicEq& dyn, Compressor& comp, DeEsser& deess,
+                                 const std::uint8_t* gateClosing)
+{
+    AutoEq::Settings settings;
+    settings.enabled = p.eqEnabled; settings.hpfHz = p.hpfHz;
+    settings.freq = p.eqFreq; settings.gain = p.eqGain; settings.q = p.eqQ; settings.extra = p.extraEq;
+    const auto runEq = [&]
+    {
+        eq.process (b, n, settings);
+        dyn.process (b, n, p.dynamicEqEnabled, p.dynamicEqFreq, p.dynamicEqQ, p.dynamicEqThreshold, p.dynamicEqRange);
+    };
+    const auto runComp = [&]
+    {
+        comp.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
+                        p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
+        comp.process (b, n, nullptr, gateClosing);
+    };
+    const auto runDeess = [&]
+    {
+        deess.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio, p.deessMaxReductionDb);
+        deess.process (b, n);
+    };
+    switch (p.chainOrder)
+    {
+        case 1: runEq(); runDeess(); runComp(); break;
+        case 2: runComp(); runEq(); runDeess(); break;
+        case 3: runComp(); runDeess(); runEq(); break;
+        case 4: runDeess(); runEq(); runComp(); break;
+        case 5: runDeess(); runComp(); runEq(); break;
+        default: runEq(); runComp(); runDeess(); break;
+    }
+}
+
 /** Exact chain latency in samples (gate lookahead + STFT + limiter lookahead).
     Single source of truth for the reported latency, the A/B dry ring and offline renders. */
-inline int chainLatencySamples (double sampleRate, float gateLookaheadMs) noexcept
+inline int chainLatencySamples (double sampleRate, float gateLookaheadMs, bool pitchEnabled = false) noexcept
 {
     // Same rounding as SpeechGate::setParams and Limiter::prepare.
     const int gateLat = (int) std::round (gateLookaheadMs * 0.001f * (float) sampleRate);
     const int limLat = std::max (8, (int) std::round (sampleRate * 0.005));
-    return gateLat + (SpectralDenoiser::fftSize - 1) + limLat;
+    return gateLat + (SpectralDenoiser::fftSize - 1) + limLat + (pitchEnabled ? PitchCorrector::latency (sampleRate) : 0);
 }
 
 constexpr float maxGateLookaheadMs = 50.0f;
@@ -193,6 +288,11 @@ struct Pipeline
     GateReleaseLink gateReleaseLink;
     SpectralDenoiser denoiser;
     AutoEq eq;
+    DynamicEq dynamicEq;
+    SpeechEffects speech;
+    PitchCorrector pitch;
+    VoiceFx fx;
+    GainRider rider;
     Compressor compressor;
     DeEsser deEsser;
     RoomReverb reverb;
@@ -214,6 +314,11 @@ struct Pipeline
         gateReleaseLink.prepare (maxBlockSize);
         denoiser.prepare (sr);
         eq.prepare (sr, chans);
+        dynamicEq.prepare (sr, chans);
+        speech.prepare (sr);
+        pitch.prepare (sr);
+        fx.prepare (sr);
+        rider.prepare (sr);
         compressor.prepare (sr);
         deEsser.prepare (sr, chans);
         reverb.prepare (sr);
@@ -238,6 +343,11 @@ struct Pipeline
         gateReleaseLink.reset();
         denoiser.reset();
         eq.reset();
+        dynamicEq.reset();
+        speech.reset();
+        pitch.reset();
+        fx.reset();
+        rider.reset();
         compressor.reset();
         deEsser.reset();
         reverb.reset();
@@ -249,7 +359,7 @@ struct Pipeline
 
     int getLatencySamples (const ChainParams& p) const noexcept
     {
-        return chainLatencySamples (sr, p.gateLookaheadMs);
+        return chainLatencySamples (sr, p.gateLookaheadMs, p.pitchEnabled);
     }
 
     void process (juce::AudioBuffer<float>& buffer, int numSamples, const ChainParams& input)
@@ -279,25 +389,15 @@ struct Pipeline
         const auto* gateClosing = gateReleaseLink.processGate (gate, buffer, numSamples,
                                                                p.gateEnabled && p.gateRangeDb > 0.0f);
 
-        denoiser.setParams (p.nrEnabled, p.nrStrength);
+        denoiser.setParams (p.nrEnabled, p.nrStrength, p.noiseMode);
         denoiser.process (buffer, numSamples);
+        speech.process (buffer, numSamples, p.speech);
 
-        AutoEq::Settings eqs;
-        eqs.enabled = p.eqEnabled;
-        eqs.hpfHz = p.hpfHz;
-        eqs.freq = p.eqFreq;
-        eqs.gain = p.eqGain;
-        eqs.q = p.eqQ;
-        eqs.extra = p.extraEq;
-        eq.process (buffer, numSamples, eqs);
-
-        compressor.setParams (p.compEnabled, p.compThresholdDb, p.compRatio,
-                              p.compAttackMs, p.compReleaseMs, p.compMakeupDb, p.compKneeDb, p.compMaxReductionDb);
-        compressor.process (buffer, numSamples, nullptr, gateClosing);
-
-        deEsser.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb,
-                           p.deessRatio, p.deessMaxReductionDb);
-        deEsser.process (buffer, numSamples);
+        processOrderedVoice (buffer, numSamples, p, eq, dynamicEq, compressor, deEsser, gateClosing);
+        rider.process (buffer, numSamples, p.riderEnabled, p.riderTarget, p.riderRange,
+                       p.riderResponse, p.riderFloor);
+        pitch.process (buffer, numSamples, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale);
+        fx.process (buffer, numSamples, p.fxEnabled ? p.fxMode : 0, p.fxAmount);
 
         outGain.setTargetValue (dbToGain (p.outputGainDb));
         for (int n = 0; n < numSamples; ++n)

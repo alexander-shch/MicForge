@@ -9,6 +9,7 @@
 #include "PluginProcessor.h"
 #include "WindowsTray.h"
 #include "StandaloneRouting.h"
+#include "MicProfiles.h"
 #include "WindowsDefaultMic.h"
 #include "StandaloneMonitorControl.h"
 #include "Parameters.h"
@@ -514,7 +515,7 @@ private:
     juce::AudioDeviceManager manager;
 };
 
-class TurdPolishDesktopApp final : public juce::JUCEApplication, private juce::Timer
+class TurdPolishDesktopApp final : public juce::JUCEApplication, private juce::Timer, private juce::ChangeListener
 {
 public:
     const juce::String getApplicationName() override { return "TurdPolish"; }
@@ -572,6 +573,11 @@ public:
         tray->toggleSuperstar = [this] { toggleSuperstarMode(); };
         if (! smokeTest) tray->initialiseShortcuts (settings);
         attachProcessorHandlers();
+        if (! smokeTest)
+        {
+            window->getDeviceManager().addChangeListener (this);
+            syncMicProfile();
+        }
         if (maintainVirtualRoute) startTimer (3000);
 
         if ((! arguments.contains ("--background") || ! tray->isAvailable()) && ! smokeTest) showWindow();
@@ -602,6 +608,11 @@ public:
     void shutdown() override
     {
         stopTimer();
+        if (window != nullptr)
+        {
+            window->getDeviceManager().removeChangeListener (this);
+            if (autoProfilesEnabled()) saveMicProfile (activeProfileMic);
+        }
         if (processor != nullptr)
         {
             processor->setLocalMonitorHandler ({});
@@ -978,6 +989,64 @@ private:
         appProperties.saveIfNeeded();
     }
 
+    bool autoProfilesEnabled()
+    {
+        auto* settings = appProperties.getUserSettings();
+        return settings != nullptr && settings->getBoolValue ("autoMicProfiles", false);
+    }
+
+    juce::String currentProfileMic() const
+    {
+        if (window == nullptr) return {};
+        const auto name = window->getDeviceManager().getAudioDeviceSetup().inputDeviceName;
+        return turdpolish::routing::isMicrophoneCandidate (name) ? name : juce::String();
+    }
+
+    bool saveMicProfile (const juce::String& mic)
+    {
+        auto* settings = appProperties.getUserSettings();
+        auto* p = window != nullptr ? dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor()) : nullptr;
+        if (settings == nullptr || p == nullptr || mic.isEmpty()) return false;
+        auto xml = p->createPresetXml();
+        const bool ok = xml != nullptr && turdpolish::MicProfiles (*settings).save (mic, *xml);
+        if (ok) appProperties.saveIfNeeded();
+        return ok;
+    }
+
+    bool loadMicProfile (const juce::String& mic)
+    {
+        auto* settings = appProperties.getUserSettings();
+        auto* p = window != nullptr ? dynamic_cast<TurdPolishAudioProcessor*> (window->getAudioProcessor()) : nullptr;
+        if (settings == nullptr || p == nullptr) return false;
+        auto xml = turdpolish::MicProfiles (*settings).load (mic);
+        if (xml == nullptr) return false;
+        auto& state = p->getAPVTS();
+        const float monitor = state.getRawParameterValue (turdpolish::pid::monitorEnabled)->load();
+        const float before = state.getRawParameterValue (turdpolish::pid::compareDry)->load();
+        juce::String error;
+        if (! p->restorePresetXml (*xml, error)) return false;
+        // Switching devices must never change the user's live mute or A/B selection.
+        for (auto pair : { std::pair { turdpolish::pid::monitorEnabled, monitor },
+                           std::pair { turdpolish::pid::compareDry, before } })
+            if (auto* param = state.getParameter (pair.first))
+                param->setValueNotifyingHost (param->convertTo0to1 (pair.second));
+        return true;
+    }
+
+    void syncMicProfile()
+    {
+        const auto mic = currentProfileMic();
+        if (mic.isEmpty() || mic == activeProfileMic) return;
+        if (autoProfilesEnabled())
+        {
+            if (activeProfileMic.isNotEmpty()) saveMicProfile (activeProfileMic);
+            loadMicProfile (mic);
+        }
+        activeProfileMic = mic;
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { syncMicProfile(); }
+
     void timerCallback() override
     {
         if (! maintainVirtualRoute || window == nullptr) { stopTimer(); return; }
@@ -1116,6 +1185,13 @@ private:
         const bool restoreDefault = settings != nullptr && settings->getBoolValue ("restoreWindowsDefaultMic", true);
         menu.addSeparator();
         menu.addItem (4, "Use VB-CABLE as Windows default microphone", true, restoreDefault);
+        juce::PopupMenu profiles;
+        const auto mic = currentProfileMic();
+        profiles.addItem (5, "Save current microphone profile", mic.isNotEmpty());
+        profiles.addItem (6, "Load current microphone profile", mic.isNotEmpty());
+        profiles.addItem (7, "Auto restore on microphone change", true, autoProfilesEnabled());
+        profiles.addItem (8, "Remove current microphone profile", mic.isNotEmpty());
+        menu.addSubMenu ("Microphone profiles", profiles);
         menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, restoreDefault] (int choice)
         {
             if (choice == 1)
@@ -1126,6 +1202,26 @@ private:
             }
             if (choice == 2) juce::URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser();
             if (choice == 3) showAudioSettings();
+            if (choice == 5 || choice == 6)
+            {
+                const bool ok = choice == 5 ? saveMicProfile (currentProfileMic()) : loadMicProfile (currentProfileMic());
+                if (tray != nullptr) tray->showInfoBubble ("TurdPolish", ok
+                    ? (choice == 5 ? "Microphone profile saved." : "Microphone profile loaded.")
+                    : "No microphone profile could be saved or loaded.");
+            }
+            if (choice == 7)
+            {
+                if (auto* userSettings = appProperties.getUserSettings())
+                    userSettings->setValue ("autoMicProfiles", ! autoProfilesEnabled());
+                activeProfileMic = currentProfileMic();
+                appProperties.saveIfNeeded();
+            }
+            if (choice == 8)
+            {
+                if (auto* userSettings = appProperties.getUserSettings())
+                    turdpolish::MicProfiles (*userSettings).remove (currentProfileMic());
+                appProperties.saveIfNeeded();
+            }
             if (choice == 4)
             {
                 if (auto* userSettings = appProperties.getUserSettings())
@@ -1150,7 +1246,7 @@ private:
     double defaultRepairUntil = 0.0, nextRouteAttempt = 0.0;
     turdpolish::windows_audio::DefaultMicResult lastDefaultResult = turdpolish::windows_audio::DefaultMicResult::unavailable;
     MicSetup micSetup = MicSetup::ready;
-    juce::String preferredMic;
+    juce::String preferredMic, activeProfileMic;
     juce::StringArray microphoneChoices;
     StandaloneMonitorControl* processor = nullptr;
     std::unique_ptr<CableLocalMonitor> localMonitor;
