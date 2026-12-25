@@ -24,6 +24,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_subdirectory(third_party/JUCE)
 
+set_source_files_properties(Source/PluginEditor.cpp PROPERTIES
+    COMPILE_DEFINITIONS "TURDPOLISH_BUILD_VERSION=\"${PROJECT_VERSION}\"")
+
 juce_add_plugin(TurdPolish
     COMPANY_NAME "AfterHoursAudio"
     PRODUCT_NAME "TurdPolish"
