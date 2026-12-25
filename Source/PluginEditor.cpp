@@ -26,6 +26,7 @@ const juce::Colour superstarAccent (0xFFFF750B), superstarBackground (0xFF0B0A09
 
 juce::Rectangle<int> superstarCardBounds (juce::Rectangle<int> area)
 {
+    area = area.withTrimmedBottom (135);
     return area.withSizeKeepingCentre (std::min (536, area.getWidth() - 48), 400);
 }
 
@@ -109,6 +110,27 @@ juce::StringArray choiceLabels (const char* id)
     return {};
 }
 
+// Only an explicit menu choice changes the effect's enable parameter. Host state
+// updates can still update the combo without changing another parameter.
+class FxChoiceBox final : public juce::ComboBox
+{
+public:
+    std::function<void (int)> onChoice;
+    void showPopup() override
+    {
+        juce::PopupMenu menu;
+        for (int i = 0; i < getNumItems(); ++i)
+            menu.addItem (getItemId (i), getItemText (i), true, getSelectedItemIndex() == i);
+        juce::Component::SafePointer<FxChoiceBox> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int id)
+        {
+            if (safe == nullptr || id == 0) return;
+            safe->setSelectedId (id, juce::sendNotificationSync);
+            if (safe->onChoice) safe->onChoice (id);
+        });
+    }
+};
+
 const char* enableParamForGroup (const juce::String& g)
 {
     if (g == "Gate") return pid::gateEnabled;
@@ -134,9 +156,9 @@ juce::String descriptionForGroup (const juce::String& g)
     if (g == "Gate")
         return "Reduce background noise between phrases. Adjust the opening and closing response to keep speech natural.";
     if (g == "Denoise")
-        return "Choose a noise mode to weight the captured spectral profile. Spectral noise reduction driven by the noise profile captured during calibration. Raise Amount for a quieter background, lower it if speech sounds watery.";
+        return "Denoise estimates background noise automatically. Calibration can provide a recorded noise profile. Raise Amount for a quieter background, or lower it if speech sounds watery.";
     if (g == "EQ")
-        return "High-pass filter and four peaking bands. Calibration proposes broad tone corrections from your voice spectrum; every value stays editable.";
+        return "High-pass filter and four peaking bands. Adjust the tone directly or use calibration to suggest settings.";
     if (g == "Plosive Filter") return "Reduces low-frequency bursts from P and B sounds. Increase Amount for stronger protection.";
     if (g == "De-Click") return "Suppresses isolated sample spikes. Higher sensitivity can affect bright consonants.";
     if (g == "Clarity") return "Adds a gentle presence boost for speech intelligibility.";
@@ -148,9 +170,9 @@ juce::String descriptionForGroup (const juce::String& g)
     if (g == "Gain Rider")
         return "Slowly adjusts speech level toward Target. Noise floor prevents boosting quiet background sound. Max gain limits both boost and cut.";
     if (g == "Compressor")
-        return "Evens out level differences so quiet words stay audible. Calibration sets threshold, ratio and makeup from the dynamics of your captured speech.";
+        return "Evens out level differences so quiet words stay audible. Adjust threshold, ratio and makeup directly or use calibration for a starting point.";
     if (g == "De-Esser")
-        return "Dynamic attenuation above the chosen frequency. Calibration sets the band, ratio and maximum reduction from the sibilance in your recording.";
+        return "Dynamic attenuation above the chosen frequency. Adjust the frequency, threshold and maximum reduction directly.";
     if (g == "Reverb")
         return "Adds a short, soft room sound. Start at 5% Dry/Wet and raise Size for a slightly longer decay.";
     if (g == "Limiter")
@@ -1845,119 +1867,196 @@ void MeterCard::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-ChainCard::ChainCard (TurdPolishAudioProcessor& p)
-    : proc (p)
+ChainCard::ChainCard (TurdPolishAudioProcessor& p, bool effects)
+    : proc (p), effectsOnly (effects)
 {
+    refreshEnabledStates();
+    setTooltip ("Select a processor to edit it. Use the arrows to move it within its group.");
 }
 
 void ChainCard::setSelected (int index)
 {
-    if (selected != index)
-    {
-        selected = index;
-        repaint();
-    }
+    if (selected != index) { selected = index; repaint(); }
 }
 
 void ChainCard::refreshEnabledStates()
 {
     bool changed = false;
-    for (int i = 0; i < numEffects; ++i)
+    const auto p = proc.getDisplayedChainParams();
+    const auto order = resolveModuleOrder (p.modulePositions, p.chainOrder);
+    if (order != orderCache) { orderCache = order; changed = true; }
+    for (int i = 0; i < moduleCount; ++i)
     {
-        const auto* id = enableParamForGroup (chainGroups[i]);
-        const bool on = proc.getAPVTS().getRawParameterValue (id)->load() > 0.5f;
-        if (on != enabledCache[(size_t) i])
-        {
-            enabledCache[(size_t) i] = on;
-            changed = true;
-        }
+        const auto* value = proc.getAPVTS().getRawParameterValue (moduleEnabledId (i));
+        const bool on = value != nullptr && value->load() > .5f;
+        if (enabledCache[(size_t) i] != on) { enabledCache[(size_t) i] = on; changed = true; }
     }
     if (changed) repaint();
 }
 
-int ChainCard::displayedIndex (int row) const
+int ChainCard::rowHeight() const
 {
-    // Keep the dynamic bell next to its EQ block as the three blocks move.
-    constexpr int orders[6][4] { {6,7,8,9}, {6,7,9,8}, {8,6,7,9},
-                                  {8,9,6,7}, {9,6,7,8}, {9,8,6,7} };
-    if (row < 6 || row > 9) return row;
-    const int order = juce::jlimit (0, 5, proc.getDisplayedChainParams().chainOrder);
-    return orders[order][row - 6];
+    int count = effectsOnly ? 0 : 1;
+    for (int i = 0; i < moduleCount; ++i)
+        if ((moduleGroup (i) == 3) == effectsOnly && (enabledCache[(size_t) i] || i == (int) Module::limiter)) ++count;
+    int headings = 0;
+    if (! effectsOnly)
+        for (int group = 0; group < 5; ++group) if (groupVisible (group)) ++headings;
+    return juce::jlimit (22, 32, (getHeight() - 42 - headings * 20 - 8) / std::max (1, count));
 }
 
-juce::Rectangle<int> ChainCard::rowBounds (int index) const
+bool ChainCard::groupVisible (int group) const
 {
-    const int rowH = std::max (26, (getHeight() - 38 - 22) / (numEffects + 1));
-    const bool global = index == numEffects;
-    return { 10, 38 + index * rowH + (global ? 10 : 0), getWidth() - 20, rowH - 4 };
+    if ((group == 3) != effectsOnly) return false;
+    for (int id = 0; id < moduleCount; ++id)
+        if (moduleGroup (id) == group && (enabledCache[(size_t) id] || id == (int) Module::limiter)) return true;
+    return false;
+}
+
+juce::Rectangle<int> ChainCard::rowBounds (int module) const
+{
+    int y = 40;
+    const int h = rowHeight();
+    for (int group = 0; group < 5; ++group)
+    {
+        if (! groupVisible (group)) continue;
+        if (! effectsOnly) y += 20;
+        for (int id : orderCache)
+        {
+            if (moduleGroup (id) != group || (! enabledCache[(size_t) id] && id != (int) Module::limiter)) continue;
+            if (id == module) return { 9, y, getWidth() - 18, h - 2 };
+            y += h;
+        }
+    }
+    if (! effectsOnly && module == moduleCount) return { 9, y + 5, getWidth() - 18, h - 2 };
+    return {};
+}
+
+void ChainCard::setParameter (const char* id, float value)
+{
+    if (auto* p = proc.getAPVTS().getParameter (id))
+    {
+        const float normalized = p->convertTo0to1 (value);
+        if (std::abs (p->getValue() - normalized) < .00001f) return;
+        p->beginChangeGesture(); p->setValueNotifyingHost (normalized); p->endChangeGesture();
+    }
+}
+
+void ChainCard::moveModule (int module, int direction)
+{
+    if (module < 0 || module >= moduleCount || module == (int) Module::limiter) return;
+    auto next = orderCache;
+    int at = 0;
+    while (at < moduleCount && next[(size_t) at] != module) ++at;
+    for (int j = at + direction; j >= 0 && j < moduleCount; j += direction)
+    {
+        const int other = next[(size_t) j];
+        if (moduleGroup (other) != moduleGroup (module)) break;
+        if (! enabledCache[(size_t) other]) continue;
+        std::swap (next[(size_t) at], next[(size_t) j]);
+        setParameter (pid::chainOrder, 0);
+        for (int pos = 0; pos < moduleCount; ++pos)
+            setParameter (modulePositionIds[(size_t) next[(size_t) pos]], (float) pos);
+        refreshEnabledStates();
+        return;
+    }
+}
+
+void ChainCard::showAddMenu()
+{
+    juce::PopupMenu menu;
+    for (int group = 0; group < 4; ++group)
+    {
+        if ((group == 3) != effectsOnly) continue;
+        bool heading = false;
+        for (int id = 0; id < moduleCount; ++id)
+        {
+            if (moduleGroup (id) != group || enabledCache[(size_t) id]) continue;
+            if (! heading) { menu.addSectionHeader (moduleGroupNames[(size_t) group]); heading = true; }
+            menu.addItem (id + 1, moduleNames[(size_t) id]);
+        }
+    }
+    if (menu.getNumItems() == 0) return;
+    juce::Component::SafePointer<ChainCard> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int result)
+    {
+        if (safe == nullptr || result <= 0 || result > moduleCount) return;
+        const int id = result - 1;
+        if (id == (int) Module::voiceFx && safe->proc.getAPVTS().getRawParameterValue (pid::fxMode)->load() < .5f)
+            safe->setParameter (pid::fxMode, 1);
+        safe->setParameter (moduleEnabledId (id), 1);
+        safe->refreshEnabledStates();
+        if (safe->onSelect) safe->onSelect (id);
+    });
 }
 
 void ChainCard::mouseDown (const juce::MouseEvent& e)
 {
-    for (int i = 0; i <= numEffects; ++i)
+    if (e.y < 38 && e.x >= getWidth() - 40) { showAddMenu(); return; }
+    for (int id = 0; id <= moduleCount; ++id)
     {
-        if (rowBounds (i).contains (e.getPosition()))
+        const auto r = rowBounds (id);
+        if (r.isEmpty() || ! r.contains (e.getPosition())) continue;
+        if (id < moduleCount && id != (int) Module::limiter && e.x >= r.getRight() - 42)
         {
-            selected = displayedIndex (i);
-            repaint();
-            if (onSelect) onSelect (i);
-            break;
+            moveModule (id, e.x < r.getRight() - 21 ? -1 : 1);
+            return;
         }
+        setSelected (id);
+        if (onSelect) onSelect (id);
+        return;
     }
 }
 
 void ChainCard::paint (juce::Graphics& g)
 {
     CardComponent::paint (g);
-
-    g.setFont (capsFont (10.0f));
-    g.setColour (kTextDim);
-    g.drawText ("PROCESSING CHAIN", 16, 14, getWidth() - 32, 16, juce::Justification::centredLeft, false);
-
-    // divider above Global
+    g.setFont (capsFont (10.0f)); g.setColour (kTextDim);
+    g.drawText (effectsOnly ? "EFFECTS" : "PROCESSING CHAIN", 15, 11, getWidth() - 58, 20,
+                juce::Justification::centredLeft, false);
+    const auto add = juce::Rectangle<int> (getWidth() - 37, 8, 27, 24);
+    g.setColour (kInset); g.fillRoundedRectangle (add.toFloat(), 6);
+    g.setColour (kAccent); g.setFont (uiFont (17, true));
+    g.drawText ("+", add, juce::Justification::centred, false);
+    int y = 40;
+    for (int group = 0; group < 5; ++group)
     {
-        const int divY = rowBounds (numEffects).getY() - 6;
-        g.setColour (kCardBorder);
-        g.fillRect (16, divY, getWidth() - 32, 1);
-    }
-
-    for (int i = 0; i <= numEffects; ++i)
-    {
-        const auto r = rowBounds (i);
-        const int module = displayedIndex (i);
-        const bool sel = (module == selected);
-        const bool isGlobal = (i == numEffects);
-        const bool moduleOn = isGlobal || enabledCache[(size_t) module];
-
-        if (sel)
+        if (! groupVisible (group)) continue;
+        if (! effectsOnly)
         {
-            g.setColour (kAccentFill);
-            g.fillRoundedRectangle (r.toFloat(), r.getHeight() * 0.5f);
-            g.setColour (kAccentDeep);
-            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
-        }
-
-        const int cy = r.getCentreY();
-
-        if (isGlobal)
-        {
-            drawGear (g, (float) r.getX() + 22.0f, (float) cy, 7.0f, sel ? kAccent : kTextMuted);
-        }
-        else
-        {
-            g.setFont (uiFont (10.5f, true, 0.08f));
-            g.setColour (sel ? kAccent : kTextMuted);
-            g.drawText (juce::String (i + 1).paddedLeft ('0', 2), r.getX() + 12, r.getY(), 26, r.getHeight(),
+            g.setColour (kTextDim); g.setFont (capsFont (9));
+            g.drawText (moduleGroupNames[(size_t) group], 16, y, getWidth() - 32, 18,
                         juce::Justification::centredLeft, false);
+            y += 20;
         }
-
-        g.setFont (uiFont (13.0f, sel));
-        g.setColour (sel ? kText : kTextSoft);
-        g.drawText (chainGroups[module], r.getX() + 40, r.getY(), r.getWidth() - 62, r.getHeight(),
-                    juce::Justification::centredLeft, false);
-
-        g.setColour (moduleOn ? kAccent : kTextMuted);
-        g.fillEllipse ((float) r.getRight() - 20.0f, (float) cy - 3.0f, 6.0f, 6.0f);
+        for (int id : orderCache)
+        {
+            if (moduleGroup (id) != group || (! enabledCache[(size_t) id] && id != (int) Module::limiter)) continue;
+            const auto r = rowBounds (id);
+            if (selected == id) { g.setColour (kAccentFill); g.fillRoundedRectangle (r.toFloat(), 7); }
+            g.setColour (selected == id ? kText : kTextSoft); g.setFont (uiFont (12.5f, selected == id));
+            g.drawText (moduleNames[(size_t) id], r.getX() + 8, r.getY(), r.getWidth() - 50, r.getHeight(),
+                        juce::Justification::centredLeft, false);
+            if (id != (int) Module::limiter)
+            {
+                g.setColour (kTextDim); g.setFont (uiFont (13, true));
+                g.drawText (juce::String::charToString (0x2191), r.getRight() - 42, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
+                g.drawText (juce::String::charToString (0x2193), r.getRight() - 21, r.getY(), 20, r.getHeight(), juce::Justification::centred, false);
+            }
+            y += rowHeight();
+        }
+    }
+    if (effectsOnly && ! groupVisible (3))
+    {
+        g.setColour (kTextMuted); g.setFont (uiFont (11.5f));
+        g.drawText ("Use + to add an effect", 16, 40, getWidth() - 32, 25, juce::Justification::centredLeft, false);
+    }
+    if (! effectsOnly)
+    {
+        const auto r = rowBounds (moduleCount);
+        if (selected == moduleCount) { g.setColour (kAccentFill); g.fillRoundedRectangle (r.toFloat(), 7); }
+        g.setColour (kTextSoft); g.setFont (uiFont (12.5f, selected == moduleCount));
+        g.drawText ("Global", r.getX() + 8, r.getY(), r.getWidth() - 16, r.getHeight(), juce::Justification::centredLeft, false);
     }
 }
 
@@ -2498,6 +2597,13 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         addAndMakeVisible (enableButton);
         enableAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
             proc.getAPVTS(), enableParamId, enableButton);
+        if (group == "Voice FX")
+            enableButton.onClick = [&proc, this]
+            {
+                if (enableButton.getToggleState() && proc.getAPVTS().getRawParameterValue (pid::fxMode)->load() < .5f)
+                    if (auto* mode = proc.getAPVTS().getParameter (pid::fxMode))
+                        mode->setValueNotifyingHost (mode->convertTo0to1 (1));
+            };
     }
 
     if (group == "EQ")
@@ -2515,6 +2621,7 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
     for (const auto& pi : getParamTable())
     {
         if (group != pi.group) continue;
+        if (pi.id == pid::chainOrder) continue; // Legacy host automation remains supported.
         auto c = std::make_unique<Control>();
 
         c->label.setText (pi.name, juce::dontSendNotification);
@@ -2526,7 +2633,21 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         const auto choices = choiceLabels (pi.id);
         if (! choices.isEmpty())
         {
-            c->choice = std::make_unique<juce::ComboBox>();
+            if (juce::String (pi.id) == pid::fxMode)
+            {
+                auto fxChoice = std::make_unique<FxChoiceBox>();
+                fxChoice->onChoice = [&proc] (int id)
+                {
+                    if (auto* enabled = proc.getAPVTS().getParameter (pid::fxEnabled))
+                    {
+                        enabled->beginChangeGesture();
+                        enabled->setValueNotifyingHost (id > 1 ? 1.0f : 0.0f);
+                        enabled->endChangeGesture();
+                    }
+                };
+                c->choice = std::move (fxChoice);
+            }
+            else c->choice = std::make_unique<juce::ComboBox>();
             c->choice->addItemList (choices, 1);
             addAndMakeVisible (*c->choice);
             c->choiceAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, pi.id, *c->choice);
@@ -3139,6 +3260,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
       analyzer (p),
       sessionBar (p),
       chain (p),
+      effectsChain (p, true),
       calModal (p)
 {
     updateCheckTarget->editor = this;
@@ -3336,6 +3458,16 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     meters.onReset = [this] { processor.resetLoudness(); };
     consolePage.addAndMakeVisible (chain);
     chain.onSelect = [this] (int index) { selectModule (index); };
+    consolePage.addChildComponent (effectsChain);
+    effectsChain.onSelect = [this] (int index)
+    {
+        if (! showingSuperstar) { selectModule (index); return; }
+        if (index < 0 || index >= moduleCount) return;
+        const auto* name = moduleNames[(size_t) index];
+        auto panel = std::make_unique<ModulePanel> (processor, name, descriptionForGroup (name));
+        panel->setSize (500, panel->getMinimumHeight());
+        juce::CallOutBox::launchAsynchronously (std::move (panel), effectsChain.getScreenBounds(), nullptr);
+    };
     consolePage.addAndMakeVisible (footer);
 
     for (auto* g : chainGroups)
@@ -3345,6 +3477,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
         modules.push_back (std::move (panel));
     }
     chain.setSelected (selectedModule);
+    effectsChain.setSelected (selectedModule);
     updatePanelVisibility();
 
     if (p.supportsSuperstar())
@@ -3380,7 +3513,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
         superstarMix.setColour (juce::Slider::textBoxTextColourId, superstarText);
         superstarMix.setColour (juce::Slider::textBoxBackgroundColourId, superstarBackground);
         superstarMix.setColour (juce::Slider::textBoxOutlineColourId, superstarBorder);
-        superstarMix.setTooltip ("Blend your calibrated mic with the Superstar sound.");
+        superstarMix.setTooltip ("Blend your microphone with the Superstar sound.");
         superstarMix.setValue (100.0 * p.getSuperstarMix(), juce::dontSendNotification);
         superstarMix.onValueChange = [this] { processor.setSuperstarMix ((float) superstarMix.getValue() * 0.01f); };
         addChildComponent (superstarMix);
@@ -3658,6 +3791,7 @@ void TurdPolishAudioProcessorEditor::selectModule (int index)
 {
     selectedModule = juce::jlimit (0, (int) modules.size() - 1, index);
     chain.setSelected (selectedModule);
+    effectsChain.setSelected (selectedModule);
     processingHeader.setToggleState (true, juce::dontSendNotification);
     updatePanelVisibility();
     if (getWidth() > 0) resized();
@@ -4100,8 +4234,8 @@ void TurdPolishAudioProcessorEditor::timerCallback()
                             && ! calBusy && ! referenceBusy && ! sourceBusy;
         superstarButton.setEnabled (processor.isSuperstarEnabled() || available);
         superstarButton.setTooltip (processor.canEnableSuperstar()
-            ? "Switch between the Superstar singing preset and your speaking setup."
-            : "Complete mic calibration to unlock Superstar.");
+            ? "Open Superstar and its creative effects."
+            : "Superstar is available in the standalone app.");
         if (showingSuperstar != processor.isSuperstarEnabled()) updateSuperstarView();
     }
     const bool hasTakes = processor.hasCalibrationTakesForAnalysis();
@@ -4271,6 +4405,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
                                              : (processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb()));
     meters.setState (inDb, outDb, gr, processor.getIntegratedLoudness(), processor.getTruePeak());
     chain.refreshEnabledStates();
+    effectsChain.refreshEnabledStates();
 
     // footer
     const juce::String leftText = juce::String (processor.getCurrentSampleRate() / 1000.0, 1) + " kHz" + kDot
@@ -4414,6 +4549,14 @@ void TurdPolishAudioProcessorEditor::updateSuperstarView()
     superstarButton.setToggleState (showingSuperstar, juce::dontSendNotification);
     superstarButton.setButtonText (showingSuperstar ? "Back to speaking" : "I'm a Superstar");
     superstarMix.setVisible (showingSuperstar);
+    if (showingSuperstar)
+    {
+        addAndMakeVisible (effectsChain);
+    }
+    else if (processor.supportsSuperstar())
+    {
+        effectsChain.setVisible (false);
+    }
     juce::Component& controls = showingSuperstar ? static_cast<juce::Component&> (*this) : consolePage;
     if (superstarButton.getParentComponent() != &controls)
     {
@@ -4444,6 +4587,7 @@ void TurdPolishAudioProcessorEditor::updatePanelVisibility()
     referenceUnavailable.setVisible (showAnalysis && ! referenceButton.isEnabled());
     resetButton.setVisible (showProcessing);
     chain.setVisible (showProcessing);
+    if (! processor.supportsSuperstar()) effectsChain.setVisible (showProcessing);
     for (int i = 0; i < (int) modules.size(); ++i)
         modules[(size_t) i]->setVisible (showProcessing && i == selectedModule);
 }
@@ -4510,7 +4654,7 @@ void TurdPolishAudioProcessorEditor::paint (juce::Graphics& g)
                         juce::Justification::centredLeft);
         const auto labels = bounds.withY (bounds.getBottom()).withHeight (16.0f).withTrimmedRight (82.0f);
         g.setColour (kTextDim);
-        drawCentredInk (g, uiFont (10.0f), "Calibrated mic", labels, juce::Justification::centredLeft);
+        drawCentredInk (g, uiFont (10.0f), "Original voice", labels, juce::Justification::centredLeft);
         drawCentredInk (g, uiFont (10.0f), "Full effect", labels, juce::Justification::centredRight);
 
         return;
@@ -4574,9 +4718,10 @@ void TurdPolishAudioProcessorEditor::resized()
     const bool showAnalysis = analysisHeader.getToggleState();
     const bool showProcessing = processingHeader.getToggleState() && ! modules.empty();
     const int processorHeight = showProcessing ? modules[(size_t) selectedModule]->getMinimumHeight() : 0;
+    const int effectsHeight = showProcessing && ! processor.supportsSuperstar() ? 130 : 0;
     const int minimumHeight = headerHeight + meterHeight + sessionHeight + 2 * sectionHeight + 4 * gap
                             + (hasBanner ? bannerHeight + gap : 0)
-                            + (showAnalysis ? analyzerHeight + gap : 0) + processorHeight
+                            + (showAnalysis ? analyzerHeight + gap : 0) + processorHeight + (effectsHeight ? effectsHeight + gap : 0)
                             + bottomPadding + footerHeight;
     const int pageHeight = juce::jmax (minimumHeight, window.getHeight());
 
@@ -4605,6 +4750,7 @@ void TurdPolishAudioProcessorEditor::resized()
         const auto card = superstarCardBounds (window);
         superstarMix.setBounds (card.reduced (48, 0).withY (card.getY() + 310).withHeight (38));
         superstarButton.setBounds (card.getCentreX() - 106, card.getBottom() + 18, 212, 43);
+        effectsChain.setBounds (card.getX(), card.getBottom() + 68, card.getWidth(), 120);
         return;
     }
 
@@ -4657,6 +4803,11 @@ void TurdPolishAudioProcessorEditor::resized()
         processors.removeFromLeft (12);
         for (auto& m : modules)
             m->setBounds (processors);
+        if (effectsHeight)
+        {
+            area.removeFromTop (gap);
+            effectsChain.setBounds (area.removeFromTop (effectsHeight));
+        }
     }
     processingHeader.setBounds (processingRow);
 }

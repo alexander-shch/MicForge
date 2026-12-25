@@ -413,7 +413,7 @@ private:
     turdpolish::AutoEq eq;
     turdpolish::DynamicEq dynamicEq;
     turdpolish::GainRider rider;
-    turdpolish::SpeechEffects speechEffects;
+    std::array<turdpolish::SpeechEffects, 4> speechEffects, matchedSpeechEffects;
     turdpolish::LoudnessMeter loudness;
     turdpolish::ActivityHistory activity;
     turdpolish::PitchCorrector pitch;

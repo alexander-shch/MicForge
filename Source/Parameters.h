@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
+#include "ModuleOrder.h"
 
 namespace turdpolish
 {
@@ -80,6 +81,15 @@ inline constexpr const char* fxMode = "fxMode";
 inline constexpr const char* fxAmount = "fxAmount";
 inline constexpr const char* chainOrder = "chainOrder";
 } // namespace pid
+
+inline const char* moduleEnabledId (int index) noexcept
+{
+    constexpr const char* ids[moduleCount] { pid::gateEnabled, pid::nrEnabled, pid::plosiveEnabled,
+        pid::clickEnabled, pid::clarityEnabled, pid::echoEnabled, pid::eqEnabled, pid::dynamicEqEnabled,
+        pid::compEnabled, pid::deessEnabled, pid::riderEnabled, pid::pitchEnabled, pid::fxEnabled,
+        pid::reverbEnabled, pid::limiterEnabled };
+    return index >= 0 && index < moduleCount ? ids[index] : nullptr;
+}
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
@@ -268,6 +278,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             || info.id == pid::fxAmount || info.id == pid::chainOrder)
             addFloat (info.id, info.name, info.min, info.max, info.def, info.step, info.unit);
 
+    // Keep existing host parameter indices stable when adding movable modules.
+    for (int i = 0; i < moduleCount; ++i)
+        addFloat (modulePositionIds[(size_t) i], (juce::String (moduleNames[(size_t) i]) + " Position").toRawUTF8(),
+                  0, moduleCount - 1, (float) defaultModulePositions[(size_t) i], 1, "");
     return { params.begin(), params.end() };
 }
 

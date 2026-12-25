@@ -687,6 +687,44 @@ static int testNewVoiceTools()
     return failures;
 }
 
+static int testUncalibratedDenoiseAndRadio()
+{
+    constexpr double sr = 48000;
+    constexpr int n = 48000 * 3;
+    auto radioLevel = [sr] (float hz)
+    {
+        juce::AudioBuffer<float> b (1, 12000);
+        for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, sine (sr, i, hz, .15f));
+        VoiceFx fx; fx.prepare (sr); fx.process (b, b.getNumSamples(), 1, 1);
+        double sum = 0;
+        for (int i = 4000; i < b.getNumSamples(); ++i) sum += (double) b.getSample (0, i) * b.getSample (0, i);
+        return std::sqrt (sum / (b.getNumSamples() - 4000));
+    };
+    const auto low = radioLevel (100), mid = radioLevel (1000), high = radioLevel (9000);
+    juce::AudioBuffer<float> dry (1, n), wet (1, n);
+    unsigned seed = 12091;
+    for (int i = 0; i < n; ++i)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        const float x = ((float) (seed >> 8) / 8388608.0f - 1) * .02f;
+        dry.setSample (0, i, x); wet.setSample (0, i, x);
+    }
+    SpectralDenoiser bypass, adaptive;
+    bypass.prepare (sr); adaptive.prepare (sr);
+    bypass.setParams (false, .8f); adaptive.setParams (true, .8f);
+    bypass.process (dry, n); adaptive.process (wet, n);
+    double dryEnergy = 0, wetEnergy = 0;
+    for (int i = n / 2; i < n; ++i)
+    {
+        dryEnergy += (double) dry.getSample (0, i) * dry.getSample (0, i);
+        wetEnergy += (double) wet.getSample (0, i) * wet.getSample (0, i);
+    }
+    const bool ok = mid > low * 1.8 && mid > high * 1.6 && wetEnergy < dryEnergy * .9;
+    std::printf ("RADIO/ADAPTIVE: %.3f %.3f %.3f noise ratio %.3f (%s)\n", low, mid, high,
+                 wetEnergy / dryEnergy, ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
 static int testVoiceDynamics()
 {
     constexpr double sr = 48000.0;
@@ -797,6 +835,7 @@ int main (int argc, char** argv)
     }
     int fails = 0;
     fails += testNewVoiceTools();
+    fails += testUncalibratedDenoiseAndRadio();
     fails += testVoiceDynamics();
     fails += testStandaloneRouting();
     fails += testReleaseVersions();
