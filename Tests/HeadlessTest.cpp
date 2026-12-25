@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 using namespace turdpolish;
@@ -510,6 +511,23 @@ static int testGuidedCalibration()
         check (bad.valid && bad.usedLoudTake && bad.loudTake.clipped, "clipped loud take accepted for dynamics fit");
         bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), loud.data(), (int) (0.2 * sr), sr);
         check (! bad.valid && bad.error.find ("too short") != std::string::npos, "short loud take rejected");
+        auto invalid = noise;
+        invalid[100] = std::numeric_limits<float>::quiet_NaN();
+        bad = analyzeInstructedCalibration (invalid.data(), (int) invalid.size(), speech.data(), (int) speech.size(), nullptr, 0, sr);
+        check (! bad.valid && bad.error.find ("invalid samples") != std::string::npos, "nonfinite noise rejected");
+        invalid[100] = std::numeric_limits<float>::infinity();
+        bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), invalid.data(), (int) invalid.size(), nullptr, 0, sr);
+        check (! bad.valid, "nonfinite speech rejected");
+        bad = analyzeInstructedCalibration (noise.data(), (int) noise.size(), speech.data(), (int) speech.size(), invalid.data(), (int) invalid.size(), sr);
+        check (! bad.valid, "nonfinite loud take rejected");
+        check (! analyzeCalibration (invalid.data(), (int) invalid.size(), sr).valid, "legacy nonfinite take rejected");
+        check (! analyzeCalibration (noise.data(), (int) noise.size(), 0).valid, "legacy invalid sample rate rejected");
+        auto offsetNoise = noise;
+        for (auto& sample : offsetNoise) sample += .15f;
+        offsetNoise[100] = .99f;
+        bad = analyzeInstructedCalibration (offsetNoise.data(), (int) offsetNoise.size(), speech.data(), (int) speech.size(), nullptr, 0, sr);
+        check (bad.valid && bad.noiseTake.clipped && bad.noiseTake.peakDb > -.2f,
+               "clipping measured before DC removal");
     }
 
     // ---- without the loud take (skipped): heuristic dynamics fallback ----

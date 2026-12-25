@@ -101,11 +101,11 @@ void drawSuperstarBackdrop (juce::Graphics& g, juce::Rectangle<float> area, floa
 
 juce::StringArray choiceLabels (const char* id)
 {
-    if (id == pid::noiseMode) return { "Balanced", "Fan", "Keyboard", "Room" };
-    if (id == pid::pitchKey) return { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    if (id == pid::pitchScale) return { "Chromatic", "Major", "Minor" };
-    if (id == pid::fxMode) return { "Off", "Radio", "Telephone", "Robot", "Cinematic" };
-    if (id == pid::chainOrder) return { "EQ > Comp > De-Esser", "EQ > De-Esser > Comp",
+    if (std::strcmp (id, pid::noiseMode) == 0) return { "Balanced", "Fan", "Keyboard", "Room" };
+    if (std::strcmp (id, pid::pitchKey) == 0) return { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    if (std::strcmp (id, pid::pitchScale) == 0) return { "Chromatic", "Major", "Minor" };
+    if (std::strcmp (id, pid::fxMode) == 0) return { "Off", "Radio", "Telephone", "Robot", "Cinematic" };
+    if (std::strcmp (id, pid::chainOrder) == 0) return { "EQ > Comp > De-Esser", "EQ > De-Esser > Comp",
         "Comp > EQ > De-Esser", "Comp > De-Esser > EQ", "De-Esser > EQ > Comp", "De-Esser > Comp > EQ" };
     return {};
 }
@@ -2647,7 +2647,7 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
     for (const auto& pi : getParamTable())
     {
         if (group != pi.group) continue;
-        if (pi.id == pid::chainOrder) continue; // Legacy host automation remains supported.
+        if (std::strcmp (pi.id, pid::chainOrder) == 0) continue; // Legacy host automation remains supported.
         auto c = std::make_unique<Control>();
 
         c->label.setText (pi.name, juce::dontSendNotification);

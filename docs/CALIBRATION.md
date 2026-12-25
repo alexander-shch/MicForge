@@ -9,7 +9,7 @@ processor memory, and can be redone independently without touching the others.
 |---|---|---|
 | 1. Room noise | 4 s / 1 s | Stay quiet with the mic where it normally sits and the **same interface gain as the speech take**. Keyboard and mouse clicks are fine; don't speak or move the mic. |
 | 2. Normal speech | Until **Done** (30 s limit) / 1 s | Read the on-screen script at your normal pace and volume, 15-30 cm from the mic. Click **Done** when you've finished. |
-| 3. Loud take (optional) | 5 s / 0.5 s | Shout, cheer or laugh at the same distance. Used **only** to fit the compressor and limiter. A clipped take (peak >= 0.985) is rejected: lower the gain and retake, or skip it. |
+| 3. Loud take (optional) | 5 s / 0.5 s | Shout, cheer or laugh at the same distance. Used **only** to fit the compressor and limiter. A clipped take is accepted with a warning. Retake or skip it if possible, keeping the gain unchanged for the other takes. |
 
 Flow:
 
@@ -66,8 +66,11 @@ noise takes only. When the loud take is skipped, `usedLoudTake` is false and dyn
 to the speech-take heuristic.
 
 Failure cases leave the previous session/calibration alone and show the reason in the analyzer:
-take too short (below its minimum), no signal detected (silent noise or speech take), clipped
-loud take, or no audio captured.
+take too short (below its minimum), no signal detected, invalid audio samples, or no audio captured.
+Clipping is measured on the raw input before DC removal and reported as a warning. Clipped audio
+cannot be repaired by calibration.
+Calibration enables the limiter and returns A/B listening to the processed signal. If settings or
+the captured takes change during analysis, the old result is discarded and calibration can be run again.
 
 ### Session built from the takes
 

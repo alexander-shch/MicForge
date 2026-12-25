@@ -87,6 +87,7 @@ void visitAutoValues (const AutoValues& av, Setter&& set)
     set (pid::deessRatio, av.deessRatio);
     set (pid::deessMaxReduction, av.deessMaxReductionDb);
 
+    set (pid::limiterEnabled, 1.0f);
     set (pid::limiterCeiling, av.limiterCeilingDb);
 }
 
@@ -121,6 +122,7 @@ ChainParams paramsWithAutoValues (ChainParams p, const AutoValues& av)
         else if (is (pid::deessThreshold)) p.deessThresholdDb = v;
         else if (is (pid::deessRatio)) p.deessRatio = v;
         else if (is (pid::deessMaxReduction)) p.deessMaxReductionDb = v;
+        else if (is (pid::limiterEnabled)) p.limiterEnabled = v > 0.5f;
         else if (is (pid::limiterCeiling)) p.limiterCeilingDb = v;
         else
         {
@@ -405,8 +407,7 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     if ((! calTakes[0].empty() || ! calTakes[1].empty() || ! calTakes[2].empty())
         && std::abs (calTakesSampleRate - sampleRate) > 0.5)
     {
-        for (auto& t : calTakes) t.clear();
-        calTakesSampleRate = 0.0;
+        clearCalibrationTakes();
     }
 
     // dry comparison ring: long enough for max gate lookahead (50 ms) + STFT + limiter
@@ -533,6 +534,7 @@ void TurdPolishAudioProcessor::handleAsyncUpdate()
 
 void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float)
 {
+    calibrationGeneration.fetch_add (1, std::memory_order_relaxed);
     referenceEpoch->fetch_add (1, std::memory_order_relaxed);
     // Host latency notifications belong on the message thread; AsyncUpdater also cancels
     // safely if the processor is destroyed before the message runs.
@@ -556,6 +558,7 @@ void TurdPolishAudioProcessor::resetToDefaults()
     referenceSnapshot.publish (nullptr);
     setReferencePlot ({});
     clearRetainedReference();
+    clearCalibrationTakes();
     sessionGeneration.fetch_add (1); // Discard any session render using the old settings.
     for (auto* parameter : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
@@ -580,6 +583,7 @@ void TurdPolishAudioProcessor::setNoiseProfile (const std::array<float, 513>& ps
 
 void TurdPolishAudioProcessor::requestCalibrationStart (CalibrationTake take, bool finishSpeechManually)
 {
+    calibrationGeneration.fetch_add (1);
     referenceEpoch->fetch_add (1);
     calPendingTake.store ((int) take);
     calPendingManualSpeech.store (finishSpeechManually);
@@ -626,7 +630,12 @@ bool TurdPolishAudioProcessor::storeCalibrationTake (CalibrationTake take, juce:
                        + juce::String (minSec, 1) + " s.");
     }
     double mean = 0.0;
-    for (int i = 0; i < n; ++i) mean += calRecordBuffer[(size_t) i];
+    for (int i = 0; i < n; ++i)
+    {
+        const float sample = calRecordBuffer[(size_t) i];
+        if (! std::isfinite (sample)) return reject ("The take contains invalid samples. Check the audio device and retake it.");
+        mean += sample;
+    }
     mean /= (double) n;
     float peak = 0.0f;
     for (int i = 0; i < n; ++i)
@@ -648,6 +657,7 @@ void TurdPolishAudioProcessor::clearCalibrationTake (CalibrationTake take)
 {
     const int index = (int) take;
     if (index < 0 || index > 2) return;
+    calibrationGeneration.fetch_add (1);
     calTakes[(size_t) index].clear();
     if (calTakes[0].empty() && calTakes[1].empty() && calTakes[2].empty())
         calTakesSampleRate = 0.0;
@@ -655,6 +665,7 @@ void TurdPolishAudioProcessor::clearCalibrationTake (CalibrationTake take)
 
 void TurdPolishAudioProcessor::clearCalibrationTakes()
 {
+    calibrationGeneration.fetch_add (1);
     for (auto& t : calTakes) t.clear();
     calTakesSampleRate = 0.0;
 }
@@ -732,6 +743,8 @@ void TurdPolishAudioProcessor::commitCalibrationResult (const CalibrationResult&
         savedSummary = juce::String();
         for (const auto& line : result.notes) savedSummary << line << "\n";
         applyAutoValues (result.values);
+        setParam (pid::compareDry, 0.0f);
+        setParam (pid::compareMatch, 0.0f);
         denoiser.setNoiseProfile (result.noisePsd);
 
         // The calibration takes double as the first A/B session: the raw noise + speech
@@ -777,7 +790,9 @@ CalibrationResult TurdPolishAudioProcessor::runCalibrationAnalysis (bool reapply
             applyEdgeFades (dry, sr);
             // Render with the auto values before they are written to the APVTS, so the first
             // session already reflects the calibrated chain.
-            const auto params = paramsWithAutoValues (ChainParams::read (apvts), result.values);
+            ChainParams base;
+            readEffectiveParams (nullptr, &base);
+            const auto params = paramsWithAutoValues (base, result.values);
             wet = renderWetOffline (dry, sr, params, true, result.noisePsd);
             applyEdgeFades (wet, sr);
             sessionReady = true;
@@ -800,17 +815,20 @@ bool TurdPolishAudioProcessor::startCalibrationAnalysis (bool reapplyReference)
     if (! hasCalibrationTakesForAnalysis())
         return false;
 
+    const auto generation = calibrationGeneration.load();
     const double sr = calTakesSampleRate;
     const auto noise = calTakes[0];
     const auto speech = calTakes[1];
     const auto loud = calTakes[2];
-    const ChainParams baseParams = ChainParams::read (apvts);
+    ChainParams baseParams;
+    readEffectiveParams (nullptr, &baseParams);
 
     // The background thread only touches its own copies and the shared job state; it never
     // dereferences the processor, so it is safe even if the plugin is destroyed meanwhile.
     auto job = analysisJob;
     job->hasResult.store (false, std::memory_order_relaxed);   // previous job is finished (running == false)
     job->reapplyReference = reapplyReference;
+    job->generation = generation;
     job->running.store (true, std::memory_order_release);
     calAnalysisReady.store (false);
 
@@ -874,6 +892,7 @@ std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::collectCalibr
     std::vector<float> dry, wet;
     double sr = 48000.0;
     bool reapply = false;
+    unsigned long long generation = 0;
     {
         const std::lock_guard<std::mutex> lock (analysisJob->mutex);
         if (! analysisJob->hasResult.exchange (false, std::memory_order_acq_rel))
@@ -883,6 +902,13 @@ std::shared_ptr<const CalibrationResult> TurdPolishAudioProcessor::collectCalibr
         wet = std::move (analysisJob->wet);
         sr = analysisJob->sampleRate;
         reapply = analysisJob->reapplyReference;
+        generation = analysisJob->generation;
+    }
+    if (generation != calibrationGeneration.load())
+    {
+        CalibrationResult discarded;
+        discarded.error = "Calibration changed while analysis was running. Please try again.";
+        return std::make_shared<CalibrationResult> (std::move (discarded));
     }
     const bool sessionReady = result.valid && ! dry.empty() && wet.size() == dry.size();
     commitCalibrationResult (result, std::move (dry), std::move (wet), sr, sessionReady, reapply);
@@ -2288,7 +2314,8 @@ void TurdPolishAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
 {
     const auto& presets = factoryPresets();
-    if (index < 0 || index >= (int) presets.size() || isCalRecording() || isSessionRecording()) return false;
+    if (index < 0 || index >= (int) presets.size() || calRequestStart.load() || isCalRecording()
+        || isAnalysisReady() || isCalibrationAnalysisRunning() || hasPendingCalibrationResult() || isSessionRecording()) return false;
     const auto& preset = presets[(size_t) index];
     auto set = [this] (const char* id, float value)
     {
@@ -2305,12 +2332,20 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
         const juce::String group (info.group);
         if (group == "EQ" || group == "Compressor" || group == "De-Esser" || group == "Dynamic EQ"
             || group == "Gain Rider" || group == "Plosive Filter" || group == "De-Click"
-            || group == "Clarity" || group == "Room Echo Reduction" || group == "Pitch Correction" || group == "Voice FX")
+            || group == "Clarity" || group == "Room Echo Reduction" || group == "Pitch Correction" || group == "Voice FX"
+            || group == "Reverb" || group == "Limiter")
             if (auto* p = apvts.getParameter (info.id)) set (info.id, p->convertFrom0to1 (p->getDefaultValue()));
     }
     for (auto* id : { pid::extraEqEnabled[0], pid::extraEqEnabled[1], pid::plosiveEnabled, pid::clickEnabled,
-                      pid::echoEnabled, pid::fxEnabled, pid::pitchEnabled, pid::riderEnabled, pid::dynamicEqEnabled }) set (id, 0);
+                      pid::echoEnabled, pid::fxEnabled, pid::pitchEnabled, pid::reverbEnabled,
+                      pid::riderEnabled, pid::dynamicEqEnabled }) set (id, 0);
+    for (int i = 0; i < 2; ++i)
+        for (auto* id : { pid::extraEqFreq[i], pid::extraEqGain[i], pid::extraEqQ[i] })
+            if (auto* p = apvts.getParameter (id)) set (id, p->convertFrom0to1 (p->getDefaultValue()));
     set (pid::eqEnabled, 1); set (pid::compEnabled, 1); set (pid::deessEnabled, 1);
+    set (pid::limiterEnabled, 1); set (pid::outputGain, 0);
+    // A/B is a listening mode. A newly selected preset should be audible immediately.
+    set (pid::compareDry, 0); set (pid::compareMatch, 0);
     set (pid::referenceBypass, 1); set (pid::chainOrder, 0);
     for (int i = 0; i < moduleCount; ++i)
         set (modulePositionIds[(size_t) i], (float) defaultModulePositions[(size_t) i]);
@@ -2321,6 +2356,7 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
     set (pid::riderRange, preset.riderRange); set (pid::dynamicEqEnabled, preset.dynamic ? 1.0f : 0.0f);
     set (pid::clarityEnabled, preset.clarity > 0 ? 1.0f : 0.0f); set (pid::clarityAmount, preset.clarity);
     set (pid::pitchEnabled, preset.pitch ? 1.0f : 0.0f); set (pid::fxMode, (float) preset.fx);
+    set (pid::fxEnabled, preset.fx > 0 ? 1.0f : 0.0f);
     return true;
 }
 
