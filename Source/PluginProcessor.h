@@ -314,7 +314,7 @@ private:
     float rawValue (const char* id) const noexcept
     {
         for (int i = 0; i < rawParameterCount; ++i)
-            if (rawParameters[i].id == id)
+            if (rawParameters[i].id == id || std::strcmp (rawParameters[i].id, id) == 0)
             {
                 const float v = rawParameters[i].value->load (std::memory_order_relaxed);
                 return std::isfinite (v) ? std::min (rawParameters[i].maximum, std::max (rawParameters[i].minimum, v))
@@ -368,11 +368,13 @@ private:
         std::vector<float> wet;
         double sampleRate = 48000.0;
         bool reapplyReference = false;
+        unsigned long long generation = 0;
     };
     void commitCalibrationResult (const turdpolish::CalibrationResult& result, std::vector<float> dry,
                                   std::vector<float> wet, double sampleRate, bool sessionReady,
                                   bool reapplyReference = false);
     std::shared_ptr<AnalysisJob> analysisJob;
+    std::atomic<unsigned long long> calibrationGeneration { 0 };
 
     // Background session re-render (parameter edits) and WAV save; shared with detached threads.
     struct SessionRefreshJob

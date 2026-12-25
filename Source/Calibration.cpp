@@ -89,6 +89,11 @@ EqBandSuggestion suggestBand (const std::array<float, kNumBands>& dev,
 CalibrationResult analyzeCalibration (const float* samples, int numSamples, double sampleRate)
 {
     CalibrationResult r;
+    if (! (sampleRate >= 16000.0 && sampleRate <= 384000.0))
+    {
+        r.error = "Unsupported sample rate.";
+        return r;
+    }
     const float sr = (float) sampleRate;
 
     if (samples == nullptr || numSamples < (int) (sr * 1.0f))
@@ -100,7 +105,11 @@ CalibrationResult analyzeCalibration (const float* samples, int numSamples, doub
     // --- copy + remove DC ---
     std::vector<float> x ((size_t) numSamples);
     double mean = 0.0;
-    for (int i = 0; i < numSamples; ++i) mean += samples[i];
+    for (int i = 0; i < numSamples; ++i)
+    {
+        if (! std::isfinite (samples[i])) { r.error = "Recording contains invalid samples."; return r; }
+        mean += samples[i];
+    }
     mean /= (double) numSamples;
     float peak = 0.0f;
     for (int i = 0; i < numSamples; ++i)
@@ -437,7 +446,9 @@ struct TakeSignal
 {
     std::vector<float> x;
     float peak = 0.0f;
+    float rawPeak = 0.0f;
     bool clipped = false;
+    bool finite = true;
 };
 
 TakeSignal prepareTake (const float* samples, int numSamples)
@@ -446,7 +457,12 @@ TakeSignal prepareTake (const float* samples, int numSamples)
     if (samples == nullptr || numSamples <= 0) return s;
     s.x.resize ((size_t) numSamples);
     double mean = 0.0;
-    for (int i = 0; i < numSamples; ++i) mean += samples[i];
+    for (int i = 0; i < numSamples; ++i)
+    {
+        if (! std::isfinite (samples[i])) { s.finite = false; return s; }
+        mean += samples[i];
+        s.rawPeak = std::max (s.rawPeak, std::abs (samples[i]));
+    }
     mean /= (double) numSamples;
     float peak = 0.0f;
     for (int i = 0; i < numSamples; ++i)
@@ -456,7 +472,7 @@ TakeSignal prepareTake (const float* samples, int numSamples)
         peak = std::max (peak, std::abs (v));
     }
     s.peak = peak;
-    s.clipped = peak >= 0.985f;
+    s.clipped = s.rawPeak >= 0.985f;
     return s;
 }
 
@@ -748,11 +764,16 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     const bool haveLoudInput = loud != nullptr && loudCount > 0;
     TakeSignal loudSig;
     if (haveLoudInput) loudSig = prepareTake (loud, loudCount);
+    if (! noiseSig.finite || ! speechSig.finite || ! loudSig.finite)
+    {
+        r.error = "A calibration take contains invalid samples. Retake it and check the audio device.";
+        return r;
+    }
 
     auto signalDb = [] (float peak) { return gainToDb (peak); };
 
     r.noiseTake.durationSec = (float) noiseCount / sr;
-    r.noiseTake.peakDb = signalDb (noiseSig.peak);
+    r.noiseTake.peakDb = signalDb (noiseSig.rawPeak);
     r.noiseTake.clipped = noiseSig.clipped;
     if (noiseSig.peak < 1.0e-5f)
     {
@@ -761,7 +782,7 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     }
 
     r.speechTake.durationSec = (float) speechCount / sr;
-    r.speechTake.peakDb = signalDb (speechSig.peak);
+    r.speechTake.peakDb = signalDb (speechSig.rawPeak);
     r.speechTake.clipped = speechSig.clipped;
     if (speechSig.peak < 1.0e-4f)
     {
@@ -772,7 +793,7 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     if (haveLoudInput)
     {
         r.loudTake.durationSec = (float) loudCount / sr;
-        r.loudTake.peakDb = signalDb (loudSig.peak);
+        r.loudTake.peakDb = signalDb (loudSig.rawPeak);
         r.loudTake.clipped = loudSig.clipped;
         if (loudSig.peak < 1.0e-4f)
         {
@@ -1204,9 +1225,9 @@ CalibrationResult analyzeInstructedCalibration (const float* noise, int noiseCou
     const auto session = buildInstructedSession (noise, noiseCount, speech, speechCount,
                                                  haveLoudInput ? loud : nullptr, haveLoudInput ? loudCount : 0, sampleRate);
     buildWaveEnvelope (session, r);
-    float sessionPeak = speechSig.peak;
-    if (haveLoudInput) sessionPeak = std::max (sessionPeak, loudSig.peak);
-    sessionPeak = std::max (sessionPeak, noiseSig.peak);
+    float sessionPeak = speechSig.rawPeak;
+    if (haveLoudInput) sessionPeak = std::max (sessionPeak, loudSig.rawPeak);
+    sessionPeak = std::max (sessionPeak, noiseSig.rawPeak);
     r.peakDb = gainToDb (sessionPeak);
 
     r.valid = true;

@@ -260,6 +260,77 @@ static int testExpandedChain()
     return failures;
 }
 
+static int testFactoryPresetConsistency()
+{
+    int failures = 0;
+    auto check = [&] (bool ok, const char* message)
+    { if (! ok) { std::printf ("FACTORY PRESET FAILED: %s\n", message); ++failures; } };
+    auto value = [] (TurdPolishAudioProcessor& p, const char* id)
+    { return p.getAPVTS().getRawParameterValue (id)->load(); };
+    for (int index = 0; index < (int) factoryPresets().size(); ++index)
+    {
+        auto clean = std::make_unique<TurdPolishAudioProcessor>();
+        auto dirty = std::make_unique<TurdPolishAudioProcessor>();
+        auto restored = std::make_unique<TurdPolishAudioProcessor>();
+        for (auto* p : dirty->getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+                ranged->setValueNotifyingHost (ranged->convertTo0to1 (ranged->convertFrom0to1 (.83f)));
+        auto& state = dirty->getAPVTS();
+        state.getParameter (pid::inputGain)->setValueNotifyingHost (state.getParameter (pid::inputGain)->convertTo0to1 (4));
+        state.getParameter (pid::gateThreshold)->setValueNotifyingHost (state.getParameter (pid::gateThreshold)->convertTo0to1 (-37));
+        std::array<float, 513> noise {}; noise.fill (.002f); dirty->setNoiseProfile (noise);
+        check (clean->applyFactoryPreset (index) && dirty->applyFactoryPreset (index), "apply");
+        check (std::abs (value (*dirty, pid::inputGain) - 4) < .01f
+               && std::abs (value (*dirty, pid::gateThreshold) + 37) < .01f, "calibration settings retained");
+        check (value (*dirty, pid::compareDry) < .5f && value (*dirty, pid::compareMatch) < .5f
+               && value (*dirty, pid::limiterEnabled) > .5f && value (*dirty, pid::reverbEnabled) < .5f
+               && value (*dirty, pid::fxEnabled) < .5f && std::abs (value (*dirty, pid::outputGain)) < .01f,
+               "old effects and listening state cleared, limiter enabled");
+        const auto& preset = factoryPresets()[(size_t) index];
+        check (std::abs (value (*dirty, pid::compThreshold) - preset.compThreshold) < .01f
+               && std::abs (value (*dirty, pid::eqGain[1]) - preset.lowMid) < .01f
+               && (value (*dirty, pid::pitchEnabled) > .5f) == preset.pitch
+               && (value (*dirty, pid::riderEnabled) > .5f) == preset.rider, "preset values applied");
+        auto xml = dirty->createPresetXml();
+        juce::String error;
+        check (xml && restored->restorePresetXml (*xml, error), "save and load");
+        const auto& a = dirty->getParameters();
+        const auto& b = restored->getParameters();
+        bool same = a.size() == b.size();
+        for (size_t i = 0; same && i < a.size(); ++i)
+            if (std::abs (a[i]->getValue() - b[i]->getValue()) >= .00001f)
+            {
+                auto* p = dynamic_cast<juce::RangedAudioParameter*> (a[i]);
+                std::printf ("PRESET roundtrip %s %.6f -> %.6f\n", p ? p->getParameterID().toRawUTF8() : "?", a[i]->getValue(), b[i]->getValue());
+                same = false;
+            }
+        check (same, "all parameters survive round trip");
+        const auto loaded = restored->createPresetXml();
+        check (xml && loaded && xml->getFirstChildElement()->getStringAttribute ("noiseProfile")
+               == loaded->getFirstChildElement()->getStringAttribute ("noiseProfile"), "noise profile survives");
+        const auto& defaults = clean->getParameters();
+        bool consistent = defaults.size() == a.size();
+        for (size_t i = 0; consistent && i < a.size(); ++i)
+        {
+            auto* p = dynamic_cast<juce::RangedAudioParameter*> (a[i]);
+            if (p == nullptr) continue;
+            const auto id = p->getParameterID();
+            bool preserved = id == pid::inputGain || id == pid::nrEnabled || id == pid::nrStrength
+                || id == pid::noiseMode || id == pid::calSeconds || id == pid::monitorEnabled
+                || id == pid::referenceAmount;
+            for (const auto& info : getParamTable())
+                if (id == info.id && juce::String (info.group) == "Gate") preserved = true;
+            if (! preserved && std::abs (p->getValue() - defaults[i]->getValue()) >= .00001f)
+            {
+                std::printf ("PRESET inconsistent %s %.6f vs %.6f\n", id.toRawUTF8(), p->getValue(), defaults[i]->getValue());
+                consistent = false;
+            }
+        }
+        check (consistent, "preset independent of previous processor settings");
+    }
+    return failures;
+}
+
 static int testGroupedOrder()
 {
     int failures = 0;
@@ -548,9 +619,11 @@ static int saveCurrentConsoleSnapshot()
 
 int main()
 {
+    std::setvbuf (stdout, nullptr, _IONBF, 0);
     juce::ScopedJuceInitialiser_GUI init;
     int fails = testVoiceDynamicsIntegration();
     fails += testExpandedChain();
+    fails += testFactoryPresetConsistency();
     fails += testGroupedOrder();
     fails += testEffectCardRemoval();
     fails += testSuperstarPitch();
@@ -649,6 +722,10 @@ int main()
 
     // Background analysis (the editor's path) without the optional loud take:
     // noise 4 s + 250 ms gap + speech 8 s = 12.25 s session.
+    // Calibration must restore output protection and audition the processed signal.
+    proc->getAPVTS().getParameter (pid::limiterEnabled)->setValueNotifyingHost (0);
+    proc->getAPVTS().getParameter (pid::compareDry)->setValueNotifyingHost (1);
+    proc->getAPVTS().getParameter (pid::compareMatch)->setValueNotifyingHost (1);
     const bool analysisStarted = proc->startCalibrationAnalysis();
     if (! analysisStarted)
     {
@@ -676,6 +753,10 @@ int main()
     std::printf ("PROC calibration valid=%d usedLoud=%d notes=%zu\n", res.valid ? 1 : 0,
                  res.usedLoudTake ? 1 : 0, res.notes.size());
     if (! res.valid) { std::printf ("FAIL: calibration invalid: %s\n", res.error.c_str()); ++fails; }
+    if (proc->getAPVTS().getRawParameterValue (pid::limiterEnabled)->load() < .5f
+        || proc->getAPVTS().getRawParameterValue (pid::compareDry)->load() > .5f
+        || proc->getAPVTS().getRawParameterValue (pid::compareMatch)->load() > .5f)
+    { std::printf ("FAIL: calibration safety and audition settings\n"); ++fails; }
     if (res.valid && (res.usedLoudTake || std::abs (res.noiseTake.durationSec - 4.0f) > 0.01f
                       || std::abs (res.speechTake.durationSec - 8.0f) > 0.01f))
     {
@@ -2078,6 +2159,14 @@ int main()
             std::printf ("FAIL: recalibration without re-apply kept a stale reference overlay\n");
             ++fails;
         }
+        // A retake or reset while the worker runs must invalidate its old result.
+        const bool started = proc->startCalibrationAnalysis (false);
+        proc->clearCalibrationTake (CalibrationTake::loud);
+        for (int ms = 0; started && proc->isCalibrationAnalysisRunning() && ms < 60000; ms += 10)
+            juce::Thread::sleep (10);
+        const auto stale = proc->collectCalibrationAnalysis();
+        if (! started || ! stale || stale->valid || stale->error.find ("changed") == std::string::npos)
+        { std::printf ("FAIL: stale calibration result was not discarded\n"); ++fails; }
     }
 
     {

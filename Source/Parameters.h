@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
+#include <cstring>
 #include "ModuleOrder.h"
 
 namespace turdpolish
@@ -253,8 +254,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
 
     addBool (pid::reverbEnabled, "Reverb Enabled", false);
     for (const auto& info : getParamTable())
-        if (info.id == pid::reverbSize || info.id == pid::reverbMix)
-            addFloat (info.id, info.id == pid::reverbSize ? "Reverb Size" : "Reverb Dry/Wet",
+        if (std::strcmp (info.id, pid::reverbSize) == 0 || std::strcmp (info.id, pid::reverbMix) == 0)
+            addFloat (info.id, std::strcmp (info.id, pid::reverbSize) == 0 ? "Reverb Size" : "Reverb Dry/Wet",
                       info.min, info.max, info.def, info.step, info.unit);
 
     // Append new host parameters to preserve existing parameter indices.
@@ -272,10 +273,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
                               std::pair { pid::fxEnabled, "Voice FX Enabled" } })
         addBool (pair.first, pair.second, false);
     for (const auto& info : getParamTable())
-        if (info.id == pid::plosiveAmount || info.id == pid::clickAmount || info.id == pid::clarityAmount
-            || info.id == pid::echoAmount || info.id == pid::noiseMode || info.id == pid::pitchStrength
-            || info.id == pid::pitchKey || info.id == pid::pitchScale || info.id == pid::fxMode
-            || info.id == pid::fxAmount || info.id == pid::chainOrder)
+        if (std::strcmp (info.id, pid::plosiveAmount) == 0 || std::strcmp (info.id, pid::clickAmount) == 0 || std::strcmp (info.id, pid::clarityAmount) == 0
+            || std::strcmp (info.id, pid::echoAmount) == 0 || std::strcmp (info.id, pid::noiseMode) == 0 || std::strcmp (info.id, pid::pitchStrength) == 0
+            || std::strcmp (info.id, pid::pitchKey) == 0 || std::strcmp (info.id, pid::pitchScale) == 0 || std::strcmp (info.id, pid::fxMode) == 0
+            || std::strcmp (info.id, pid::fxAmount) == 0 || std::strcmp (info.id, pid::chainOrder) == 0)
             addFloat (info.id, info.name, info.min, info.max, info.def, info.step, info.unit);
 
     // Keep existing host parameter indices stable when adding movable modules.
