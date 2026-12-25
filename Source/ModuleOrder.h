@@ -23,22 +23,24 @@ inline constexpr std::array<const char*, moduleCount> modulePositionIds {
     "modulePosition10", "modulePosition11", "modulePosition12", "modulePosition13", "modulePosition14"
 };
 using ModuleOrder = std::array<int, moduleCount>;
-inline constexpr ModuleOrder defaultModuleOrder { 0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 4, 5, 12, 13, 14 };
-inline constexpr ModuleOrder defaultModulePositions { 0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9, 12, 13, 14 };
-inline constexpr std::array<int, 6> groupStarts { 0, 4, 8, 12, 14, 15 };
+inline constexpr ModuleOrder defaultModuleOrder { 0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5, 11, 12, 13, 14 };
+inline constexpr ModuleOrder defaultModulePositions { 0, 1, 2, 3, 9, 10, 4, 5, 6, 7, 8, 11, 12, 13, 14 };
+inline constexpr ModuleOrder previousDefaultModulePositions { 0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9, 12, 13, 14 };
+inline constexpr std::array<int, 6> groupStarts { 0, 4, 8, 11, 14, 15 };
 inline constexpr std::array<const char*, 5> moduleGroupNames { "Input cleanup", "Tone and dynamics", "Finishing", "Effects", "Final safety" };
 
 inline int moduleGroup (int id) noexcept
 {
     const int position = defaultModulePositions[(size_t) id];
-    return position < 4 ? 0 : position < 8 ? 1 : position < 12 ? 2 : position < 14 ? 3 : 4;
+    return position < 4 ? 0 : position < 8 ? 1 : position < 11 ? 2 : position < 14 ? 3 : 4;
 }
 
 // Position parameters can temporarily overlap during host automation. Break ties by module ID.
 inline ModuleOrder resolveModuleOrder (const ModuleOrder& positions, int legacyOrder) noexcept
 {
     auto result = defaultModuleOrder;
-    if (positions == defaultModulePositions && legacyOrder > 0 && legacyOrder < 6)
+    if ((positions == defaultModulePositions || positions == previousDefaultModulePositions)
+        && legacyOrder > 0 && legacyOrder < 6)
     {
         constexpr int legacy[6][4] { {6,7,8,9}, {6,7,9,8}, {8,6,7,9},
                                      {8,9,6,7}, {9,6,7,8}, {9,8,6,7} };

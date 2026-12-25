@@ -493,6 +493,7 @@ void TurdPolishAudioProcessor::setSuperstarEnabled (bool enabled)
     if (enabled && ! canEnableSuperstar()) return;
     if (enabled) requestSessionStopPlayback();
     superstarEnabled.store (enabled);
+    triggerAsyncUpdate();
 }
 
 void TurdPolishAudioProcessor::setSuperstarMix (float mix) noexcept
@@ -516,7 +517,8 @@ void TurdPolishAudioProcessor::updateReportedLatency()
 {
     const double sr = currentSampleRate.load();
     const float laMs = rawValue (pid::gateLookahead);
-    const int total = chainLatencySamples (sr, laMs, rawValue (pid::pitchEnabled) > .5f);
+    const bool pitchActive = rawValue (pid::pitchEnabled) > .5f && (! supportsSuperstar() || superstarEnabled.load());
+    const int total = chainLatencySamples (sr, laMs, pitchActive);
     if (total != lastReportedLatency)
     {
         lastReportedLatency = total;
@@ -1390,6 +1392,7 @@ ChainParams TurdPolishAudioProcessor::readEffectiveParams (bool* active, ChainPa
     auto p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
     if (supportsSuperstar() && ! superstarEnabled.load())
     {
+        p.pitchEnabled = false;
         p.fxEnabled = false;
         p.reverbEnabled = false;
     }
@@ -2030,7 +2033,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         const int ringSize = compareRing.empty() ? 0 : (int) compareRing[0].size();
         if (ringSize > 0 && compareChans > 0)
         {
-            const int totalLat = chainLatencySamples (sr, rawValue (pid::gateLookahead), rawValue (pid::pitchEnabled) > .5f);
+            const int totalLat = chainLatencySamples (sr, rawValue (pid::gateLookahead), effective.pitchEnabled);
             if (matchOn)
             {
                 // Learn the wet/dry RMS ratio on speech-active blocks only: in pauses the

@@ -316,9 +316,9 @@ inline void processFinishingModules (juce::AudioBuffer<float>& b, int n, const C
         switch ((Module) order[(size_t) i])
         {
             case Module::rider: rider.process (b, n, p.riderEnabled, p.riderTarget, p.riderRange, p.riderResponse, p.riderFloor); break;
-            case Module::pitch: pitch.process (b, n, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale); break;
             case Module::clarity: processSpeechModule (b, n, p, speech, 2); break;
             case Module::echo: processSpeechModule (b, n, p, speech, 3); break;
+            case Module::pitch: pitch.process (b, n, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale); break;
             case Module::voiceFx: fx.process (b, n, p.fxEnabled ? p.fxMode : 0, p.fxAmount); break;
             case Module::reverb: reverb.process (b, n, p.reverbEnabled, p.reverbSize, p.reverbMix); break;
             default: break;
