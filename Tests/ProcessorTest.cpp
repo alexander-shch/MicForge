@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace turdpolish;
@@ -632,11 +633,145 @@ static int saveCurrentConsoleSnapshot()
    #endif
 }
 
-int main()
+static int testRealtimeSessionOwnership()
+{
+    struct Probe
+    {
+        std::atomic<int>* destroyed;
+        std::thread::id* destroyedOn;
+        int value;
+        ~Probe() { *destroyedOn = std::this_thread::get_id(); ++*destroyed; }
+    };
+    std::atomic<int> destroyed { 0 };
+    std::thread::id destroyedOn;
+    std::atomic<bool> reading { false }, release { false }, valid { false };
+    RealtimeSessionStore<Probe> store;
+    store.publish (std::shared_ptr<const Probe> (new Probe { &destroyed, &destroyedOn, 1 }));
+    std::thread audio ([&]
+    {
+        const auto read = store.readForAudio();
+        reading.store (true);
+        while (! release.load()) std::this_thread::yield();
+        valid.store (read && read->value == 1);
+    });
+    while (! reading.load()) std::this_thread::yield();
+    store.publish (std::shared_ptr<const Probe> (new Probe { &destroyed, &destroyedOn, 2 }));
+    const bool held = destroyed.load() == 0 && ! store.collect();
+    release.store (true);
+    audio.join();
+    const bool collected = store.collect() && destroyed.load() == 1
+                        && destroyedOn == std::this_thread::get_id();
+    const bool ok = held && valid.load() && collected;
+    std::printf ("REALTIME session retirement: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+static int runExportWorker (const juce::File& dir, int index)
+{
+   #ifdef _WIN32
+    _putenv_s ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8());
+   #else
+    setenv ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8(), 1);
+   #endif
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    constexpr int rate = 48000, block = 512;
+    proc->setPlayConfigDetails (1, 1, rate, block);
+    proc->prepareToPlay (rate, block);
+    proc->requestSessionStart (1.0);
+    juce::MidiBuffer midi;
+    for (int offset = 0; offset < rate + block; offset += block)
+    {
+        juce::AudioBuffer<float> audio (1, block);
+        for (int n = 0; n < block; ++n)
+            audio.setSample (0, n, (0.1f + 0.1f * (float) index)
+                * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * (float) (offset + n) / rate));
+        proc->processBlock (audio, midi);
+    }
+    if (! proc->startCapturedSessionImport()) return 1;
+    juce::String status;
+    bool ok = false, collected = false;
+    for (int n = 0; n < 3000 && ! collected; ++n)
+    {
+        collected = proc->collectSessionImport (status, ok);
+        if (! collected) juce::Thread::sleep (10);
+    }
+    if (! collected || ! ok || ! dir.getChildFile ("ready-" + juce::String (index)).create().wasOk()) return 2;
+    for (int n = 0; n < 3000 && ! dir.getChildFile ("go").existsAsFile(); ++n) juce::Thread::sleep (10);
+    if (! dir.getChildFile ("go").existsAsFile()) return 3;
+    for (int n = 0; n < 2; ++n)
+        if (! proc->saveSessionWavs (&status))
+        { std::printf ("Worker %d save failed: %s\n", index, status.toRawUTF8()); return 4; }
+    return 0;
+}
+
+static int testConcurrentExports()
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        .getChildFile ("turdpolish-export-test-" + juce::Uuid().toString());
+    if (dir.createDirectory().failed()) return 1;
+    constexpr int workers = 4;
+    std::array<juce::ChildProcess, workers> children;
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    bool ok = true;
+    int started = 0;
+    for (int i = 0; i < workers; ++i)
+    {
+        if (! children[(size_t) i].start (juce::StringArray { exe.getFullPathName(), "--export-worker",
+                                                             dir.getFullPathName(), juce::String (i) }))
+        { ok = false; break; }
+        ++started;
+    }
+    for (int n = 0; ok && n < 3000; ++n)
+    {
+        bool ready = true;
+        for (int i = 0; i < workers; ++i) ready = ready && dir.getChildFile ("ready-" + juce::String (i)).existsAsFile();
+        if (ready) break;
+        if (n == 2999) ok = false;
+        juce::Thread::sleep (10);
+    }
+    if (ok) ok = dir.getChildFile ("go").create().wasOk();
+    for (int i = 0; i < started; ++i)
+    {
+        if (! children[(size_t) i].waitForProcessToFinish (30000))
+        { std::printf ("EXPORT worker %d timed out\n", i); children[(size_t) i].kill(); ok = false; }
+        else if (children[(size_t) i].getExitCode() != 0)
+        { std::printf ("EXPORT worker %d exit %u: %s\n", i, children[(size_t) i].getExitCode(),
+                       children[(size_t) i].readAllProcessOutput().toRawUTF8()); ok = false; }
+    }
+    const auto raw = dir.findChildFiles (juce::File::findFiles, false, "*-raw.wav");
+    const auto wet = dir.findChildFiles (juce::File::findFiles, false, "*-processed.wav");
+    std::printf ("EXPORT files raw=%d wet=%d started=%d\n", raw.size(), wet.size(), started);
+    ok = ok && raw.size() == workers * 2 && wet.size() == workers * 2;
+    std::array<int, workers> counts {};
+    for (const auto& file : raw)
+    {
+        const auto samples = readWavMono (file);
+        float peak = 0.0f;
+        for (float v : samples) peak = std::max (peak, std::abs (v));
+        const int index = (int) std::round (peak * 10.0f) - 1;
+        std::printf ("EXPORT raw %s peak=%.4f index=%d\n", file.getFileName().toRawUTF8(), peak, index);
+        if (index < 0 || index >= workers) ok = false;
+        else ++counts[(size_t) index];
+        const auto pair = file.getSiblingFile (file.getFileName().replace ("-raw.wav", "-processed.wav"));
+        ok = ok && pair.existsAsFile();
+    }
+    for (int count : counts) ok = ok && count == 2;
+    dir.deleteRecursively();
+    std::printf ("CONCURRENT exports: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);
     juce::ScopedJuceInitialiser_GUI init;
-    int fails = testVoiceDynamicsIntegration();
+    if (argc == 4 && juce::String (argv[1]) == "--export-worker")
+        return runExportWorker (juce::File (argv[2]), juce::String (argv[3]).getIntValue());
+    if (argc == 2 && juce::String (argv[1]) == "--test-concurrent-exports")
+        return testConcurrentExports();
+    int fails = testRealtimeSessionOwnership();
+    fails += testConcurrentExports();
+    fails += testVoiceDynamicsIntegration();
     fails += testExpandedChain();
     fails += testFactoryPresetConsistency();
     fails += testGroupedOrder();
@@ -2186,6 +2321,13 @@ int main()
         const auto matchedEq = proc->getDisplayedChainParams().eqGain;
         const bool hadRetained = proc->hasRetainedReference();
         auto recalced = proc->runCalibrationAnalysis (true);
+        // A second recalibration must replace any still-pending retained fit.
+        auto recalcedAgain = proc->runCalibrationAnalysis (true);
+        // A wet-only refresh must not cancel the retained-reference fit.
+        const bool refreshedDuringMatch = proc->refreshSessionProcessing();
+        // Monitoring automation does not change the fit's source or input trim.
+        auto* monitorDuringMatch = proc->getAPVTS().getParameter (pid::monitorEnabled);
+        monitorDuringMatch->setValueNotifyingHost (monitorDuringMatch->getValue() > 0.5f ? 0.0f : 1.0f);
         for (int ms = 0; proc->isReferenceMatchRunning() && ms < 60000; ms += 10)
             juce::Thread::sleep (10);
         juce::String status;
@@ -2196,7 +2338,7 @@ int main()
         std::printf ("RECALIBRATE reference: retained=%d valid=%d refCollected=%d sameEq=%d dur=%.2fs status=%s\n",
                      hadRetained ? 1 : 0, recalced.valid ? 1 : 0, refCollected ? 1 : 0, same ? 1 : 0,
                      proc->getSessionDurationSeconds(), status.toRawUTF8());
-        if (! ok || ! hadRetained || ! recalced.valid || ! refCollected || ! same
+        if (! ok || ! hadRetained || ! recalced.valid || ! recalcedAgain.valid || ! refreshedDuringMatch || ! refCollected || ! same
             || ! status.startsWith ("Reference matched:"))
         {
             std::printf ("FAIL: Recalibrate did not re-apply the retained reference match\n");

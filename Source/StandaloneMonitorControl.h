@@ -29,7 +29,7 @@ public:
 class StandaloneShortcutTarget
 {
 public:
-    enum class SuperstarResult { enabled, disabled, calibrationNeeded, busy };
+    enum class SuperstarResult { enabled, disabled, unavailable, busy };
     virtual ~StandaloneShortcutTarget() = default;
     virtual SuperstarResult toggleSuperstarFromShortcut() = 0;
 };

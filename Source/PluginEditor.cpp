@@ -466,11 +466,11 @@ void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool dow
     drawSuperstarStar (g, badge.getCentre(), 17.0f);
 
     auto textArea = frame.toNearestInt().reduced (16, 0).withTrimmedLeft (50);
-    const auto action = textArea.removeFromRight (isEnabled() ? 108 : 186).reduced (0, 17);
+    const auto action = textArea.removeFromRight (108).reduced (0, 17);
     g.setColour (juce::Colours::black.withAlpha (0.3f));
     g.fillRoundedRectangle (action.toFloat(), 9.0f);
     g.setColour (isEnabled() ? superstarText : juce::Colour (0xFFE9C3DA));
-    drawCentredInk (g, uiFont (12.0f, true), isEnabled() ? "Turn on" : "Calibrate to unlock",
+    drawCentredInk (g, uiFont (12.0f, true), isEnabled() ? "Turn on" : "Unavailable",
                     action.toFloat().reduced (6.0f, 0.0f));
 
     textArea.removeFromRight (12);
@@ -4539,7 +4539,7 @@ StandaloneShortcutTarget::SuperstarResult TurdPolishAudioProcessorEditor::toggle
         updateSuperstarView();
         return SuperstarResult::disabled;
     }
-    if (! processor.canEnableSuperstar()) return SuperstarResult::calibrationNeeded;
+    if (! processor.canEnableSuperstar()) return SuperstarResult::unavailable;
     if (! superstarButton.isEnabled() || calPhase != CalPhase::idle || isCurrentlyBlockedByAnotherModalComponent())
         return SuperstarResult::busy;
     processor.setSuperstarEnabled (true);

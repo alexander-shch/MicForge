@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <locale>
 #include <sstream>
 
@@ -264,16 +265,45 @@ bool writeWavPair (const std::vector<float>& dry, const std::vector<float>& wet,
     }
     const bool isDefaultFolder = overrideDir.isEmpty();
 
-    static std::mutex saveMutex;
-    const std::lock_guard<std::mutex> saveLock (saveMutex);
+    // Directory creation is exclusive across processes on the same filesystem.
+    // A leftover reservation after a crash only causes the next suffix to be used.
+    struct Reservation
+    {
+        std::filesystem::path path;
+        void release() noexcept
+        {
+            if (path.empty()) return;
+            std::error_code ignored;
+            std::filesystem::remove (path, ignored);
+            path.clear();
+        }
+        ~Reservation() { release(); }
+    } reservation;
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
     juce::File dryFile, wetFile;
+    int transientReservations = 0;
     for (int suffix = 0; ; ++suffix)
     {
         const auto base = "turdpolish-" + stamp + (suffix == 0 ? juce::String() : "-" + juce::String (suffix));
         dryFile = folder.getChildFile (base + "-raw.wav");
         wetFile = folder.getChildFile (base + "-processed.wav");
+        const auto lockFile = folder.getChildFile ("." + base + ".reserve");
+        const auto lockPath = std::filesystem::u8path (lockFile.getFullPathName().toRawUTF8());
+        std::error_code error;
+        if (! std::filesystem::create_directory (lockPath, error))
+        {
+            if (! error || error == std::errc::file_exists) continue;
+            // Windows can report access denied or a missing path while another
+            // process removes this reservation. Bound retries for genuine errors.
+            if ((error == std::errc::permission_denied || error == std::errc::no_such_file_or_directory)
+                && ++transientReservations <= 32) continue;
+            if (statusMessage != nullptr) *statusMessage = "Could not reserve a session filename: "
+                + juce::String (error.message());
+            return false;
+        }
+        reservation.path = lockPath;
         if (! dryFile.exists() && ! wetFile.exists()) break;
+        reservation.release();
     }
 
     auto writeOne = [sampleRate] (const juce::File& file, const std::vector<float>& samples) -> bool
@@ -352,6 +382,7 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
 
 TurdPolishAudioProcessor::~TurdPolishAudioProcessor()
 {
+    stopTimer();
     cancelPendingUpdate();
     for (auto* p : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -549,10 +580,26 @@ void TurdPolishAudioProcessor::handleAsyncUpdate()
     updateReportedLatency();
 }
 
+void TurdPolishAudioProcessor::publishSessionBuffers (std::shared_ptr<const SessionBuffers> next)
+{
+    sessionStore.publish (std::move (next));
+    if (! sessionStore.collect() && ! isTimerRunning())
+        startTimer (250);
+}
+
+void TurdPolishAudioProcessor::timerCallback()
+{
+    if (sessionStore.collect())
+        stopTimer();
+}
+
 void TurdPolishAudioProcessor::parameterChanged (const juce::String& parameterID, float)
 {
     parameterRevision.fetch_add (1, std::memory_order_relaxed);
-    referenceEpoch->fetch_add (1, std::memory_order_relaxed);
+    // The fit uses raw session audio scaled by input trim. Other automation does
+    // not change those inputs and must not cancel an in-flight match.
+    if (parameterID == pid::inputGain)
+        referenceEpoch->fetch_add (1, std::memory_order_relaxed);
     // Host latency notifications belong on the message thread; AsyncUpdater also cancels
     // safely if the processor is destroyed before the message runs.
     if (parameterID == pid::gateLookahead || parameterID == pid::pitchEnabled)
@@ -973,7 +1020,7 @@ float TurdPolishAudioProcessor::getSessionRecordProgress() const noexcept
 
 float TurdPolishAudioProcessor::getSessionDurationSeconds() const
 {
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     if (s == nullptr || s->dry.empty() || s->sampleRate <= 0.0)
         return 0.0f;
     return (float) ((double) s->dry.size() / s->sampleRate);
@@ -981,7 +1028,7 @@ float TurdPolishAudioProcessor::getSessionDurationSeconds() const
 
 float TurdPolishAudioProcessor::getSessionPositionSeconds() const
 {
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     if (s == nullptr || s->sampleRate <= 0.0)
         return 0.0f;
     return (float) ((double) sessionPlayPosition.load() / s->sampleRate);
@@ -989,13 +1036,13 @@ float TurdPolishAudioProcessor::getSessionPositionSeconds() const
 
 bool TurdPolishAudioProcessor::hasSession() const
 {
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     return s != nullptr && ! s->dry.empty();
 }
 
 bool TurdPolishAudioProcessor::hasReferenceSource() const
 {
-    const auto session = std::atomic_load (&sessionBuffers);
+    const auto session = sessionStore.load();
     return session != nullptr && session->sampleRate >= 24000.0
         && (double) session->dry.size() >= session->sampleRate;
 }
@@ -1031,6 +1078,7 @@ bool TurdPolishAudioProcessor::startSessionImportJob (juce::File wav, std::vecto
     const bool hasNoise = hasCalibrationProfile;
     auto job = std::make_shared<SessionImportJob>();
     job->epoch = referenceEpoch->load();
+    job->parameterRevision = parameterRevision.load();
     sessionImportJob = job;
     const bool launched = juce::Thread::launch (
         [job, wav = std::move (wav), dry = std::move (dry), sampleRate, params, noise, hasNoise, offlineMix]() mutable
@@ -1111,7 +1159,8 @@ bool TurdPolishAudioProcessor::collectSessionImport (juce::String& status, bool&
         return false;
     auto job = std::move (sessionImportJob);
     status = job->error;
-    if (status.isEmpty() && job->epoch != referenceEpoch->load())
+    if (status.isEmpty() && (job->epoch != referenceEpoch->load()
+                             || job->parameterRevision != parameterRevision.load()))
         status = "Settings changed while loading audio. Try again with the current settings.";
     ok = status.isEmpty();
     if (ok)
@@ -1127,7 +1176,7 @@ void TurdPolishAudioProcessor::requestSessionPlay()
 {
     // A session captured at another sample rate is converted once here (message thread) so
     // the audio thread plays it at its native rate with no fractional stepping / aliasing.
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     const double hostSr = currentSampleRate.load();
     if (s != nullptr && ! s->dry.empty() && s->sampleRate > 0.0 && hostSr > 0.0
         && std::abs (s->sampleRate - hostSr) > 0.5)
@@ -1149,9 +1198,10 @@ void TurdPolishAudioProcessor::requestSessionPlay()
         const auto gains = computeMatchGains (converted->dry, converted->wet);
         converted->matchGain = gains.before;
         converted->matchTrim = gains.after;
-        std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (converted));
+        publishSessionBuffers (converted);
         sessionGeneration.fetch_add (1);
-    referenceEpoch->fetch_add (1);
+        sessionSourceGeneration.fetch_add (1);
+        referenceEpoch->fetch_add (1);
     }
     sessionStopRequest.store (false);
     sessionPlayRequest.store (true);
@@ -1262,7 +1312,7 @@ bool TurdPolishAudioProcessor::launchReferenceMatch (std::shared_ptr<ReferenceJo
 
 bool TurdPolishAudioProcessor::startReferenceMatch (const juce::File& file)
 {
-    auto session = std::atomic_load (&sessionBuffers);
+    auto session = sessionStore.load();
     auto job = referenceJob;
     if (! session || session->dry.empty() || job->running.load() || ! file.existsAsFile())
         return false;
@@ -1275,7 +1325,7 @@ bool TurdPolishAudioProcessor::startReferenceMatch (const juce::File& file)
     job->referenceAudio.clear();
     job->referenceRate = 0.0;
     job->epoch = referenceEpoch->load();
-    job->sessionGeneration = sessionGeneration.load();
+    job->sourceGeneration = sessionSourceGeneration.load();
     const auto expected = job->epoch;
     return launchReferenceMatch (job, session, sr, gain, expected);
 }
@@ -1283,7 +1333,7 @@ bool TurdPolishAudioProcessor::startReferenceMatch (const juce::File& file)
 bool TurdPolishAudioProcessor::startRetainedReferenceMatch()
 {
     if (retainedReference.empty() || retainedReferenceRate <= 0.0) return false;
-    auto session = std::atomic_load (&sessionBuffers);
+    auto session = sessionStore.load();
     auto job = referenceJob;
     if (! session || session->dry.empty() || job->running.load()) return false;
     const double sr = session->sampleRate;
@@ -1295,7 +1345,7 @@ bool TurdPolishAudioProcessor::startRetainedReferenceMatch()
     job->referenceAudio = retainedReference;
     job->referenceRate = retainedReferenceRate;
     job->epoch = referenceEpoch->load();
-    job->sessionGeneration = sessionGeneration.load();
+    job->sourceGeneration = sessionSourceGeneration.load();
     const auto expected = job->epoch;
     return launchReferenceMatch (job, session, sr, gain, expected);
 }
@@ -1304,6 +1354,10 @@ bool TurdPolishAudioProcessor::reapplyRetainedReference (double sessionRate)
 {
     if (retainedReference.empty() || retainedReferenceRate <= 0.0) return false;
     if (std::abs (retainedReferenceRate - sessionRate) > 0.5) return false;
+    // An invalidated worker may still be winding down. Give the new fit its own
+    // job state so recalibration can reapply immediately without sharing mutable data.
+    if (referenceJob->running.load() || referenceJob->ready.load())
+        referenceJob = std::make_shared<ReferenceJob>();
     return startRetainedReferenceMatch();
 }
 
@@ -1341,7 +1395,7 @@ bool TurdPolishAudioProcessor::collectReferenceMatch (juce::String& status)
 {
     auto job = referenceJob;
     if (job->running.load (std::memory_order_acquire) || ! job->ready.exchange (false)) return false;
-    if (job->epoch != referenceEpoch->load() || job->sessionGeneration != sessionGeneration.load())
+    if (job->epoch != referenceEpoch->load() || job->sourceGeneration != sessionSourceGeneration.load())
     {
         status = "Reference match discarded because the chain or session changed";
         return true;
@@ -1486,8 +1540,9 @@ void TurdPolishAudioProcessor::installSessionBuffers (std::vector<float> dry, st
     sb->matchGain = gains.before;
     sb->matchTrim = gains.after;
 
-    std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (sb));
+    publishSessionBuffers (sb);
     sessionGeneration.fetch_add (1);
+    sessionSourceGeneration.fetch_add (1);
     referenceEpoch->fetch_add (1);
     sessionPlayPosition.store (0);
     sessionPlaying.store (false);
@@ -1511,7 +1566,7 @@ bool TurdPolishAudioProcessor::installSession (std::vector<float> dry, double sa
 
     if (writeFiles)
     {
-        auto sb = std::atomic_load (&sessionBuffers);
+        auto sb = sessionStore.load();
         return sb != nullptr && writeSessionFiles (*sb, statusMessage);
     }
     return true;
@@ -1519,13 +1574,13 @@ bool TurdPolishAudioProcessor::installSession (std::vector<float> dry, double sa
 
 float TurdPolishAudioProcessor::getSessionMatchGain() const
 {
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     return s != nullptr && s->matchGain > 0.0f ? s->matchGain : 1.0f;
 }
 
 float TurdPolishAudioProcessor::getSessionMatchTrim() const
 {
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     return s != nullptr && s->matchTrim > 0.0f ? s->matchTrim : 1.0f;
 }
 
@@ -1545,7 +1600,7 @@ bool TurdPolishAudioProcessor::finalizeSession (juce::String* statusMessage)
 
 bool TurdPolishAudioProcessor::refreshSessionProcessing()
 {
-    auto current = std::atomic_load (&sessionBuffers);
+    auto current = sessionStore.load();
     if (current == nullptr || current->dry.empty())
         return false;
 
@@ -1557,15 +1612,14 @@ bool TurdPolishAudioProcessor::refreshSessionProcessing()
     const auto gains = computeMatchGains (updated->dry, updated->wet);
     updated->matchGain = gains.before;
     updated->matchTrim = gains.after;
-    std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (updated));
+    publishSessionBuffers (updated);
     sessionGeneration.fetch_add (1);
-    referenceEpoch->fetch_add (1);
     return true;
 }
 
 bool TurdPolishAudioProcessor::saveSessionWavs (juce::String* statusMessage)
 {
-    auto current = std::atomic_load (&sessionBuffers);
+    auto current = sessionStore.load();
     if (current == nullptr || current->dry.empty())
     {
         if (statusMessage != nullptr)
@@ -1581,7 +1635,7 @@ bool TurdPolishAudioProcessor::startSessionRefresh()
         sessionRefreshJob = std::make_shared<SessionRefreshJob>();
     if (sessionRefreshJob->running.load())
         return false;
-    auto current = std::atomic_load (&sessionBuffers);
+    auto current = sessionStore.load();
     if (current == nullptr || current->dry.empty())
         return false;
 
@@ -1655,7 +1709,7 @@ bool TurdPolishAudioProcessor::collectSessionRefresh()
         baseGen = job->baseGeneration;
     }
 
-    auto current = std::atomic_load (&sessionBuffers);
+    auto current = sessionStore.load();
     if (current == nullptr || current->dry.empty() || wet.size() != current->dry.size()
         || sessionGeneration.load() != baseGen || std::abs (sr - current->sampleRate) > 0.5)
         return false;   // the session was replaced or re-rendered while this job ran; drop stale output
@@ -1666,9 +1720,8 @@ bool TurdPolishAudioProcessor::collectSessionRefresh()
     updated->wet = std::move (wet);
     updated->matchGain = gain;
     updated->matchTrim = trim;
-    std::atomic_store (&sessionBuffers, std::shared_ptr<const SessionBuffers> (updated));
+    publishSessionBuffers (updated);
     sessionGeneration.fetch_add (1);
-    referenceEpoch->fetch_add (1);
     return true;
 }
 
@@ -1678,7 +1731,7 @@ bool TurdPolishAudioProcessor::startSessionSave()
         sessionSaveJob = std::make_shared<SessionSaveJob>();
     if (sessionSaveJob->running.load())
         return false;
-    auto current = std::atomic_load (&sessionBuffers);
+    auto current = sessionStore.load();
     if (current == nullptr || current->dry.empty())
         return false;
 
@@ -1736,7 +1789,7 @@ bool TurdPolishAudioProcessor::collectSessionSaveResult (juce::String& statusMes
 std::vector<float> TurdPolishAudioProcessor::getSessionWaveformMinMax (int buckets, bool processed) const
 {
     std::vector<float> out ((size_t) std::max (0, buckets) * 2, 0.0f);
-    auto s = std::atomic_load (&sessionBuffers);
+    auto s = sessionStore.load();
     if (s == nullptr || buckets <= 0 || s->dry.empty())
         return out;
     const auto& source = (processed && ! s->wet.empty()) ? s->wet : s->dry;
@@ -2200,9 +2253,12 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
     // ---- session audition playback: replaces output while playing ----
     {
+        // The audio thread borrows the snapshot without owning or freeing its buffers.
+        const auto session = sessionStore.readForAudio();
+        const auto* s = session.get();
         if (sessionPlayRequest.exchange (false) && ! sessionRecording.load())
         {
-            auto pending = std::atomic_load (&sessionBuffers);
+            const auto* pending = s;
             if (pending != nullptr && ! pending->dry.empty())
             {
                 sessionStopRequest.store (false);
@@ -2222,7 +2278,6 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             sessionPlayRequest.store (false);
         }
 
-        auto s = std::atomic_load (&sessionBuffers);
         if (sessionPlaying.load() && s != nullptr && ! s->dry.empty())
         {
             const bool before = rawValue (pid::compareDry) > 0.5f;

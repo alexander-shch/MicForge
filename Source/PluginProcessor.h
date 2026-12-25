@@ -15,13 +15,15 @@
 #include "Pipeline.h"
 #include "AudioMeters.h"
 #include "ReferenceOverlay.h"
+#include "RealtimeSessionStore.h"
 #include "StandaloneMonitorControl.h"
 #include "Superstar.h"
 
 class TurdPolishAudioProcessor : public juce::AudioProcessor,
                                public StandaloneMonitorControl,
                                private juce::AudioProcessorValueTreeState::Listener,
-                               private juce::AsyncUpdater
+                               private juce::AsyncUpdater,
+                               private juce::Timer
 {
 public:
     TurdPolishAudioProcessor();
@@ -273,6 +275,7 @@ private:
     struct SessionBuffers;
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
+    void timerCallback() override;
     void updateReportedLatency();
     void setParam (const char* id, float value);
 
@@ -283,7 +286,7 @@ private:
         juce::String status;
         turdpolish::ReferenceSettings settings;
         unsigned long long epoch = 0;
-        int sessionGeneration = 0;
+        unsigned long long sourceGeneration = 0;
         bool fromFile = false;
         juce::File file;
         std::vector<float> referenceAudio;    // input for retained-sample jobs
@@ -349,6 +352,7 @@ private:
     bool installSession (std::vector<float> dry, double sampleRate,
                          juce::String* statusMessage, bool writeFiles);
     void installSessionBuffers (std::vector<float> dry, std::vector<float> wet, double sampleRate);
+    void publishSessionBuffers (std::shared_ptr<const SessionBuffers>);
     bool startSessionImportJob (juce::File wav, std::vector<float> dry, double sampleRate);
 
     struct SessionImportJob
@@ -357,6 +361,7 @@ private:
         std::vector<float> dry, wet;
         double sampleRate = 0.0;
         unsigned long long epoch = 0;
+        unsigned long long parameterRevision = 0;
         juce::String error;
     };
     std::shared_ptr<SessionImportJob> sessionImportJob;
@@ -494,7 +499,7 @@ private:
     std::atomic<double> sessionSampleRate { 48000.0 };
 
     // session audition/playback
-    std::shared_ptr<const SessionBuffers> sessionBuffers;
+    turdpolish::RealtimeSessionStore<SessionBuffers> sessionStore;
     std::atomic<bool> sessionPlayRequest { false };
     std::atomic<bool> sessionStopRequest { false };
     std::atomic<bool> sessionPlaying { false };
@@ -502,6 +507,7 @@ private:
     std::atomic<int> sessionPlayPosition { 0 };
     double sessionPlayPosDouble = 0.0;
     std::atomic<int> sessionGeneration { 0 };
+    std::atomic<unsigned long long> sessionSourceGeneration { 0 };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sessionMixSmoothed;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sessionMatchSmoothed;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sessionTrimSmoothed;
