@@ -269,10 +269,10 @@ private:
     float inDb = -120.0f, outDb = -120.0f, grDb = 0.0f, lufs = -120.0f, truePeak = -120.0f;
 };
 
-class ChainCard : public CardComponent
+class ChainCard : public CardComponent, public juce::SettableTooltipClient
 {
 public:
-    explicit ChainCard (TurdPolishAudioProcessor& proc);
+    explicit ChainCard (TurdPolishAudioProcessor& proc, bool effectsOnly = false);
 
     std::function<void (int)> onSelect;
     void setSelected (int index);
@@ -281,13 +281,19 @@ public:
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
 
-    juce::Rectangle<int> rowBounds (int index) const;
+    juce::Rectangle<int> rowBounds (int module) const;
 
 private:
     TurdPolishAudioProcessor& proc;
+    bool effectsOnly = false;
     int selected = 0;
-    std::array<bool, 15> enabledCache {};
-    int displayedIndex (int row) const;
+    std::array<bool, turdpolish::moduleCount> enabledCache {};
+    turdpolish::ModuleOrder orderCache = turdpolish::defaultModuleOrder;
+    void showAddMenu();
+    void moveModule (int module, int direction);
+    void setParameter (const char* id, float value);
+    int rowHeight() const;
+    bool groupVisible (int group) const;
 };
 
 // Interactive EQ response and controls for the selected band.
@@ -538,7 +544,7 @@ private:
     SessionBar sessionBar;
     DisclosureButton analysisHeader { "Analyze & compare", "Live graph, Before/After and Reference Match" };
     DisclosureButton processingHeader { "Sound controls", "Gate, EQ, compressor and more" };
-    ChainCard chain;
+    ChainCard chain, effectsChain;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;
     CalibrationModal calModal;

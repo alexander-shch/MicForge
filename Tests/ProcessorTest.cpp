@@ -260,11 +260,78 @@ static int testExpandedChain()
     return failures;
 }
 
+static int testGroupedOrder()
+{
+    int failures = 0;
+    auto check = [&] (bool ok, const char* message)
+    { if (! ok) { std::printf ("GROUP ORDER FAILED: %s\n", message); ++failures; } };
+    auto positions = defaultModulePositions;
+    for (int group = 0; group < 4; ++group)
+    {
+        const int first = groupStarts[(size_t) group], end = groupStarts[(size_t) group + 1];
+        for (int i = first; i < end; ++i)
+            positions[(size_t) defaultModuleOrder[(size_t) i]] = first + end - 1 - i;
+    }
+    const auto order = resolveModuleOrder (positions, 0);
+    check (order.back() == (int) Module::limiter, "limiter is always last");
+    for (int i = 0; i < moduleCount; ++i)
+    {
+        check (moduleGroup (order[(size_t) i]) == moduleGroup (defaultModuleOrder[(size_t) i]), "group boundaries preserved");
+        if (i < 14) check (order[(size_t) i] == defaultModuleOrder[(size_t) (groupStarts[(size_t) moduleGroup (order[(size_t) i])]
+                      + groupStarts[(size_t) moduleGroup (order[(size_t) i]) + 1] - 1 - i)], "group reversed");
+    }
+    auto live = std::make_unique<TurdPolishAudioProcessor>();
+    auto& state = live->getAPVTS();
+    for (auto* id : { pid::plosiveEnabled, pid::clickEnabled, pid::clarityEnabled, pid::echoEnabled,
+                      pid::dynamicEqEnabled, pid::riderEnabled, pid::pitchEnabled, pid::fxEnabled, pid::reverbEnabled })
+        state.getParameter (id)->setValueNotifyingHost (1);
+    state.getParameter (pid::fxMode)->setValueNotifyingHost (.25f);
+    for (int i = 0; i < moduleCount; ++i)
+    {
+        auto* p = state.getParameter (modulePositionIds[(size_t) i]);
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) positions[(size_t) i]));
+    }
+    auto xml = live->createPresetXml();
+    auto restored = std::make_unique<TurdPolishAudioProcessor>();
+    juce::String error;
+    check (xml && restored->restorePresetXml (*xml, error), "preset restores positions");
+    check (resolveModuleOrder (restored->getDisplayedChainParams().modulePositions, 0) == order, "order round trip");
+    constexpr double sr = 48000;
+    constexpr int block = 256;
+    live->setPlayConfigDetails (2, 2, sr, block); live->prepareToPlay (sr, block);
+    auto offline = std::make_unique<Pipeline>(); offline->prepare (sr, 2, block);
+    const auto params = live->getDisplayedChainParams();
+    juce::AudioBuffer<float> a (2, block), b (2, block);
+    juce::MidiBuffer midi;
+    double err = 0, power = 0;
+    for (int k = 0; k < 160; ++k)
+    {
+        for (int n = 0; n < block; ++n)
+            for (int c = 0; c < 2; ++c)
+            {
+                const float x = (float) (.1 * std::sin (2 * juce::MathConstants<double>::pi * 730 * (k * block + n) / sr));
+                a.setSample (c, n, x); b.setSample (c, n, x);
+            }
+        live->processBlock (a, midi); offline->process (b, block, params);
+        if (k > 50) for (int n = 0; n < block; ++n)
+        {
+            const double x = a.getSample (0, n), y = b.getSample (0, n);
+            err += (x - y) * (x - y); power += y * y;
+        }
+    }
+    const double db = 10 * std::log10 (std::max (err, 1e-20) / std::max (power, 1e-20));
+    check (db < -60, "reordered live/offline parity");
+    std::printf ("GROUP ORDER: parity %.1f dB, %d failures\n", db, failures);
+    live->releaseResources();
+    return failures;
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
     int fails = testVoiceDynamicsIntegration();
     fails += testExpandedChain();
+    fails += testGroupedOrder();
     const double sr = 48000.0;
     auto speech = makeSyntheticSpeech (sr);
 

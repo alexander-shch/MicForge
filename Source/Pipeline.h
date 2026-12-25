@@ -25,6 +25,7 @@ struct ChainParams
     bool pitchEnabled = false, fxEnabled = false;
     float pitchStrength = .7f, fxAmount = .5f;
     int pitchKey = 0, pitchScale = 0, fxMode = 0, noiseMode = 0, chainOrder = 0;
+    ModuleOrder modulePositions = defaultModulePositions;
 
     bool nrEnabled = true;
     float nrStrength = 0.5f;
@@ -111,6 +112,8 @@ struct ChainParams
         p.fxMode = (int) std::round (get (pid::fxMode));
         p.fxAmount = get (pid::fxAmount);
         p.chainOrder = (int) std::round (get (pid::chainOrder));
+        for (int i = 0; i < moduleCount; ++i)
+            p.modulePositions[(size_t) i] = juce::jlimit (0, moduleCount - 1, (int) std::round (get (modulePositionIds[(size_t) i])));
 
         p.eqEnabled = get (pid::eqEnabled) > 0.5f;
         p.hpfHz = get (pid::eqHpfFreq);
@@ -231,7 +234,42 @@ inline ChainParams safeChainParams (ChainParams p)
     return p;
 }
 
-// EQ includes its dynamic bell. Gate, denoise, rider and final limiter stay fixed.
+inline void processSpeechModule (juce::AudioBuffer<float>& b, int n, const ChainParams& p,
+                                 std::array<SpeechEffects, 4>& effects, int index)
+{
+    auto settings = p.speech;
+    settings.plosive = index == 0 && p.speech.plosive;
+    settings.click = index == 1 && p.speech.click;
+    settings.clarity = index == 2 && p.speech.clarity;
+    settings.echo = index == 3 && p.speech.echo;
+    effects[(size_t) index].process (b, n, settings);
+}
+
+inline const std::uint8_t* processInputModules (juce::AudioBuffer<float>& b, int n, const ChainParams& p,
+    SpeechGate& gate, GateReleaseLink& link, SpectralDenoiser& denoise, std::array<SpeechEffects, 4>& speech)
+{
+    const auto order = resolveModuleOrder (p.modulePositions, p.chainOrder);
+    const auto gateAt = std::find (order.begin(), order.end(), (int) Module::gate);
+    const auto denoiseAt = std::find (order.begin(), order.end(), (int) Module::denoise);
+    const std::uint8_t* closing = nullptr;
+    for (int i = groupStarts[0]; i < groupStarts[1]; ++i)
+        switch ((Module) order[(size_t) i])
+        {
+            case Module::gate:
+                gate.setParams (p.gateThresholdDb, p.gateCloseOffsetDb, p.gateRangeDb, p.gateAttackMs,
+                                p.gateHoldMs, p.gateReleaseMs, p.gateLookaheadMs, p.gateScFreq, p.gateEnabled);
+                closing = link.processGate (gate, b, n, p.gateEnabled && p.gateRangeDb > 0,
+                                            gateAt < denoiseAt ? SpectralDenoiser::fftSize - 1 : 0);
+                break;
+            case Module::denoise: denoise.setParams (p.nrEnabled, p.nrStrength, p.noiseMode); denoise.process (b, n); break;
+            case Module::plosive: processSpeechModule (b, n, p, speech, 0); break;
+            case Module::click: processSpeechModule (b, n, p, speech, 1); break;
+            default: break;
+        }
+    return closing;
+}
+
+// The tone and dynamics stages can be reordered independently of the other groups.
 inline void processOrderedVoice (juce::AudioBuffer<float>& b, int n, const ChainParams& p,
                                  AutoEq& eq, DynamicEq& dyn, Compressor& comp, DeEsser& deess,
                                  const std::uint8_t* gateClosing)
@@ -242,8 +280,9 @@ inline void processOrderedVoice (juce::AudioBuffer<float>& b, int n, const Chain
     const auto runEq = [&]
     {
         eq.process (b, n, settings);
-        dyn.process (b, n, p.dynamicEqEnabled, p.dynamicEqFreq, p.dynamicEqQ, p.dynamicEqThreshold, p.dynamicEqRange);
     };
+    const auto runDynamic = [&]
+    { dyn.process (b, n, p.dynamicEqEnabled, p.dynamicEqFreq, p.dynamicEqQ, p.dynamicEqThreshold, p.dynamicEqRange); };
     const auto runComp = [&]
     {
         comp.setParams (p.compEnabled, p.compThresholdDb, p.compRatio, p.compAttackMs,
@@ -255,15 +294,35 @@ inline void processOrderedVoice (juce::AudioBuffer<float>& b, int n, const Chain
         deess.setParams (p.deessEnabled, p.deessFreq, p.deessThresholdDb, p.deessRatio, p.deessMaxReductionDb);
         deess.process (b, n);
     };
-    switch (p.chainOrder)
+    const auto order = resolveModuleOrder (p.modulePositions, p.chainOrder);
+    for (int i = groupStarts[1]; i < groupStarts[2]; ++i)
     {
-        case 1: runEq(); runDeess(); runComp(); break;
-        case 2: runComp(); runEq(); runDeess(); break;
-        case 3: runComp(); runDeess(); runEq(); break;
-        case 4: runDeess(); runEq(); runComp(); break;
-        case 5: runDeess(); runComp(); runEq(); break;
-        default: runEq(); runComp(); runDeess(); break;
+        switch ((Module) order[(size_t) i])
+        {
+            case Module::eq: runEq(); break;
+            case Module::dynamicEq: runDynamic(); break;
+            case Module::compressor: runComp(); break;
+            case Module::deEsser: runDeess(); break;
+            default: break;
+        }
     }
+}
+
+inline void processFinishingModules (juce::AudioBuffer<float>& b, int n, const ChainParams& p,
+    std::array<SpeechEffects, 4>& speech, GainRider& rider, PitchCorrector& pitch, VoiceFx& fx, RoomReverb& reverb)
+{
+    const auto order = resolveModuleOrder (p.modulePositions, p.chainOrder);
+    for (int i = groupStarts[2]; i < groupStarts[4]; ++i)
+        switch ((Module) order[(size_t) i])
+        {
+            case Module::rider: rider.process (b, n, p.riderEnabled, p.riderTarget, p.riderRange, p.riderResponse, p.riderFloor); break;
+            case Module::pitch: pitch.process (b, n, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale); break;
+            case Module::clarity: processSpeechModule (b, n, p, speech, 2); break;
+            case Module::echo: processSpeechModule (b, n, p, speech, 3); break;
+            case Module::voiceFx: fx.process (b, n, p.fxEnabled ? p.fxMode : 0, p.fxAmount); break;
+            case Module::reverb: reverb.process (b, n, p.reverbEnabled, p.reverbSize, p.reverbMix); break;
+            default: break;
+        }
 }
 
 /** Exact chain latency in samples (gate lookahead + STFT + limiter lookahead).
@@ -289,7 +348,7 @@ struct Pipeline
     SpectralDenoiser denoiser;
     AutoEq eq;
     DynamicEq dynamicEq;
-    SpeechEffects speech;
+    std::array<SpeechEffects, 4> speech;
     PitchCorrector pitch;
     VoiceFx fx;
     GainRider rider;
@@ -315,7 +374,7 @@ struct Pipeline
         denoiser.prepare (sr);
         eq.prepare (sr, chans);
         dynamicEq.prepare (sr, chans);
-        speech.prepare (sr);
+        for (auto& effect : speech) effect.prepare (sr);
         pitch.prepare (sr);
         fx.prepare (sr);
         rider.prepare (sr);
@@ -344,7 +403,7 @@ struct Pipeline
         denoiser.reset();
         eq.reset();
         dynamicEq.reset();
-        speech.reset();
+        for (auto& effect : speech) effect.reset();
         pitch.reset();
         fx.reset();
         rider.reset();
@@ -383,21 +442,10 @@ struct Pipeline
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
 
-        gate.setParams (p.gateThresholdDb, p.gateCloseOffsetDb, p.gateRangeDb,
-                        p.gateAttackMs, p.gateHoldMs, p.gateReleaseMs,
-                        p.gateLookaheadMs, p.gateScFreq, p.gateEnabled);
-        const auto* gateClosing = gateReleaseLink.processGate (gate, buffer, numSamples,
-                                                               p.gateEnabled && p.gateRangeDb > 0.0f);
-
-        denoiser.setParams (p.nrEnabled, p.nrStrength, p.noiseMode);
-        denoiser.process (buffer, numSamples);
-        speech.process (buffer, numSamples, p.speech);
+        const auto* gateClosing = processInputModules (buffer, numSamples, p, gate, gateReleaseLink, denoiser, speech);
 
         processOrderedVoice (buffer, numSamples, p, eq, dynamicEq, compressor, deEsser, gateClosing);
-        rider.process (buffer, numSamples, p.riderEnabled, p.riderTarget, p.riderRange,
-                       p.riderResponse, p.riderFloor);
-        pitch.process (buffer, numSamples, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale);
-        fx.process (buffer, numSamples, p.fxEnabled ? p.fxMode : 0, p.fxAmount);
+        processFinishingModules (buffer, numSamples, p, speech, rider, pitch, fx, reverb);
 
         outGain.setTargetValue (dbToGain (p.outputGainDb));
         for (int n = 0; n < numSamples; ++n)
@@ -407,7 +455,6 @@ struct Pipeline
                 buffer.setSample (c, n, buffer.getSample (c, n) * g);
         }
 
-        reverb.process (buffer, numSamples, p.reverbEnabled, p.reverbSize, p.reverbMix);
         limiter.setParams (p.limiterEnabled, p.limiterCeilingDb);
         limiter.process (buffer, numSamples);
     }

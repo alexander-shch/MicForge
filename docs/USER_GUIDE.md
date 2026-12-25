@@ -57,7 +57,9 @@ If the reference is noisy, heavily compressed or clipped, the match may be unrel
 
 Select a row to open its controls. Each processing module has an **Enabled** switch. Drag knobs vertically, use the arrow keys when a knob has focus, double-click a knob to reset it, or double-click its value to type a number.
 
-The default order is Input Trim, Gate, Denoise, speech cleanup, EQ, Dynamic EQ, Compressor, De-Esser, Gain Rider, Pitch Correction, Voice FX, Output Trim, Reverb and Limiter. The optional new effects are off by default. **Global → Processor order** rearranges the EQ block, Compressor and De-Esser. Gate, denoise, the remaining effects and the final limiter stay in their fixed positions.
+The processing chain has three groups. **Input cleanup** contains Gate, Denoise, Plosive Filter and De-Click. **Tone and dynamics** contains EQ, Dynamic EQ, Compressor and De-Esser. **Finishing** contains Gain Rider, Pitch Correction, Clarity and Room Echo Reduction. Use the arrows to reorder processors within their group. Use **+** to add an inactive processor. The Limiter stays last. Input and output trim remain in Global.
+
+Voice FX and Reverb live in the **Effects** card on the standalone Superstar screen. Open **I'm a Superstar** to add or edit them. In a plugin host, the Effects card appears below the processing controls. Standalone creative effects are audible while Superstar is active.
 
 ### Gate
 
@@ -69,7 +71,7 @@ If word beginnings or endings disappear, lower the threshold or increase hold an
 
 ### Denoise
 
-Denoise uses the noise profile captured during calibration to reduce steady background sound. Raise **Amount** for more reduction. Lower it if speech sounds watery or metallic. Capture a new calibration if the background changes substantially.
+Denoise estimates a noise floor automatically when no calibration profile is available. A captured profile can improve consistency in a stable room. Raise **Amount** for more reduction. Lower it if speech sounds watery or metallic.
 
 **Noise mode** selects Balanced, Fan, Keyboard or Room. These modes weight the learned spectral profile by frequency. Keyboard mode also works best with a clean noise capture containing representative key clicks.
 

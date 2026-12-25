@@ -356,6 +356,19 @@ public:
         fftData.fill (0.0f);
         profileValid = false;
         for (auto& g : noisePsd) if (g > 0.0f) { profileValid = true; break; }
+        adaptiveNoise.fill (0.0f);
+        adaptiveFrames = 0;
+    }
+
+    void copyStateFrom (const SpectralChannel& other) noexcept
+    {
+        window = other.window; history = other.history; ola = other.ola;
+        if (fifo.size() == other.fifo.size()) std::copy (other.fifo.begin(), other.fifo.end(), fifo.begin());
+        fifoWrite = other.fifoWrite; fifoRead = other.fifoRead; fifoCount = other.fifoCount;
+        histPos = other.histPos; hopCounter = other.hopCounter; totalIn = other.totalIn;
+        gainState = other.gainState; fftData = other.fftData; noisePsd = other.noisePsd;
+        adaptiveNoise = other.adaptiveNoise; adaptiveFrames = other.adaptiveFrames;
+        profileValid = other.profileValid;
     }
 
     void setNoiseProfile (const std::array<float, numBins>& psd)
@@ -386,6 +399,8 @@ public:
             {
                 noisePsd = snapshot;
                 appliedVersion = version;
+                adaptiveNoise.fill (0.0f);
+                adaptiveFrames = 0;
                 profileValid = false;
                 for (auto g : noisePsd) if (g > 0.0f) { profileValid = true; break; }
                 gainState.fill (1.0f);
@@ -432,7 +447,20 @@ private:
 
         fft.performRealOnlyForwardTransform (fftData.data(), true);
 
-        if (enabled && profileValid)
+        if (! profileValid)
+        {
+            // Track a conservative noise floor per bin when no recorded profile exists.
+            for (int k = 0; k < numBins; ++k)
+            {
+                const float re = fftData[(size_t) (2 * k)], im = fftData[(size_t) (2 * k + 1)];
+                const float power = re * re + im * im;
+                auto& floor = adaptiveNoise[(size_t) k];
+                if (adaptiveFrames == 0) floor = power;
+                else floor += (power - floor) * (power < floor ? .12f : .0008f);
+            }
+            adaptiveFrames = std::min (adaptiveFrames + 1, 1000000);
+        }
+        if (enabled && (profileValid || adaptiveFrames > (int) (sr * .5 / hopSize)))
         {
             const float alpha = 1.0f + 2.0f * strength;           // over-subtraction 1..3
             const float floorGain = dbToGain (-(6.0f + 18.0f * strength));
@@ -449,7 +477,7 @@ private:
                 if (mode == 1) weight = .65f + .85f / (1.0f + hz / 500.0f);
                 if (mode == 2) weight = .65f + .85f * hz / (hz + 1800.0f);
                 if (mode == 3) weight = .7f + .7f / (1.0f + std::abs (hz - 1000.0f) / 1200.0f);
-                const float noise = noisePsd[(size_t) k] * alpha * weight;
+                const float noise = (profileValid ? noisePsd[(size_t) k] : adaptiveNoise[(size_t) k] * .55f) * alpha * weight;
                 float g2 = 1.0f;
                 if (pow > 1.0e-20f)
                     g2 = 1.0f - noise / std::max (pow, 1.0e-20f);
@@ -500,6 +528,8 @@ private:
     std::array<float, numBins> gainState {};
     std::array<float, 2 * fftSize> fftData {};
     std::array<float, numBins> noisePsd {};
+    std::array<float, numBins> adaptiveNoise {};
+    int adaptiveFrames = 0;
     std::array<std::atomic<float>, numBins> pendingPsd {};
     std::mutex publishMutex;
     std::atomic<std::uint64_t> pendingVersion { 0 };
@@ -519,6 +549,8 @@ public:
     int getLatencySamples() const noexcept { return fftSize - 1; }
     void prepare (double sr) { for (auto& channel : channels) channel.prepare (sr); }
     void reset() { for (auto& channel : channels) channel.reset(); }
+    void copyStateFrom (const SpectralDenoiser& other) noexcept
+    { for (size_t i = 0; i < channels.size(); ++i) channels[i].copyStateFrom (other.channels[i]); }
     void setNoiseProfile (const std::array<float, numBins>& psd)
     { for (auto& channel : channels) channel.setNoiseProfile (psd); }
     void setParams (bool enabled, float strength, int mode = 0)
@@ -537,21 +569,30 @@ private:
 class GateReleaseLink
 {
 public:
-    void prepare (int maxBlockSize)
+    void prepare (int maxBlockSize, int maxDelay = SpectralDenoiser::fftSize - 1)
     {
         block.resize ((size_t) std::max (1, maxBlockSize));
+        delay.resize ((size_t) std::max (1, maxDelay));
         reset();
     }
 
     void reset() noexcept
     {
-        delay.fill (0);
+        std::fill (delay.begin(), delay.end(), std::uint8_t { 0 });
         writePosition = 0;
+        activeDelay = -1;
         wasActive = false;
     }
 
+    void copyStateFrom (const GateReleaseLink& other) noexcept
+    {
+        if (delay.size() != other.delay.size()) return;
+        std::copy (other.delay.begin(), other.delay.end(), delay.begin());
+        writePosition = other.writePosition; activeDelay = other.activeDelay; wasActive = other.wasActive;
+    }
+
     const std::uint8_t* processGate (SpeechGate& gate, juce::AudioBuffer<float>& buffer,
-                                     int numSamples, bool active)
+                                     int numSamples, bool active, int downstreamDelay = SpectralDenoiser::fftSize - 1)
     {
         if (! active || (size_t) numSamples > block.size())
         {
@@ -560,20 +601,24 @@ public:
             return nullptr;
         }
 
+        downstreamDelay = std::max (0, std::min (downstreamDelay, (int) delay.size()));
+        if (activeDelay != downstreamDelay) { reset(); activeDelay = downstreamDelay; }
         wasActive = true;
         gate.process (buffer, numSamples, block.data());
+        if (downstreamDelay == 0) return block.data();
         for (int n = 0; n < numSamples; ++n)
         {
             std::swap (block[(size_t) n], delay[writePosition]);
-            if (++writePosition == delay.size()) writePosition = 0;
+            if (++writePosition == (size_t) downstreamDelay) writePosition = 0;
         }
         return block.data();
     }
 
 private:
-    std::array<std::uint8_t, SpectralDenoiser::fftSize - 1> delay {};
+    std::vector<std::uint8_t> delay;
     std::vector<std::uint8_t> block;
     size_t writePosition = 0;
+    int activeDelay = -1;
     bool wasActive = false;
 };
 

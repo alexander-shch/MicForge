@@ -170,13 +170,16 @@ public:
         echo.assign ((size_t) std::ceil (sr * .09) + 2, {});
         lp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 1800 / sr));
         hp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 300 / sr));
+        radioLp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 3400 / sr));
+        radioHp = (float) (1 - std::exp (-2 * juce::MathConstants<double>::pi * 350 / sr));
         reset();
     }
-    void reset() noexcept { low = bass = {}; pos = 0; phase = 0; }
+    void reset() noexcept { low = bass = radioLow = radioBass = {}; pos = 0; phase = 0; }
     void copyStateFrom (const VoiceFx& other) noexcept
     {
         if (echo.size() == other.echo.size()) std::copy (other.echo.begin(), other.echo.end(), echo.begin());
-        low = other.low; bass = other.bass; pos = other.pos; phase = other.phase;
+        low = other.low; bass = other.bass; radioLow = other.radioLow; radioBass = other.radioBass;
+        pos = other.pos; phase = other.phase;
     }
     void process (juce::AudioBuffer<float>& b, int samples, int mode, float amount)
     {
@@ -193,7 +196,12 @@ public:
                 const float x = b.getSample (c, n);
                 low[ch] += lp * (x - low[ch]); bass[ch] += hp * (x - bass[ch]);
                 float wet = x;
-                if (mode == 1) wet = std::tanh (2.0f * (x - .35f * bass[ch])) * .65f;
+                if (mode == 1)
+                {
+                    radioLow[ch] += radioLp * (x - radioLow[ch]);
+                    radioBass[ch] += radioHp * (radioLow[ch] - radioBass[ch]);
+                    wet = .8f * std::tanh (3.2f * (radioLow[ch] - radioBass[ch]));
+                }
                 if (mode == 2) wet = low[ch] - bass[ch];
                 if (mode == 3) wet = x * (.25f + .75f * osc);
                 if (mode == 4)
@@ -209,9 +217,9 @@ public:
     }
 private:
     double sr = 48000, phase = 0;
-    float lp = 0, hp = 0;
+    float lp = 0, hp = 0, radioLp = 0, radioHp = 0;
     int pos = 0;
-    std::array<float, 2> low {}, bass {};
+    std::array<float, 2> low {}, bass {}, radioLow {}, radioBass {};
     std::vector<std::array<float, 2>> echo;
 };
 } // namespace turdpolish

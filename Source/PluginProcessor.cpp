@@ -321,6 +321,7 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
         }
     };
     for (const auto& info : getParamTable()) cache (info.id);
+    for (auto* id : modulePositionIds) cache (id);
     for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
                       pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
                       pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled,
@@ -376,7 +377,8 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     eq.prepare (sampleRate, maxCh);
     dynamicEq.prepare (sampleRate, maxCh);
     rider.prepare (sampleRate);
-    speechEffects.prepare (sampleRate);
+    for (auto& effect : speechEffects) effect.prepare (sampleRate);
+    for (auto& effect : matchedSpeechEffects) effect.prepare (sampleRate);
     loudness.prepare (sampleRate);
     activity.prepare (sampleRate);
     pitch.prepare (sampleRate);
@@ -483,7 +485,7 @@ bool TurdPolishAudioProcessor::supportsSuperstar() const noexcept
 
 bool TurdPolishAudioProcessor::canEnableSuperstar() const noexcept
 {
-    return supportsSuperstar() && hasCalibrationProfile;
+    return supportsSuperstar();
 }
 
 void TurdPolishAudioProcessor::setSuperstarEnabled (bool enabled)
@@ -1386,6 +1388,11 @@ void TurdPolishAudioProcessor::setDisplayedEqValue (const char* id, float value)
 ChainParams TurdPolishAudioProcessor::readEffectiveParams (bool* active, ChainParams* base) const
 {
     auto p = safeChainParams (ChainParams::readWith ([this] (const char* id) { return rawValue (id); }));
+    if (supportsSuperstar() && ! superstarEnabled.load())
+    {
+        p.fxEnabled = false;
+        p.reverbEnabled = false;
+    }
     if (base) *base = p;
     ReferenceSettings r;
     const float amount = rawValue (pid::referenceAmount) * .01f;
@@ -1943,17 +1950,8 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             buffer.setSample (c, n, buffer.getSample (c, n) * g);
     }
 
-    // ---- gate (lookahead / pre-open) ----
-    gate.setParams (effective.gateThresholdDb, effective.gateCloseOffsetDb, effective.gateRangeDb,
-                    effective.gateAttackMs, effective.gateHoldMs, effective.gateReleaseMs,
-                    effective.gateLookaheadMs, effective.gateScFreq, effective.gateEnabled);
-    const auto* gateClosing = gateReleaseLink.processGate (gate, buffer, numSamples,
-                                                           effective.gateEnabled && effective.gateRangeDb > 0.0f);
-
-    // ---- spectral denoise ----
-    denoiser.setParams (effective.nrEnabled, effective.nrStrength, effective.noiseMode);
-    denoiser.process (buffer, numSamples);
-    speechEffects.process (buffer, numSamples, effective.speech);
+    const auto* gateClosing = processInputModules (buffer, numSamples, effective,
+                                                   gate, gateReleaseLink, denoiser, speechEffects);
 
     // Keep the calibrated chain running independently, even during a match.
     // Its filter, compressor and limiter histories remain untouched by the overlay.
@@ -1967,6 +1965,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             matchedRider = rider;
             matchedPitch.copyStateFrom (pitch);
             matchedVoiceFx.copyStateFrom (voiceFx);
+            matchedSpeechEffects = speechEffects;
             matchedCompressor = compressor;
             matchedDeEsser = deEsser;
             matchedReverb.reset();
@@ -1980,18 +1979,16 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     matchedWasActive = referenceActive;
     auto processVoice = [numSamples, gateClosing] (juce::AudioBuffer<float>& audio, const ChainParams& p,
                                                     AutoEq& e, DynamicEq& dyn, Compressor& c, DeEsser& d,
-                                                    GainRider& r, PitchCorrector& pc, VoiceFx& fx)
+                                                    GainRider& r, PitchCorrector& pc, VoiceFx& fx,
+                                                    std::array<SpeechEffects, 4>& speech, RoomReverb& room)
     {
         processOrderedVoice (audio, numSamples, p, e, dyn, c, d, gateClosing);
-        r.process (audio, numSamples, p.riderEnabled, p.riderTarget, p.riderRange,
-                   p.riderResponse, p.riderFloor);
-        pc.process (audio, numSamples, p.pitchEnabled, p.pitchStrength, p.pitchKey, p.pitchScale);
-        fx.process (audio, numSamples, p.fxEnabled ? p.fxMode : 0, p.fxAmount);
+        processFinishingModules (audio, numSamples, p, speech, r, pc, fx, room);
     };
-    processVoice (buffer, base, eq, dynamicEq, compressor, deEsser, rider, pitch, voiceFx);
+    processVoice (buffer, base, eq, dynamicEq, compressor, deEsser, rider, pitch, voiceFx, speechEffects, reverb);
     if (referenceActive)
         processVoice (matchedView, effective, matchedEq, matchedDynamicEq, matchedCompressor, matchedDeEsser,
-                      matchedRider, matchedPitch, matchedVoiceFx);
+                      matchedRider, matchedPitch, matchedVoiceFx, matchedSpeechEffects, matchedReverb);
 
     // ---- output trim ----
     const float outTrim = dbToGain (effective.outputGainDb);
@@ -2011,13 +2008,6 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
     // Apply the singing preset to the same After path the listener hears.
     const bool singing = superstarEnabled.load();
-    reverb.process (buffer, numSamples, base.reverbEnabled, base.reverbSize, base.reverbMix);
-    if (referenceActive)
-    {
-        matchedReverb.process (matchedView, numSamples,
-                               effective.reverbEnabled, effective.reverbSize, effective.reverbMix);
-    }
-
     if (supportsSuperstar())
         superstar.process (referenceActive ? matchedView : buffer, numSamples,
                            singing ? superstarMix.load() : 0.0f);
@@ -2319,6 +2309,8 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
                       pid::echoEnabled, pid::fxEnabled, pid::pitchEnabled, pid::riderEnabled, pid::dynamicEqEnabled }) set (id, 0);
     set (pid::eqEnabled, 1); set (pid::compEnabled, 1); set (pid::deessEnabled, 1);
     set (pid::referenceBypass, 1); set (pid::chainOrder, 0);
+    for (int i = 0; i < moduleCount; ++i)
+        set (modulePositionIds[(size_t) i], (float) defaultModulePositions[(size_t) i]);
     set (pid::eqGain[1], preset.lowMid); set (pid::eqGain[2], preset.presence); set (pid::eqGain[3], preset.air);
     set (pid::compThreshold, preset.compThreshold); set (pid::compRatio, preset.compRatio);
     set (pid::compMakeup, preset.makeup); set (pid::deessThreshold, preset.deessThreshold);
@@ -2455,6 +2447,19 @@ void TurdPolishAudioProcessor::setStateInformation (const void* data, int sizeIn
     juce::String profileWarning;
     const auto referenceJson = state.getProperty ("referenceProfile").toString();
     if (referenceJson.isNotEmpty()) importReferenceProfile (referenceJson, profileWarning);
+    // Older sessions have no position parameters. Restore their defaults before
+    // replacing state so a previously loaded custom order cannot leak into them.
+    for (int i = 0; i < moduleCount; ++i)
+    {
+        const auto* id = modulePositionIds[(size_t) i];
+        if (! state.getChildWithProperty ("id", id).isValid())
+        {
+            juce::ValueTree parameter ("PARAM");
+            parameter.setProperty ("id", id, nullptr);
+            parameter.setProperty ("value", (float) defaultModulePositions[(size_t) i], nullptr);
+            state.appendChild (parameter, nullptr);
+        }
+    }
     apvts.replaceState (state);
 
     // A missing or malformed profile must also clear the live denoiser.
