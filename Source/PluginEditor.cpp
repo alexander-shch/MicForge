@@ -1,4 +1,6 @@
 #include "PluginEditor.h"
+#include "ReleaseCheck.h"
+#include "ReleaseVersion.h"
 #include <BinaryData.h>
 #include <cstring>
 #include <iterator>
@@ -3036,6 +3038,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
       chain (p),
       calModal (p)
 {
+    updateCheckTarget->editor = this;
     if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     {
         muteMicButton.setWantsKeyboardFocus (true);
@@ -3073,7 +3076,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     helpButton.textColour = kText;
     helpButton.radius = 9.0f;
     helpButton.fontSize = 13.0f;
-    helpButton.setTooltip ("Open the TurdPolish user guide on GitHub");
+    helpButton.setTooltip ("Open the user guide on GitHub");
     const auto openGuide = []
     {
         const juce::URL guide ("https://github.com/alexander-shch/TurdPolish/blob/main/docs/USER_GUIDE.md");
@@ -3083,7 +3086,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     };
     helpButton.onClick = [this, openGuide]
     {
-        if (! processor.supportsSuperstar())
+        if (processor.wrapperType != juce::AudioProcessor::wrapperType_Standalone)
         {
             openGuide();
             return;
@@ -3091,7 +3094,8 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
 
         juce::PopupMenu menu;
         menu.addItem (1, "User guide");
-        menu.addItem (2, "Signal Check");
+        if (processor.supportsSuperstar()) menu.addItem (2, "Signal Check");
+        menu.addItem (3, "Check for updates", ! updateCheckRunning);
         juce::Component::SafePointer<TurdPolishAudioProcessorEditor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&helpButton),
             [safe, openGuide] (int choice)
@@ -3099,9 +3103,11 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
                 if (safe == nullptr) return;
                 if (choice == 1) openGuide();
                 if (choice == 2) safe->processor.showSignalCheck (safe->helpButton);
+                if (choice == 3) safe->checkForUpdates();
             });
     };
-    if (p.supportsSuperstar()) helpButton.setTooltip ("Open the user guide or Signal Check.");
+    if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        helpButton.setTooltip ("Open the user guide or check for updates.");
     consolePage.addAndMakeVisible (helpButton);
 
     presetButton.setButtonText ("Presets");
@@ -3315,6 +3321,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
 
 TurdPolishAudioProcessorEditor::~TurdPolishAudioProcessorEditor()
 {
+    updateCheckTarget->editor = nullptr;
     stopTimer();
     setLookAndFeel (nullptr);
 }
@@ -3367,6 +3374,55 @@ void TurdPolishAudioProcessorEditor::captureReferenceSource()
         return;
     processor.requestSessionStart (8.0);
     referenceCaptureDeadline = juce::Time::getMillisecondCounterHiRes() + 12000.0;
+}
+
+void TurdPolishAudioProcessorEditor::checkForUpdates()
+{
+    if (updateCheckRunning) return;
+    updateCheckRunning = true;
+    const auto target = updateCheckTarget;
+    const bool started = juce::Thread::launch ([target]
+    {
+        const auto result = turdpolish::updates::fetchLatestRelease();
+        juce::MessageManager::callAsync ([target, result]
+        {
+            auto* editor = target->editor;
+            if (editor == nullptr) return;
+            editor->updateCheckRunning = false;
+            const auto& latestTag = result.tag;
+            const auto latest = turdpolish::updates::parseReleaseVersion (latestTag.toStdString());
+            const auto installed = turdpolish::updates::parseReleaseVersion (TURDPOLISH_BUILD_VERSION);
+            const juce::String title ("TurdPolish Updates");
+            if (! latest || ! installed)
+            {
+                const auto message = result.status == 403 || result.status == 429
+                    ? "GitHub is limiting update checks. Please try again later."
+                    : "Could not check for updates. Check your internet connection and try again.";
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, title, message);
+                return;
+            }
+            if (*latest <= *installed)
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title,
+                    "No newer release found. Installed version: " + juce::String (TURDPOLISH_BUILD_VERSION) + ".");
+                return;
+            }
+            const auto releaseUrl = juce::URL ("https://github.com/alexander-shch/TurdPolish/releases/tag/" + latestTag);
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::InfoIcon, title,
+                "Version " + latestTag + " is available. You have " + juce::String (TURDPOLISH_BUILD_VERSION) + ".",
+                "Open release", "Later", editor,
+                juce::ModalCallbackFunction::create ([releaseUrl] (int choice)
+                {
+                    if (choice == 1) releaseUrl.launchInDefaultBrowser();
+                }));
+        });
+    });
+    if (! started)
+    {
+        updateCheckRunning = false;
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+            "TurdPolish Updates", "Could not start the update check. Please try again.");
+    }
 }
 
 void TurdPolishAudioProcessorEditor::choosePreset (bool save)

@@ -451,6 +451,7 @@ private:
     void startStopCalibration();
     void resetAllParameters();
     void choosePreset (bool save);
+    void checkForUpdates();
     void startGuidedCalibration();
     void enterStepPrep (turdpolish::CalibrationTake take, const juce::String& errorMessage = {});
     void startStepCountdown();
@@ -506,6 +507,10 @@ private:
     float superstarVoiceGlow = 0.0f;
     std::unique_ptr<juce::FileChooser> presetChooser;
     double presetFlashUntil = 0.0;
+    // The pointer is read and written only on the message thread.
+    struct UpdateCheckTarget { TurdPolishAudioProcessorEditor* editor = nullptr; };
+    std::shared_ptr<UpdateCheckTarget> updateCheckTarget = std::make_shared<UpdateCheckTarget>();
+    bool updateCheckRunning = false;
     std::unique_ptr<juce::FileChooser> referenceChooser;
     std::unique_ptr<juce::FileChooser> sessionChooser;
     juce::Label referenceUnavailable;

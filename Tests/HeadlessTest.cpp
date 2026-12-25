@@ -2,6 +2,8 @@
 #include "Calibration.h"
 #include "ReferenceMatch.h"
 #include "StandaloneRouting.h"
+#include "ReleaseVersion.h"
+#include "ReleaseCheck.h"
 #include <fstream>
 #include <cstdint>
 
@@ -625,10 +627,35 @@ static int testStandaloneRouting()
     return ok ? 0 : 1;
 }
 
-int main()
+static int testReleaseVersions()
 {
+    using turdpolish::updates::parseReleaseVersion;
+    const auto current = parseReleaseVersion ("0.10.2");
+    const auto next = parseReleaseVersion ("v0.10.10");
+    const bool ok = current && next && *next > *current
+        && parseReleaseVersion ("v1.0.0") > next
+        && ! parseReleaseVersion ("v0.10.3-beta")
+        && ! parseReleaseVersion ("v0.10")
+        && ! parseReleaseVersion ("v0.010.3")
+        && ! parseReleaseVersion ("v0.10.3.4")
+        && ! parseReleaseVersion ("v9999999999.0.0")
+        && ! parseReleaseVersion ("");
+    std::printf ("RELEASE versions: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+int main (int argc, char** argv)
+{
+    if (argc == 2 && juce::String (argv[1]) == "--check-updates")
+    {
+        const auto result = turdpolish::updates::fetchLatestRelease();
+        const bool valid = result.status == 200 && turdpolish::updates::parseReleaseVersion (result.tag.toStdString()).has_value();
+        std::printf ("UPDATE CHECK: HTTP %d, tag %s (%s)\n", result.status, result.tag.toRawUTF8(), valid ? "ok" : "failed");
+        return valid ? 0 : 1;
+    }
     int fails = 0;
     fails += testStandaloneRouting();
+    fails += testReleaseVersions();
     fails += testGate();
     fails += testGateRejectsShortClicksBelowThreshold();
     fails += testGateLinkedCompressorRelease();

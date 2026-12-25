@@ -16,7 +16,8 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 
 ## Header and meters
 
-- **Help** opens this guide. In the Windows standalone app, it also offers **Signal Check** for live levels and device details.
+- **Help** opens this guide in plugin hosts. In the standalone app, it also offers **Check for updates**. The Windows app additionally offers **Signal Check** for live levels and device details.
+- **Check for updates** compares your installed version with the latest published GitHub release. If a newer version is available, you can open its release page to download it. The app contacts GitHub only when you choose this action. Updates are installed manually.
 - **Presets** in the top bar opens **Save current preset** and **Load preset**. A `.turdpolish` preset stores all plugin parameters, the learned noise profile, and any Reference Match settings. The file picker starts in `Documents/TurdPolish/Presets` when available. Captured session audio is stored separately with **Save WAVs**.
 - **Reset** in **Sound controls** restores all parameter defaults, including EQ, and clears the active Reference Match. The learned noise profile is retained. Save a preset first if you want to keep the current match.
 - **Calibrate** runs guided calibration for room noise, normal speech and an optional loud take. During capture it reads **Done** for speech and **Stop & Use** for the timed takes. The resulting settings and noise profile are saved with the host's plugin state; the raw takes stay in memory only and are not saved, so they do not survive a state reload or sample-rate change. A failed take or analysis leaves the previous result in place and shows the reason in the Input Analyzer.
