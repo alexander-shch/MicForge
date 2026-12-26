@@ -236,7 +236,9 @@ private:
 
     TurdPolishAudioProcessor& proc;
     ConsoleButton playButton, loopButton, saveButton, loadButton;
-    juce::ToggleButton liveMonitorButton, localMonitorButton;
+    ConsoleButton beforeButton, afterButton;
+    juce::ToggleButton liveMonitorButton, localMonitorButton, levelMatchButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monitorAttach;
 
     bool lastPlaying = false;
@@ -295,6 +297,23 @@ private:
     void setParameter (const char* id, float value);
     int rowHeight() const;
     bool groupVisible (int group) const;
+};
+
+class ChainOverview : public CardComponent
+{
+public:
+    explicit ChainOverview (TurdPolishAudioProcessor&);
+    void refresh();
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    std::function<void (int)> onSelect;
+    static constexpr int preferredHeight = 114;
+
+private:
+    TurdPolishAudioProcessor& proc;
+    std::array<ConsoleButton, turdpolish::moduleCount> buttons;
+    std::array<bool, turdpolish::moduleCount> enabled {};
+    turdpolish::ModuleOrder order = turdpolish::defaultModuleOrder;
 };
 
 // Interactive EQ response and controls for the selected band.
@@ -546,6 +565,7 @@ private:
     DisclosureButton analysisHeader { "Analyze & compare", "Live graph, Before/After and Reference Match" };
     DisclosureButton processingHeader { "Sound controls", "Gate, EQ, compressor and more" };
     ChainCard chain, effectsChain;
+    ChainOverview chainOverview;
     FooterBar footer;
     std::vector<std::unique_ptr<ModulePanel>> modules;
     CalibrationModal calModal;

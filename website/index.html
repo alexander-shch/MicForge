@@ -34,7 +34,7 @@
         <a href="#how-it-works">How it works</a>
         <a href="https://github.com/alexander-shch/TurdPolish/blob/main/docs/USER_GUIDE.md">Documentation</a>
         <a class="nav-support" href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-heart"/></svg> Support</a>
-        <a class="nav-download" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon"><use href="#i-download"/></svg> Download</a>
+        <a class="nav-download" href="#download"><svg class="icon"><use href="#i-download"/></svg> Download</a>
       </nav>
     </div>
   </header>
@@ -47,18 +47,18 @@
           <h1>Your voice,<br><span>refined.</span></h1>
           <p class="hero-description">A complete microphone processing chain for clearer, more controlled sound. Calibrate to your space, then shape your voice in real time.</p>
           <div class="hero-actions">
-            <a class="button primary download-button" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon"><use href="#i-download"/></svg><span class="download-label"><strong>Download the app</strong><small class="download-count" title="GitHub release file downloads, including repeat downloads" hidden></small></span></a>
-            <a class="button support-button" href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-heart"/></svg> Support on Ko-fi</a>
+            <a class="button primary download-button" data-release="installer" href="#download"><svg class="icon"><use href="#i-download"/></svg><span class="download-label"><strong>Windows installer</strong><small class="download-count" title="GitHub release file downloads, including repeat downloads" hidden></small></span></a>
+            <a class="button secondary-button" href="#features">Explore processors</a>
           </div>
-          <p class="support-note">Enjoying TurdPolish? Help fund updates and new features.</p>
+          <p class="support-note">Enjoying TurdPolish? <a href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer">Support updates on Ko-fi</a>.</p>
           <div class="hero-visitors" hidden><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span id="hero-visitors-value"></span></div>
-          <div class="platforms"><span class="platform-label">AVAILABLE AS</span><span class="platform-pill">Standalone</span><span class="platform-pill">VST3</span><span class="platform-pill">AU</span></div>
+          <div class="platforms"><span class="platform-label">WINDOWS BUILDS</span><span class="platform-pill">Standalone</span><span class="platform-pill">VST3</span></div>
         </div>
         <div class="hero-visual">
           <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
           <div class="console-frame">
             <div class="frame-bar"><span class="frame-dots"><i></i><i></i><i></i></span><span>VOICE CONSOLE</span><span class="frame-index">01 / 01</span></div>
-            <div class="console-image"><img src="assets/standalone.png" alt="TurdPolish standalone interface showing live meters, session playback and sound controls" width="880" height="640"></div>
+            <div class="console-image"><img src="assets/standalone.png" alt="TurdPolish standalone interface showing live meters, session playback and the active processing chain" width="880" height="700"></div>
           </div>
           <div class="visual-caption"><span><i></i> STANDALONE INTERFACE</span><span>REAL PRODUCT VIEW</span></div>
         </div>
@@ -71,18 +71,6 @@
         <div class="capability"><span class="cap-icon"><svg class="icon"><use href="#i-plug"/></svg></span><div><h2>Flexible routing</h2><p>Standalone or compatible hosts.</p></div></div>
       </div>
     </div>
-    <section class="video-section" id="video" aria-labelledby="video-title">
-      <div class="shell video-layout">
-        <div class="video-copy">
-          <div class="eyebrow"><span class="eyebrow-line"></span> FEATURED VIDEO</div>
-          <h2 id="video-title">Watch the video.</h2>
-          <a class="text-link" href="https://youtu.be/PTLiZMXd7Ug" target="_blank" rel="noopener noreferrer">Watch on YouTube <svg class="icon"><use href="#i-arrow"/></svg></a>
-        </div>
-        <div class="video-frame">
-          <iframe width="560" height="315" src="https://www.youtube.com/embed/PTLiZMXd7Ug?si=racX1006BzFDcKTi" title="TurdPolish video on YouTube" frameborder="0" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-        </div>
-      </div>
-    </section>
     <section class="section shell" id="features">
       <div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span> THE PROCESSING CHAIN</div><h2>Shape every part of your sound.</h2><p>Explore the main processors. Screenshots use example settings. Add optional processors with + and reorder them within their group using the arrows. Creative effects have their own <a class="text-link" href="#superstar">Superstar section</a>.</p></div>
       <div class="chain-stages" aria-label="Processing groups in signal order">
@@ -92,6 +80,15 @@
         <div><small>04 / OUTPUT</small><strong>Final safety</strong><span>Limiter stays last</span></div>
       </div>
       <div class="chain-layout">
+        <div class="mobile-module-picker">
+          <label id="mobile-module-label" for="mobile-module">Explore a processor</label>
+          <select id="mobile-module" aria-controls="chain-panel">
+            <optgroup label="Input cleanup"><option value="gate">Gate</option><option value="denoise">Denoise</option><option value="plosive">Plosive Filter</option><option value="de-click">De-Click</option></optgroup>
+            <optgroup label="Tone and dynamics"><option value="eq" selected>EQ</option><option value="dynamic-eq">Dynamic EQ</option><option value="compressor">Compressor</option><option value="de-esser">De-Esser</option></optgroup>
+            <optgroup label="Finishing"><option value="gain-rider">Gain Rider</option><option value="clarity">Clarity</option><option value="room-echo">Room Echo Reduction</option></optgroup>
+            <optgroup label="Final safety"><option value="limiter">Limiter</option></optgroup>
+          </select>
+        </div>
         <div class="chain-tabs" role="tablist" aria-label="Processing modules" aria-orientation="vertical">
           <div class="chain-tab-heading" role="presentation">Input cleanup</div>
           <button role="tab" id="tab-gate" aria-controls="chain-panel" aria-selected="false" tabindex="-1" data-module="gate"><span>01</span> Gate <b>↗</b></button>
@@ -116,6 +113,18 @@
           <p id="module-description">Shape the frequency balance with editable filter points and clearly labeled frequency zones.</p>
           <p class="module-context" id="module-context">Shown in the default processing chain.</p>
           <div class="panel-image"><img id="module-image" src="assets/eq.png" alt="TurdPolish EQ controls in the default processing chain" width="880" height="560" loading="lazy"></div>
+        </div>
+      </div>
+    </section>
+    <section class="video-section" id="video" aria-labelledby="video-title">
+      <div class="shell video-layout">
+        <div class="video-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span> FEATURED VIDEO</div>
+          <h2 id="video-title">Watch the video.</h2>
+          <a class="text-link" href="https://youtu.be/PTLiZMXd7Ug" target="_blank" rel="noopener noreferrer">Watch on YouTube <svg class="icon"><use href="#i-arrow"/></svg></a>
+        </div>
+        <div class="video-frame">
+          <iframe width="560" height="315" src="https://www.youtube.com/embed/PTLiZMXd7Ug?si=racX1006BzFDcKTi" title="TurdPolish video on YouTube" frameborder="0" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
         </div>
       </div>
     </section>
@@ -153,8 +162,8 @@
         <a class="text-link" href="https://github.com/alexander-shch/TurdPolish/blob/main/docs/INSTALLATION.md">Read the installation guide <svg class="icon"><use href="#i-arrow"/></svg></a>
       </div>
     </section>
-    <section class="shell download-section">
-      <div class="download-card"><div><div class="eyebrow"><span class="eyebrow-line"></span> DOWNLOAD</div><h2>Ready to polish your sound?</h2><p>Find the latest builds and release notes on GitHub.</p></div><div class="download-actions"><a class="button primary download-button" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon"><use href="#i-download"/></svg><span class="download-label"><strong>Download the app</strong><small class="download-count" title="GitHub release file downloads, including repeat downloads" hidden></small></span></a><a class="button support-button" href="https://ko-fi.com/softx" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-heart"/></svg> Support on Ko-fi</a></div></div>
+    <section class="shell download-section" id="download">
+      <div class="download-card"><div><div class="eyebrow"><span class="eyebrow-line"></span> DOWNLOAD</div><h2>Ready to polish your sound?</h2><p>Install the Windows standalone app and VST3, or get the VST3 ZIP for your audio host.</p><p class="download-hint" id="download-hint">Download links open the latest GitHub release.</p><a class="text-link release-link" href="https://github.com/alexander-shch/TurdPolish/releases/latest">Release notes and all files <svg class="icon"><use href="#i-arrow"/></svg></a></div><div class="download-actions"><a class="button primary" data-release="installer" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon"><use href="#i-download"/></svg> Windows installer</a><a class="button secondary-button" data-release="vst3" href="https://github.com/alexander-shch/TurdPolish/releases/latest"><svg class="icon"><use href="#i-download"/></svg> VST3 ZIP</a></div></div>
     </section>
   </main>
   <footer><div class="shell footer-inner"><a class="brand" href="#top"><img src="assets/dial-mark.svg" alt="" width="32" height="32"><span>TurdPolish</span></a><span>AfterHoursAudio</span><a href="https://github.com/alexander-shch/TurdPolish">GitHub repository ↗</a></div></footer>

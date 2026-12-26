@@ -10,9 +10,9 @@ For Discord and other Windows apps that select a microphone device, see
 1. Add TurdPolish to your microphone's effects chain in a compatible host. On Windows, install the entire `TurdPolish.vst3` bundle in `C:\Program Files\Common Files\VST3` and rescan plugins if needed.
 2. Set your microphone to a comfortable recording level and avoid clipping. The Windows standalone app connects your devices automatically and shows the microphone name to select in your receiving app.
 3. Press **Calibrate** to start the guided calibration. First record **room noise** for about 4 seconds. Stay quiet and keep the same mic gain you'll use for speech. Then read the **normal speech** script at your own pace, 15–30 cm from the mic, and click **Done** when finished. The speech recording stops automatically at 30 seconds. Finally, capture the optional **loud take** for about 5 seconds or choose **Skip Loud**. You can also choose **Retake Noise** or **Retake Speech** at this step.
-4. Once analysis finishes, press **Play** in Session and switch **Before** and **After** in **Analyze & compare** to hear the result. Open **Sound controls** to edit the processing chain. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
+4. Once analysis finishes, press **Play** in Session and switch **Before** and **After** under **Listen** to hear the result. Use **Level match** for a loudness-matched comparison. Open **Sound controls** to edit the processing chain. When your room, microphone position or interface gain changes, retake the affected take and press **Recalibrate** (it re-runs analysis from the stored takes without recording again, and re-applies Reference Match if you loaded a reference sample).
 
-Click **Analyze & compare** or **Sound controls** to open or close that section. Closing a section only hides its controls. The input and output meters and session playback stay at the top.
+Click **Analyze & compare** or **Sound controls** to open or close that section. The collapsed Sound controls view shows the active chain in processing order. Select a processor there to open its controls. Closing a section only hides its controls. The input and output meters and session playback stay at the top.
 
 ## Header and meters
 
@@ -28,7 +28,7 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 ## Input Analyzer and listening
 
 - **Before** sends the dry microphone signal to the output, or plays the raw capture during session playback. **After** sends the processed signal, or plays the processed capture. The live comparison is latency-aligned and crossfaded to make switching smoother.
-- **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. It changes comparison playback only, not the processed live output.
+- **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. Matching also applies to live comparison and may reduce both sides to prevent clipping.
 - **Dynamics** shows live input peak, gate detector level and compressor input peak. Colored dotted lines mark the thresholds for enabled processors. Move the relevant threshold while speaking to see where the signal crosses it. The compressor receives the signal after EQ.
 - **Curve** shows the reference, input and predicted EQ response after a reference is available. The response updates as you adjust EQ. Hover over a line to highlight it. The prediction shows EQ shaping and excludes dynamics processing.
 - **Captured room noise**, **Captured speech**, and **Calibration SNR** come from the calibration takes. The live **Gate detector** trace instead shows the peak of the gate's filtered envelope, after input trim. Older saved calibrations without level readings can still process the microphone.
@@ -37,7 +37,7 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 ## Session
 
 - **Play** auditions the most recent successful calibration: the session is your stored takes joined in order (room noise, normal speech, then the optional loud take if captured), separated by 250 ms of silence. **Loop** repeats it. The playhead follows playback.
-- In the standalone app, click **Live** under the logo to stop the live feed and **Muted** to resume it. **Local monitor** in Session lets you hear the virtual microphone through the Windows playback device. In a plugin host, **Live Monitor** controls whether the live mic reaches the host output. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for device settings.
+- In the standalone app, click **Live** under the logo to stop the live feed and **Muted** to resume it. The device names beside the button show the input and output route. Hover over them for the receiving-app guidance. **Local monitor** in Session lets you hear the virtual microphone through the Windows playback device. In a plugin host, **Live Monitor** controls whether the live mic reaches the host output. Calibration still captures the raw input. See [standalone routing](STANDALONE.md) for device settings.
 - Adjusting parameters rerenders the processed session in the background. The previous render remains available until the new one is ready.
 - **Save WAVs** writes the raw and processed pair to `Documents/TurdPolish/Sessions`. Sessions are held in memory and replaced by the next successful calibration. Save the WAVs if you want to keep them.
 

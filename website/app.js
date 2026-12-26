@@ -26,10 +26,12 @@ function selectModule(tab, group, focus = false) {
     item.setAttribute('aria-selected', String(active));
     item.tabIndex = active ? 0 : -1;
   }
-  document.querySelector(isEffect ? '#effect-panel' : '#chain-panel').setAttribute('aria-labelledby', tab.id);
+  document.querySelector(isEffect ? '#effect-panel' : '#chain-panel').setAttribute('aria-labelledby',
+    !isEffect && mobile.matches ? 'mobile-module-label' : tab.id);
   document.querySelector(isEffect ? '#effect-title' : '#module-title').textContent = module.title;
   document.querySelector(isEffect ? '#effect-description' : '#module-description').textContent = module.description;
   if (!isEffect) {
+    document.querySelector('#mobile-module').value = key;
     document.querySelector('#module-number').textContent = module.number;
     document.querySelector('#module-context').textContent = module.optional
       ? 'Shown after adding it to the processing chain with +.' : 'Shown in the default processing chain.';
@@ -59,7 +61,16 @@ for (const tab of tabs) {
 
 const mobile = window.matchMedia('(max-width: 700px)');
 const tabList = document.querySelector('.chain-tabs');
-function updateOrientation() { tabList.setAttribute('aria-orientation', 'vertical'); }
+function updateOrientation() {
+  tabList.setAttribute('aria-orientation', 'vertical');
+  document.querySelector('#chain-panel').setAttribute('role', mobile.matches ? 'region' : 'tabpanel');
+  const selected = tabs.find(tab => tab.getAttribute('aria-controls') === 'chain-panel' && tab.getAttribute('aria-selected') === 'true');
+  if (selected) document.querySelector('#chain-panel').setAttribute('aria-labelledby', mobile.matches ? 'mobile-module-label' : selected.id);
+}
+document.querySelector('#mobile-module').addEventListener('change', event => {
+  const tab = tabs.find(item => item.dataset.module === event.target.value && item.getAttribute('aria-controls') === 'chain-panel');
+  if (tab) selectModule(tab, tabs.filter(item => item.getAttribute('aria-controls') === 'chain-panel'));
+});
 mobile.addEventListener('change', updateOrientation);
 updateOrientation();
 
@@ -106,3 +117,21 @@ async function showProjectMetrics() {
   }
 }
 showProjectMetrics();
+
+async function setReleaseLinks() {
+  try {
+    const response = await fetch('/api/releases');
+    if (!response.ok) return;
+    const downloads = await response.json();
+    const keys = ['installer', 'vst3'];
+    for (const key of keys) {
+      if (typeof downloads[key] !== 'string') continue;
+      for (const link of document.querySelectorAll(`[data-release="${key}"]`)) link.href = downloads[key];
+    }
+    if (keys.every(key => typeof downloads[key] === 'string'))
+      document.querySelector('#download-hint').textContent = 'Direct downloads from the latest GitHub release.';
+  } catch {
+    // Keep the release-page links available when release information is offline.
+  }
+}
+setReleaseLinks();

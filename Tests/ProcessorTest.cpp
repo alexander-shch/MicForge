@@ -506,6 +506,9 @@ static int testSuperstarPitch()
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         editor->selectModule ((int) Module::eq);
         ok = snapshot ("ui_superstar_chain.png") && ok;
+        // Give every processor enough vertical room to avoid capturing the viewport scrollbar.
+        editor->setSize (880, 1300);
+        constexpr int sitePanelTop = 448;
         struct SiteModule { Module id; const char* file; };
         for (auto item : { SiteModule { Module::gate, "ui_site_gate.png" },
                            SiteModule { Module::denoise, "ui_site_denoise.png" },
@@ -515,7 +518,7 @@ static int testSuperstarPitch()
                            SiteModule { Module::limiter, "ui_site_limiter.png" } })
         {
             editor->selectModule ((int) item.id);
-            ok = siteSnapshot (item.file, { 0, 420, 880, 560 }) && ok;
+            ok = siteSnapshot (item.file, { 0, sitePanelTop, 880, 560 }) && ok;
         }
         // Optional processors are shown after adding that processor to the chain.
         for (auto item : { SiteModule { Module::plosive, "ui_site_plosive.png" },
@@ -529,7 +532,7 @@ static int testSuperstarPitch()
             enabled->setValueNotifyingHost (1);
             juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
             editor->selectModule ((int) item.id);
-            ok = siteSnapshot (item.file, { 0, 420, 880, 560 }) && ok;
+            ok = siteSnapshot (item.file, { 0, sitePanelTop, 880, 560 }) && ok;
             enabled->setValueNotifyingHost (0);
         }
         // Superstar opens these controls in a separate panel.
@@ -581,7 +584,8 @@ static int saveCurrentConsoleSnapshot()
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     proc->setMicStatusHandlers ([]
     {
-        return StandaloneMicStatus { "In Discord or a recorder, choose CABLE Output (VB-Audio Virtual Cable)", {}, false };
+        return StandaloneMicStatus { "In Discord or a recorder, choose CABLE Output (VB-Audio Virtual Cable)", {}, false,
+                                     "Microphone", "CABLE Input (VB-Audio Virtual Cable)" };
     }, {});
     proc->setPlayConfigDetails (2, 2, sr, 256);
     proc->prepareToPlay (sr, 256);
@@ -614,7 +618,7 @@ static int saveCurrentConsoleSnapshot()
     std::unique_ptr<TurdPolishAudioProcessorEditor> editor (dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
     if (editor && ok)
     {
-        editor->setSize (880, 640);
+        editor->setSize (880, 700);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true);
         auto file = juce::File::getCurrentWorkingDirectory().getChildFile ("build/ui_site_console.png");
@@ -761,6 +765,65 @@ static int testConcurrentExports()
     return ok ? 0 : 1;
 }
 
+static int testSessionCompareControls()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    SessionBar bar (*proc);
+    bar.setSize (680, 120);
+    bar.refresh();
+    auto* before = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-before"));
+    auto* after = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-after"));
+    auto* match = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-level-match"));
+    if (before == nullptr || after == nullptr || match == nullptr) return 1;
+    auto& params = proc->getAPVTS();
+    auto value = [&] (const char* id) { return params.getRawParameterValue (id)->load() > .5f; };
+    bool ok = ! before->getBounds().intersects (after->getBounds())
+           && ! after->getBounds().intersects (match->getBounds())
+           && bar.getLocalBounds().contains (match->getBounds());
+    before->onClick();
+    ok = ok && value (pid::compareDry) && before->getToggleState() && ! after->getToggleState();
+    after->onClick();
+    ok = ok && ! value (pid::compareDry) && ! before->getToggleState() && after->getToggleState();
+    match->setToggleState (true, juce::sendNotificationSync);
+    ok = ok && value (pid::compareMatch);
+    params.getParameter (pid::compareDry)->setValueNotifyingHost (1.0f);
+    bar.refresh();
+    ok = ok && before->getToggleState() && ! after->getToggleState();
+    if (! ok) std::printf ("FAIL: session compare controls\n");
+    return ok ? 0 : 1;
+}
+
+static int testChainOverview()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    ChainOverview overview (*proc);
+    overview.setSize (760, ChainOverview::preferredHeight);
+    auto button = [&] (Module id)
+    {
+        return dynamic_cast<juce::Button*> (overview.findChildWithID ("chain-overview-" + juce::String ((int) id)));
+    };
+    auto* gate = button (Module::gate);
+    auto* plosive = button (Module::plosive);
+    auto* limiter = button (Module::limiter);
+    auto* pitch = button (Module::pitch);
+    if (gate == nullptr || plosive == nullptr || limiter == nullptr || pitch == nullptr) return 1;
+    auto& params = proc->getAPVTS();
+    params.getParameter (pid::gateEnabled)->setValueNotifyingHost (1.0f);
+    params.getParameter (pid::plosiveEnabled)->setValueNotifyingHost (0.0f);
+    overview.refresh();
+    bool ok = gate->isVisible() && ! plosive->isVisible() && limiter->isVisible() && ! pitch->isVisible();
+    int selected = -1;
+    overview.onSelect = [&] (int id) { selected = id; };
+    gate->onClick();
+    ok = ok && selected == (int) Module::gate;
+    params.getParameter (pid::plosiveEnabled)->setValueNotifyingHost (1.0f);
+    overview.refresh();
+    ok = ok && plosive->isVisible() && overview.getLocalBounds().contains (plosive->getBounds())
+            && ! gate->getBounds().intersects (plosive->getBounds());
+    if (! ok) std::printf ("FAIL: chain overview controls\n");
+    return ok ? 0 : 1;
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);
@@ -770,6 +833,8 @@ int main (int argc, char** argv)
     if (argc == 2 && juce::String (argv[1]) == "--test-concurrent-exports")
         return testConcurrentExports();
     int fails = testRealtimeSessionOwnership();
+    fails += testSessionCompareControls();
+    fails += testChainOverview();
     fails += testConcurrentExports();
     fails += testVoiceDynamicsIntegration();
     fails += testExpandedChain();

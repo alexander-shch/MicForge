@@ -729,7 +729,16 @@ private:
                         break;
                     }
         }
-        return { hint, {}, isAudioInputMuted() };
+        const auto setup = window->getDeviceManager().getAudioDeviceSetup();
+        StandaloneMicStatus status { hint, {}, isAudioInputMuted(), setup.inputDeviceName, setup.outputDeviceName };
+        if (auto* device = window->getDeviceManager().getCurrentAudioDevice())
+        {
+            if (status.inputDevice.isEmpty() && device->getActiveInputChannels().countNumberOfSetBits() > 0)
+                status.inputDevice = device->getName();
+            if (status.outputDevice.isEmpty() && device->getActiveOutputChannels().countNumberOfSetBits() > 0)
+                status.outputDevice = device->getName();
+        }
+        return status;
     }
 
     void recoverMic (juce::Component& anchor)

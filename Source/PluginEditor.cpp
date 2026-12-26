@@ -1552,6 +1552,38 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     loadButton.onClick = [this] { if (onLoadWav) onLoadWav(); };
     addAndMakeVisible (loadButton);
 
+    auto setupCompare = [this] (ConsoleButton& button, const char* label, bool before)
+    {
+        button.setButtonText (label);
+        button.setComponentID (before ? "session-before" : "session-after");
+        button.fill = kControl;
+        button.border = kCardBorder;
+        button.textColour = kTextSoft;
+        button.onFill = before ? kAmber : kAccent;
+        button.onTextColour = kDark;
+        button.fontSize = 12.0f;
+        button.setTooltip (before ? "Hear the raw microphone signal." : "Hear the processed signal.");
+        button.onClick = [this, before]
+        {
+            if (auto* param = proc.getAPVTS().getParameter (pid::compareDry))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (before ? 1.0f : 0.0f);
+                param->endChangeGesture();
+            }
+            refresh();
+        };
+        addAndMakeVisible (button);
+    };
+    setupCompare (beforeButton, "Before", true);
+    setupCompare (afterButton, "After", false);
+    levelMatchButton.setButtonText ("Level match");
+    levelMatchButton.setComponentID ("session-level-match");
+    levelMatchButton.setTooltip ("Match the levels of Before and After for a fair comparison.");
+    matchAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        proc.getAPVTS(), pid::compareMatch, levelMatchButton);
+    addAndMakeVisible (levelMatchButton);
+
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
     if (! standalone)
     {
@@ -1598,6 +1630,9 @@ void SessionBar::resized()
         localMonitorButton.setBounds (getWidth() - 18 - 132, y - 2, 132, 30);
     else
         liveMonitorButton.setBounds (getWidth() - 18 - 164, y - 2, 164, 30);
+    beforeButton.setBounds (68, 66, 75, 28);
+    afterButton.setBounds (147, 66, 66, 28);
+    levelMatchButton.setBounds (225, 65, 145, 30);
 }
 
 void SessionBar::updateButtons (bool playing, bool hasSession)
@@ -1615,6 +1650,9 @@ void SessionBar::updateButtons (bool playing, bool hasSession)
     saveButton.setEnabled (hasSession && ! calBusy && ! saveBusy);
 
     const bool loop = proc.isSessionLoop();
+    const bool before = proc.getAPVTS().getRawParameterValue (pid::compareDry)->load() > 0.5f;
+    beforeButton.setToggleState (before, juce::dontSendNotification);
+    afterButton.setToggleState (! before, juce::dontSendNotification);
     if (loopButton.getToggleState() != loop)
         loopButton.setToggleState (loop, juce::dontSendNotification);
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
@@ -1672,7 +1710,7 @@ void SessionBar::paint (juce::Graphics& g)
     g.setColour (kTextDim);
     g.drawText ("SESSION", 18, 8, 240, 14, juce::Justification::centredLeft, false);
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    g.drawText (standalone ? "LISTENING" : "LIVE MONITOR",
+    g.drawText (standalone ? "LOCAL MONITOR" : "LIVE MONITOR",
                 w - 18 - 164, 8, 164, 14, juce::Justification::centredRight, false);
 
     const bool playing = proc.isSessionPlaying();
@@ -1775,14 +1813,14 @@ void SessionBar::paint (juce::Graphics& g)
     }
     else if (playing)
     {
-        status = before ? ("Playing Before" + kDash + "raw microphone, no processing. Toggle After to hear the chain.")
-                        : ("Playing After" + kDash + "processed chain. Toggle Before to hear the raw microphone.");
+        status = before ? ("Playing Before" + kDash + "raw microphone")
+                        : ("Playing After" + kDash + "processed signal");
         statusCol = before ? kAmber : kAccent;
     }
     else if (hasSession)
     {
         status = "Session ready (" + formatSeconds (proc.getSessionDurationSeconds()) + " s)" + kDash
-                 + "press Play, then open Analyze & compare for Before/After.";
+                 + "press Play to compare.";
         statusCol = kTextDim;
     }
     else
@@ -1793,7 +1831,87 @@ void SessionBar::paint (juce::Graphics& g)
 
     g.setFont (uiFont (11.5f, showTransient));
     g.setColour (statusCol);
-    g.drawText (status, 18, 72, w - 36, 16, juce::Justification::centredLeft, true);
+    g.drawText ("LISTEN", 18, 66, 48, 28, juce::Justification::centredLeft, false);
+    g.drawText (status, 18, 99, w - 36, 16, juce::Justification::centredLeft, true);
+}
+
+//==============================================================================
+namespace
+{
+constexpr std::array<int, 4> overviewGroups { 0, 1, 2, 4 };
+}
+
+ChainOverview::ChainOverview (TurdPolishAudioProcessor& p) : proc (p)
+{
+    for (int i = 0; i < moduleCount; ++i)
+    {
+        auto& button = buttons[(size_t) i];
+        button.setComponentID ("chain-overview-" + juce::String (i));
+        button.setButtonText (moduleNames[(size_t) i]);
+        button.fill = kControl;
+        button.border = kCardBorder;
+        button.textColour = kTextSoft;
+        button.fontSize = 11.0f;
+        button.setWantsKeyboardFocus (true);
+        button.setTooltip ("Open " + juce::String (moduleNames[(size_t) i]) + " controls");
+        button.onClick = [this, i] { if (onSelect) onSelect (i); };
+        addChildComponent (button);
+    }
+    refresh();
+}
+
+void ChainOverview::refresh()
+{
+    const auto p = proc.getDisplayedChainParams();
+    const auto nextOrder = resolveModuleOrder (p.modulePositions, p.chainOrder);
+    bool changed = nextOrder != order;
+    order = nextOrder;
+    for (int i = 0; i < moduleCount; ++i)
+    {
+        const auto* value = proc.getAPVTS().getRawParameterValue (moduleEnabledId (i));
+        const bool on = value != nullptr && value->load() > .5f;
+        if (enabled[(size_t) i] != on) { enabled[(size_t) i] = on; changed = true; }
+    }
+    if (changed) { resized(); repaint(); }
+}
+
+void ChainOverview::resized()
+{
+    for (auto& button : buttons) button.setVisible (false);
+    for (int row = 0; row < (int) overviewGroups.size(); ++row)
+    {
+        int x = 170;
+        for (const int id : order)
+        {
+            if (moduleGroup (id) != overviewGroups[(size_t) row]
+                || (! enabled[(size_t) id] && id != (int) Module::limiter)) continue;
+            auto& button = buttons[(size_t) id];
+            const auto label = juce::String (moduleNames[(size_t) id])
+                + (enabled[(size_t) id] ? "" : " (off)");
+            button.setButtonText (label);
+            const int width = label.length() * 8 + 22;
+            button.setBounds (x, 6 + row * 25, width, 23);
+            button.setVisible (true);
+            x += width + 5;
+        }
+    }
+}
+
+void ChainOverview::paint (juce::Graphics& g)
+{
+    CardComponent::paint (g);
+    g.setFont (uiFont (10.5f, true));
+    g.setColour (kTextDim);
+    for (int row = 0; row < (int) overviewGroups.size(); ++row)
+    {
+        const int group = overviewGroups[(size_t) row];
+        g.drawText (moduleGroupNames[(size_t) group], 16, 6 + row * 25, 148, 23,
+                    juce::Justification::centredLeft, false);
+        bool any = false;
+        for (int id : order) if (moduleGroup (id) == group && enabled[(size_t) id]) any = true;
+        if (! any && group != 4)
+            g.drawText ("None added", 170, 6 + row * 25, 130, 23, juce::Justification::centredLeft, false);
+    }
 }
 
 //==============================================================================
@@ -3289,6 +3407,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
       sessionBar (p),
       chain (p),
       effectsChain (p, true),
+      chainOverview (p),
       calModal (p)
 {
     updateCheckTarget->editor = this;
@@ -3318,7 +3437,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
         consolePage.addAndMakeVisible (muteMicButton);
         micStatusLabel.setFont (uiFont (12.0f));
         micStatusLabel.setColour (juce::Label::textColourId, kTextSoft);
-        micStatusLabel.setInterceptsMouseClicks (false, false);
+        micStatusLabel.setInterceptsMouseClicks (true, false);
         consolePage.addAndMakeVisible (micStatusLabel);
         muteMicAttachment->sendInitialUpdate();
     }
@@ -3463,6 +3582,12 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     consolePage.addAndMakeVisible (sessionBar);
     consolePage.addAndMakeVisible (analysisHeader);
     consolePage.addAndMakeVisible (processingHeader);
+    consolePage.addAndMakeVisible (chainOverview);
+    chainOverview.onSelect = [this] (int index)
+    {
+        selectModule (index);
+        revealPanel (processingHeader, 170);
+    };
     analysisHeader.onClick = [this]
     {
         setAnalysisExpanded (analysisHeader.getToggleState());
@@ -4433,6 +4558,7 @@ void TurdPolishAudioProcessorEditor::timerCallback()
                                              : (processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb()));
     meters.setState (inDb, outDb, gr, processor.getIntegratedLoudness(), processor.getTruePeak());
     chain.refreshEnabledStates();
+    chainOverview.refresh();
     effectsChain.refreshEnabledStates();
 
     // footer
@@ -4555,7 +4681,8 @@ void TurdPolishAudioProcessorEditor::updateMicStatus()
     const bool needsAction = status.action.isNotEmpty();
     const auto text = needsAction ? status.action : juce::String (muted ? "Muted" : "Live");
     if (muteMicButton.getButtonText() == text && micStatus.message == status.message
-        && micStatus.inputMuted == status.inputMuted)
+        && micStatus.action == status.action && micStatus.inputMuted == status.inputMuted
+        && micStatus.inputDevice == status.inputDevice && micStatus.outputDevice == status.outputDevice)
         return;
 
     micStatus = status;
@@ -4563,9 +4690,16 @@ void TurdPolishAudioProcessorEditor::updateMicStatus()
     muteMicButton.setTitle (needsAction ? text : juce::String (muted ? "Muted. Click to unmute." : "Live. Click to mute."));
     muteMicButton.setToggleState (muted || needsAction, juce::dontSendNotification);
     muteMicButton.glyph = needsAction ? ConsoleButton::Glyph::none : ConsoleButton::Glyph::speaker;
+    const auto route = "Input: " + status.inputDevice + "  /  Output: " + status.outputDevice;
+    const bool showRoute = ! needsAction && status.inputDevice.isNotEmpty() && status.outputDevice.isNotEmpty();
+    const auto detail = showRoute ? route + (status.message.isNotEmpty() ? "\n" + status.message : juce::String())
+                                  : status.message;
     muteMicButton.setTooltip (needsAction ? status.message
-        : juce::String (muted ? "Click to unmute the microphone." : "Click to mute the microphone."));
-    micStatusLabel.setText (status.message, juce::dontSendNotification);
+        : juce::String (muted ? "Click to unmute the microphone." : "Click to mute the microphone.")
+            + (detail.isNotEmpty() ? "\n" + detail : juce::String()));
+    micStatusLabel.setText (showRoute ? route : status.message, juce::dontSendNotification);
+    micStatusLabel.setTitle (detail);
+    micStatusLabel.setTooltip (detail);
     resized();
 }
 
@@ -4615,6 +4749,7 @@ void TurdPolishAudioProcessorEditor::updatePanelVisibility()
     referenceUnavailable.setVisible (showAnalysis && ! referenceButton.isEnabled());
     resetButton.setVisible (showProcessing);
     chain.setVisible (showProcessing);
+    chainOverview.setVisible (! showingSuperstar && ! showProcessing);
     if (! processor.supportsSuperstar()) effectsChain.setVisible (showProcessing);
     for (int i = 0; i < (int) modules.size(); ++i)
         modules[(size_t) i]->setVisible (showProcessing && i == selectedModule);
@@ -4739,7 +4874,7 @@ void TurdPolishAudioProcessorEditor::resized()
     const auto window = getLocalBounds();
     calModal.setBounds (window);
 
-    constexpr int sessionHeight = 96, analyzerHeight = 370, meterHeight = 58, bannerHeight = 66;
+    constexpr int sessionHeight = 120, analyzerHeight = 370, meterHeight = 58, bannerHeight = 66;
     constexpr int gap = 10, sectionHeight = 44, bottomPadding = 8, footerHeight = 34;
     const int headerHeight = muteMicAttachment != nullptr ? 120 : 98;
     const bool hasBanner = processor.supportsSuperstar();
@@ -4749,6 +4884,7 @@ void TurdPolishAudioProcessorEditor::resized()
     const int effectsHeight = showProcessing && ! processor.supportsSuperstar() ? 130 : 0;
     const int minimumHeight = headerHeight + meterHeight + sessionHeight + 2 * sectionHeight + 4 * gap
                             + (hasBanner ? bannerHeight + gap : 0)
+                            + (! showProcessing ? ChainOverview::preferredHeight : 0)
                             + (showAnalysis ? analyzerHeight + gap : 0) + processorHeight + (effectsHeight ? effectsHeight + gap : 0)
                             + bottomPadding + footerHeight;
     const int pageHeight = juce::jmax (minimumHeight, window.getHeight());
@@ -4836,6 +4972,10 @@ void TurdPolishAudioProcessorEditor::resized()
             area.removeFromTop (gap);
             effectsChain.setBounds (area.removeFromTop (effectsHeight));
         }
+    }
+    else
+    {
+        chainOverview.setBounds (area.removeFromTop (ChainOverview::preferredHeight));
     }
     processingHeader.setBounds (processingRow);
 }
