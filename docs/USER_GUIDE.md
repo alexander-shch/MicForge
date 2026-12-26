@@ -27,8 +27,8 @@ Click **Analyze & compare** or **Sound controls** to open or close that section.
 
 ## Input Analyzer and listening
 
-- **Before** sends the dry microphone signal to the output, or plays the raw capture during session playback. **After** sends the processed signal, or plays the processed capture. The live comparison is latency-aligned and crossfaded to make switching smoother.
-- **Level match** brings the two sides to similar loudness for comparison. Turn it off to hear the actual output level difference. Matching also applies to live comparison and may reduce both sides to prevent clipping.
+- **Before** plays the raw recording. **After** plays the processed recording. Use **Live bypass** to switch the live microphone output to the latency-aligned raw signal.
+- **Level match** brings Before and After to similar loudness during session playback. Turn it off to hear the actual output level difference. Matching may reduce both sides to prevent clipping.
 - **Dynamics** shows live input peak, gate detector level and compressor input peak. Colored dotted lines mark the thresholds for enabled processors. Move the relevant threshold while speaking to see where the signal crosses it. The compressor receives the signal after EQ.
 - **Curve** shows the reference, input and predicted EQ response after a reference is available. The response updates as you adjust EQ. Hover over a line to highlight it. The prediction shows EQ shaping and excludes dynamics processing.
 - **Captured room noise**, **Captured speech**, and **Calibration SNR** come from the calibration takes. The live **Gate detector** trace instead shows the peak of the gate's filtered envelope, after input trim. Older saved calibrations without level readings can still process the microphone.

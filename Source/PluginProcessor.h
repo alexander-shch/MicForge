@@ -79,6 +79,31 @@ public:
         return true;
     }
     bool isLocalMonitorEnabled() const noexcept override { return localMonitorEnabled; }
+    void setSessionPreviewHandler (std::function<bool (bool)> handler) override
+    {
+        sessionPreviewHandler = std::move (handler);
+    }
+    void setSessionPreviewBlockHandler (SessionPreviewBlockHandler handler) override
+    {
+        sessionPreviewBlockHandler = std::move (handler);
+    }
+    bool setPrivateSessionPreviewEnabled (bool enabled) override
+    {
+        if (wrapperType != juce::AudioProcessor::wrapperType_Standalone)
+            return true;
+        if (privateSessionPreviewEnabled.load (std::memory_order_acquire) == enabled)
+            return true;
+        if (enabled)
+        {
+            if (! sessionPreviewHandler || ! sessionPreviewHandler (true))
+                return false;
+            privateSessionPreviewEnabled.store (true, std::memory_order_release);
+            return true;
+        }
+        privateSessionPreviewEnabled.store (false, std::memory_order_release);
+        if (sessionPreviewHandler) sessionPreviewHandler (false);
+        return true;
+    }
     void setShortcutMenuHandler (std::function<void (juce::Component&)> handler) override
     {
         shortcutMenuHandler = std::move (handler);
@@ -209,6 +234,7 @@ public:
     bool isSessionImportBusy() const noexcept;
     bool collectSessionImport (juce::String& status, bool& ok);
     bool isSessionPlaying() const noexcept { return sessionPlaying.load(); }
+    bool isSessionPlayPending() const noexcept { return sessionPlayRequest.load(); }
     void requestSessionPlay();
     void requestSessionStopPlayback();
     void setSessionLoop (bool shouldLoop) noexcept { sessionLoop.store (shouldLoop); }
@@ -415,11 +441,14 @@ private:
     std::atomic<bool> superstarEnabled { false };
     std::atomic<float> superstarMix { 0.55f };
     std::function<bool (bool)> localMonitorHandler;
+    std::function<bool (bool)> sessionPreviewHandler;
+    SessionPreviewBlockHandler sessionPreviewBlockHandler;
     std::function<void (juce::Component&)> shortcutMenuHandler;
     std::function<void (juce::Component&)> signalCheckHandler;
     std::function<StandaloneMicStatus()> micStatusReader;
     std::function<void (juce::Component&)> micRecoveryHandler;
     bool localMonitorEnabled = false;
+    std::atomic<bool> privateSessionPreviewEnabled { false };
     turdpolish::SpeechGate gate;
     turdpolish::GateReleaseLink gateReleaseLink;
     turdpolish::SpectralDenoiser denoiser;
@@ -474,18 +503,11 @@ private:
     std::array<float, 513> savedNoisePsd {};
     bool hasCalibrationProfile = false;
 
-    // A/B compare: latency-aligned dry input ring + live loudness matching
+    // Live bypass: latency-aligned raw input and crossfade
     std::vector<std::vector<float>> compareRing;
     int compareDryWritePos = 0;
     int maxProcessBlock = 1;
-    struct CompareState
-    {
-        juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mix, match, trim;
-        double dryMs = 0, wetMs = 0;
-        bool initialized = false;
-        float dryPeak = 0;
-    };
-    CompareState baseCompare, matchedCompare;
+    juce::SmoothedValue<float> baseCompare, matchedCompare;
 
     // session recorder (raw input, mono)
     std::vector<float> sessionRecordBuffer;

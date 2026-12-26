@@ -1,27 +1,19 @@
 # Sessions and A/B comparison
 
-## Live Before/After compare
+## Live bypass
 
-The **Before | After** switch in the Input Analyzer card toggles between the processed
-chain and the raw input. The dry signal is replayed from a ring buffer delayed by the exact
-same latency as the processed path (gate lookahead + STFT + limiter), so there is no timing
-jump when switching, and a 15 ms equal-gain crossfade avoids clicks. In Before mode the
-interface shows "chain bypassed", gain reduction reads 0.0 dB, and the footer status turns
-amber. The state is saved as the `compareDry` parameter.
+**Live bypass** in the Session card switches the live microphone to raw input. The raw
+signal is delayed to match the processed path and crossfaded over 15 ms. The footer shows
+"Live processing bypassed" and peak reduction reads 0.0 dB while bypass is active.
 
-**Level match** (toggle next to Before/After, saved as `compareMatch`; off by default)
-removes loudness bias from the comparison. In live monitoring the raw/processed RMS ratio
-is tracked on speech-active blocks (~0.25 s time constant, 30 ms gain smoothing, linear gain
-capped to 0.25–4x); if the raw side would peak above -0.07 dBFS at the matched level, both
-sides are turned down by the same trim so they stay equally loud and neither clips. The
-same idea applies to session playback: one gain pair is computed from the whole session
-(`RMS(wet)/RMS(dry)` with the same range and peak-safety trim), so Before and After play at
-the same loudness.
+**Before** and **After** select raw or processed session playback. **Level match**
+uses the recorded session to bring the two versions to similar loudness and can trim
+both versions when needed to prevent clipping.
 
 Use headphones in the Standalone app or on a second listen bus: toggling while monitoring
 through speakers can feed back. To mute the live feed, click **Live** in the standalone
-app or turn **Live Monitor** off in the plugin. When Before is active, the
-output meter shows the dry level.
+app or turn **Live Monitor** off in the plugin. The output meter shows the raw live
+level while Live bypass is active.
 
 Input Trim and Output Trim are dB parameters converted to linear gain (smoothed over 20 ms)
 before multiplication, in both the live processor and `Pipeline`.

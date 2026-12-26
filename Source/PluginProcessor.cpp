@@ -369,7 +369,7 @@ TurdPolishAudioProcessor::TurdPolishAudioProcessor()
     for (auto* id : modulePositionIds) cache (id);
     for (auto* id : { pid::gateEnabled, pid::nrEnabled, pid::eqEnabled, pid::compEnabled,
                       pid::deessEnabled, pid::limiterEnabled, pid::compareDry, pid::compareMatch,
-                      pid::monitorEnabled, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled,
+                      pid::monitorEnabled, pid::liveBypass, pid::referenceAmount, pid::referenceBypass, pid::reverbEnabled,
                       pid::dynamicEqEnabled, pid::riderEnabled, pid::plosiveEnabled, pid::clickEnabled,
                       pid::clarityEnabled, pid::echoEnabled, pid::pitchEnabled, pid::fxEnabled }) cache (id);
     for (int i = 0; i < 2; ++i)
@@ -459,16 +459,8 @@ void TurdPolishAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     const int ringSize = chainLatencySamples (sampleRate, maxGateLookaheadMs, true) + maxProcessBlock + 16;
     compareRing.assign ((size_t) maxCh, std::vector<float> ((size_t) ringSize, 0.0f));
     compareDryWritePos = 0;
-    baseCompare.mix.reset (sampleRate, 0.015);
-    baseCompare.mix.setCurrentAndTargetValue (rawValue (pid::compareDry) > 0.5f ? 1.0f : 0.0f);
-    baseCompare.dryMs = 0.0;
-    baseCompare.wetMs = 0.0;
-    baseCompare.initialized = false;
-    baseCompare.dryPeak = 0.0f;
-    baseCompare.match.reset (sampleRate, 0.03);
-    baseCompare.match.setCurrentAndTargetValue (1.0f);
-    baseCompare.trim.reset (sampleRate, 0.03);
-    baseCompare.trim.setCurrentAndTargetValue (1.0f);
+    baseCompare.reset (sampleRate, 0.015);
+    baseCompare.setCurrentAndTargetValue (rawValue (pid::liveBypass) > 0.5f ? 1.0f : 0.0f);
 
     // session recorder + audition
     sessionRecordBuffer.assign ((size_t) std::ceil (sampleRate * maxSessionSeconds) + 16, 0.0f);
@@ -627,6 +619,9 @@ void TurdPolishAudioProcessor::resetToDefaults()
     for (auto* parameter : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
         {
+            // Resetting sound settings must never change the microphone's live mute state.
+            if (ranged->getParameterID() == pid::monitorEnabled)
+                continue;
             ranged->beginChangeGesture();
             ranged->setValueNotifyingHost (ranged->getDefaultValue());
             ranged->endChangeGesture();
@@ -1736,15 +1731,23 @@ bool TurdPolishAudioProcessor::startSessionSave()
         return false;
 
     auto job = sessionSaveJob;
+    const ChainParams params = readEffectiveParams();
+    const bool hasNoise = hasCalibrationProfile;
+    const std::array<float, 513> noisePsd = savedNoisePsd;
+    const float offlineMix = getOfflineSuperstarMix();
     job->hasStatus.store (false, std::memory_order_relaxed);
     job->running.store (true, std::memory_order_release);
 
-    // Keep the immutable session snapshot alive; the thread never dereferences the processor.
+    // Export from a settings snapshot taken when Save is pressed. The displayed preview may
+    // still be in the editor's debounce window or have an older background render in flight.
     const bool launched = juce::Thread::launch (
-        [job, current]()
+        [job, current, params, hasNoise, noisePsd, offlineMix]()
         {
+            auto wet = renderWetOffline (current->dry, current->sampleRate,
+                                         params, hasNoise, noisePsd, offlineMix);
+            applyEdgeFades (wet, current->sampleRate);
             juce::String msg;
-            const bool ok = writeWavPair (current->dry, current->wet, current->sampleRate, &msg);
+            const bool ok = writeWavPair (current->dry, wet, current->sampleRate, &msg);
             {
                 const std::lock_guard<std::mutex> lock (job->mutex);
                 job->message = msg;
@@ -2142,94 +2145,33 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         matchedLimiter.process (matchedView, numSamples);
     }
 
-    // ---- A/B compare: blend live chain to latency-aligned raw input (optionally level-matched) ----
-    auto processCompare = [&] (juce::AudioBuffer<float>& audio, CompareState& ab)
+    // Blend the live chain with latency-aligned raw input.
+    auto applyLiveBypass = [&] (juce::AudioBuffer<float>& audio, juce::SmoothedValue<float>& mix)
     {
-        const bool compareOn = ! singing && rawValue (pid::compareDry) > 0.5f;
-        const bool matchOn = ! singing && rawValue (pid::compareMatch) > 0.5f;
-        ab.mix.setTargetValue (compareOn ? 1.0f : 0.0f);
+        const bool bypassed = ! singing && rawValue (pid::liveBypass) > 0.5f;
+        mix.setTargetValue (bypassed ? 1.0f : 0.0f);
         const int ringSize = compareRing.empty() ? 0 : (int) compareRing[0].size();
-        if (ringSize > 0 && compareChans > 0)
+        if (ringSize <= 0 || compareChans <= 0 || (! bypassed && ! mix.isSmoothing()))
+            return;
+
+        const int latency = chainLatencySamples (sr, rawValue (pid::gateLookahead), effective.pitchEnabled);
+        for (int n = 0; n < numSamples; ++n)
         {
-            const int totalLat = chainLatencySamples (sr, rawValue (pid::gateLookahead), effective.pitchEnabled);
-            if (matchOn)
+            const float blend = mix.getNextValue();
+            int idx = (dryWriteStart + n - latency) % ringSize;
+            if (idx < 0) idx += ringSize;
+            for (int c = 0; c < compareChans; ++c)
             {
-                // Learn the wet/dry RMS ratio on speech-active blocks only: in pauses the
-                // processed side is gated/denoised to silence and would drag the ratio to zero.
-                double drySq = 0.0, wetSq = 0.0, dryPeak = 0.0;
-                for (int n = 0; n < numSamples; ++n)
-                {
-                    int idx = (dryWriteStart + n - totalLat) % ringSize;
-                    if (idx < 0) idx += ringSize;
-                    const double d = compareRing[0][(size_t) idx];
-                    const double w = audio.getSample (0, n);
-                    drySq += d * d;
-                    wetSq += w * w;
-                    dryPeak = std::max (dryPeak, std::abs (d));
-                }
-                drySq /= (double) numSamples;
-                wetSq /= (double) numSamples;
-                const double blockSecs = (double) numSamples / std::max (1.0, sr);
-                if (wetSq > 1.0e-6 && drySq > 1.0e-12)   // processed speech above ~-60 dBFS RMS
-                {
-                    const double a = 1.0 - std::exp (-blockSecs / 0.25);
-                    if (! ab.initialized)
-                    {
-                        ab.dryMs = drySq;
-                        ab.wetMs = wetSq;
-                        ab.initialized = true;
-                    }
-                    else
-                    {
-                        ab.dryMs += a * (drySq - ab.dryMs);
-                        ab.wetMs += a * (wetSq - ab.wetMs);
-                    }
-                }
-                // Peak hold with slow release so the After trim does not flutter on each loud block.
-                ab.dryPeak *= (float) std::exp (-blockSecs / 0.5);
-                ab.dryPeak = std::max (ab.dryPeak, (float) dryPeak);
-
-                float beforeGain = 1.0f;
-                if (ab.initialized && ab.dryMs > 1.0e-12)
-                    beforeGain = juce::jlimit (0.25f, 4.0f, (float) std::sqrt (ab.wetMs / ab.dryMs));
-                // If the raw side would clip at the matched level, trim both sides together.
-                float trim = 1.0f;
-                if (ab.dryPeak > 1.0e-6f && ab.dryPeak * beforeGain > 0.99f)
-                    trim = 0.99f / (ab.dryPeak * beforeGain);
-                ab.match.setTargetValue (beforeGain * trim);
-                ab.trim.setTargetValue (trim);
-            }
-            else
-            {
-                ab.dryPeak = 0.0f;
-                ab.match.setTargetValue (1.0f);
-                ab.trim.setTargetValue (1.0f);
-            }
-
-            if (compareOn || matchOn || ab.mix.isSmoothing() || ab.mix.getCurrentValue() > 1.0e-4f
-                || ab.match.isSmoothing() || ab.trim.isSmoothing())
-            {
-                for (int n = 0; n < numSamples; ++n)
-                {
-                    const float m = ab.mix.getNextValue();
-                    const float beforeGain = ab.match.getNextValue();
-                    const float afterGain = ab.trim.getNextValue();
-                    int idx = (dryWriteStart + n - totalLat) % ringSize;
-                    if (idx < 0) idx += ringSize;
-                    for (int c = 0; c < compareChans; ++c)
-                    {
-                        const float dry = compareRing[(size_t) c][(size_t) idx] * beforeGain;
-                        const float wet = audio.getSample (c, n) * afterGain;
-                        audio.setSample (c, n, wet + (dry - wet) * m);
-                    }
-                }
+                const float dry = compareRing[(size_t) c][(size_t) idx];
+                const float wet = audio.getSample (c, n);
+                audio.setSample (c, n, wet + (dry - wet) * blend);
             }
         }
     };
-    processCompare (buffer, baseCompare);
+    applyLiveBypass (buffer, baseCompare);
     if (referenceActive)
     {
-        processCompare (matchedView, matchedCompare);
+        applyLiveBypass (matchedView, matchedCompare);
         for (int c = 0; c < numCh; ++c)
             buffer.copyFrom (c, 0, matchedView, c, 0, numSamples);
     }
@@ -2252,6 +2194,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     }
 
     // ---- session audition playback: replaces output while playing ----
+    bool sessionAudioGenerated = false;
     {
         // The audio thread borrows the snapshot without owning or freeing its buffers.
         const auto session = sessionStore.readForAudio();
@@ -2325,6 +2268,7 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
                 const float afterGain = sessionTrimSmoothed.getNextValue();
                 const float wetOut = wet * afterGain;
                 const float out = wetOut + (dry * beforeGain - wetOut) * m;
+                sessionAudioGenerated = true;
                 for (int c = 0; c < numCh; ++c)
                     buffer.setSample (c, n, out);
                 sessionPlayPosDouble += step;
@@ -2334,6 +2278,16 @@ void TurdPolishAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
             if (sessionPlayPosDouble >= (double) len && ! loop)
                 sessionPlaying.store (false);
         }
+    }
+
+    // Standalone session auditions use a separate local playback path. Do not copy the
+    // preview into VB-CABLE, where Discord, OBS, or another recorder could receive it.
+    if (sessionAudioGenerated && wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        // Stop can disable local playback while this audio block is still being rendered.
+        if (privateSessionPreviewEnabled.load (std::memory_order_acquire) && sessionPreviewBlockHandler)
+            sessionPreviewBlockHandler (buffer.getArrayOfReadPointers(), numCh, numSamples);
+        buffer.clear();
     }
 
     // Downsample detector readings for the UI. No allocation or locking on the audio thread.
@@ -2439,7 +2393,7 @@ bool TurdPolishAudioProcessor::applyFactoryPreset (int index)
     set (pid::eqEnabled, 1); set (pid::compEnabled, 1); set (pid::deessEnabled, 1);
     set (pid::limiterEnabled, 1); set (pid::outputGain, 0);
     // A/B is a listening mode. A newly selected preset should be audible immediately.
-    set (pid::compareDry, 0); set (pid::compareMatch, 0);
+    set (pid::compareDry, 0); set (pid::compareMatch, 0); set (pid::liveBypass, 0);
     set (pid::referenceBypass, 1); set (pid::chainOrder, 0);
     for (int i = 0; i < moduleCount; ++i)
         set (modulePositionIds[(size_t) i], (float) defaultModulePositions[(size_t) i]);
@@ -2552,6 +2506,18 @@ bool TurdPolishAudioProcessor::restorePresetXml (const juce::XmlElement& preset,
             element->setAttribute ("id", id);
             element->setAttribute ("value", (double) parameter->convertFrom0to1 (parameter->getDefaultValue()));
         }
+    // Presets describe sound processing. Keep the current microphone mute state, including
+    // for older presets that do not contain this parameter, before replacing the APVTS tree.
+    if (auto* monitor = apvts.getParameter (pid::monitorEnabled))
+    {
+        auto* element = state.getChildByAttribute ("id", pid::monitorEnabled);
+        if (element == nullptr)
+        {
+            element = state.createNewChildElement ("PARAM");
+            element->setAttribute ("id", pid::monitorEnabled);
+        }
+        element->setAttribute ("value", (double) monitor->convertFrom0to1 (monitor->getValue()));
+    }
     juce::MemoryBlock data;
     copyXmlToBinary (state, data);
     sessionGeneration.fetch_add (1);

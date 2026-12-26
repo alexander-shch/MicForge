@@ -4,6 +4,7 @@
 #include <BinaryData.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include "PluginProcessor.h"
@@ -12,6 +13,7 @@
 #include "MicProfiles.h"
 #include "WindowsDefaultMic.h"
 #include "StandaloneMonitorControl.h"
+#include "SessionPreviewQueue.h"
 #include "Parameters.h"
 
 namespace
@@ -416,9 +418,60 @@ private:
 class CableLocalMonitor final : private juce::AudioIODeviceCallback
 {
 public:
-    bool open (const juce::String& preferredType, juce::String& error)
+    bool setUserMonitorEnabled (bool enabled, const juce::String& preferredType,
+                                double sampleRate, juce::String& error)
     {
-        close();
+        const bool previous = userMonitorEnabled.load();
+        userMonitorEnabled.store (enabled);
+        if (updateDevice (preferredType, sampleRate, error)) return true;
+        userMonitorEnabled.store (previous);
+        juce::String ignored;
+        updateDevice (preferredType, sampleRate, ignored);
+        return false;
+    }
+
+    bool setPrivatePreviewEnabled (bool enabled, const juce::String& preferredType,
+                                   double sampleRate, juce::String& error)
+    {
+        const bool previous = privatePreviewEnabled.load();
+        privatePreviewEnabled.store (enabled);
+        if (enabled) previewQueue.requestFlush();
+        if (updateDevice (preferredType, sampleRate, error)) return true;
+        privatePreviewEnabled.store (previous);
+        juce::String ignored;
+        updateDevice (preferredType, sampleRate, ignored);
+        return false;
+    }
+
+    void writePrivatePreview (const float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        if (channels == nullptr || numSamples <= 0) return;
+        previewQueue.write (numChannels > 0 ? channels[0] : nullptr,
+                            numChannels > 1 ? channels[1] : nullptr,
+                            (std::size_t) numSamples);
+    }
+
+    void close()
+    {
+        userMonitorEnabled.store (false);
+        privatePreviewEnabled.store (false);
+        manager.removeAudioCallback (this);
+        manager.closeAudioDevice();
+    }
+
+private:
+    bool updateDevice (const juce::String& preferredType, double sampleRate, juce::String& error)
+    {
+        const bool needsCableInput = userMonitorEnabled.load();
+        const bool shouldOpen = needsCableInput || privatePreviewEnabled.load();
+        auto* current = manager.getCurrentAudioDevice();
+        if (shouldOpen && current != nullptr && current->isPlaying()
+            && (! current->getActiveInputChannels().isZero()) == needsCableInput)
+            return true;
+        manager.removeAudioCallback (this);
+        manager.closeAudioDevice();
+        if (! shouldOpen) return true;
+
         auto& types = manager.getAvailableDeviceTypes();
         juce::AudioIODeviceType* selectedType = nullptr;
         juce::String inputName, outputName;
@@ -426,21 +479,24 @@ public:
         auto findDevices = [&] (juce::AudioIODeviceType& type)
         {
             type.scanForDevices();
-            const auto inputs = type.getDeviceNames (true);
             const auto outputs = type.getDeviceNames (false);
             juce::String cableInput;
-            for (const auto& name : inputs)
-                if (turdpolish::routing::isVbCableRecording (name))
-                {
-                    cableInput = name;
-                    break;
-                }
-            if (cableInput.isEmpty() || outputs.isEmpty()) return false;
+            if (needsCableInput)
+            {
+                for (const auto& name : type.getDeviceNames (true))
+                    if (turdpolish::routing::isVbCableRecording (name))
+                    {
+                        cableInput = name;
+                        break;
+                    }
+                if (cableInput.isEmpty()) return false;
+            }
 
             juce::String playback;
             const int defaultIndex = type.getDefaultDeviceIndex (false);
             if (juce::isPositiveAndBelow (defaultIndex, outputs.size())
-                && ! outputs[defaultIndex].containsIgnoreCase ("CABLE"))
+                && ! outputs[defaultIndex].containsIgnoreCase ("CABLE")
+                && ! outputs[defaultIndex].containsIgnoreCase ("VB-Audio"))
                 playback = outputs[defaultIndex];
             if (playback.isEmpty())
                 for (const auto& candidate : outputs)
@@ -467,16 +523,24 @@ public:
 
         if (selectedType == nullptr)
         {
-            error = "TurdPolish could not find VB-CABLE's CABLE Output and a Windows playback device. Check the VB-CABLE installation and your Windows sound devices.";
+            error = needsCableInput
+                ? "Live monitoring needs VB-CABLE's CABLE Output and a Windows playback device."
+                : "Private preview needs a Windows playback device. Check your speakers or headphones.";
             return false;
         }
 
         juce::AudioDeviceManager::AudioDeviceSetup setup;
         setup.inputDeviceName = inputName;
         setup.outputDeviceName = outputName;
-        setup.useDefaultInputChannels = true;
+        setup.useDefaultInputChannels = needsCableInput;
         setup.useDefaultOutputChannels = true;
-        error = manager.initialise (1, 2, nullptr, false, selectedType->getTypeName(), &setup);
+        setup.sampleRate = sampleRate;
+        juce::XmlElement deviceState ("DEVICESETUP");
+        deviceState.setAttribute ("deviceType", selectedType->getTypeName());
+        deviceState.setAttribute ("audioInputDeviceName", inputName);
+        deviceState.setAttribute ("audioOutputDeviceName", outputName);
+        if (! needsCableInput) deviceState.setAttribute ("audioDeviceInChans", "0");
+        error = manager.initialise (needsCableInput ? 1 : 0, 2, &deviceState, false, {}, &setup);
         if (error.isNotEmpty())
         {
             manager.closeAudioDevice();
@@ -486,13 +550,6 @@ public:
         return true;
     }
 
-    void close()
-    {
-        manager.removeAudioCallback (this);
-        manager.closeAudioDevice();
-    }
-
-private:
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
                                            float* const* outputs, int numOutputs, int numSamples,
                                            const juce::AudioIODeviceCallbackContext&) override
@@ -502,16 +559,34 @@ private:
         {
             if (outputs[c] == nullptr) continue;
             const int inputChannel = numInputs == 1 ? 0 : c;
-            if (inputs != nullptr && inputChannel < numInputs && inputs[inputChannel] != nullptr)
+            if (userMonitorEnabled.load (std::memory_order_relaxed) && inputs != nullptr
+                && inputChannel < numInputs && inputs[inputChannel] != nullptr)
                 juce::FloatVectorOperations::copy (outputs[c], inputs[inputChannel], numSamples);
             else
                 juce::FloatVectorOperations::clear (outputs[c], numSamples);
+        }
+
+        std::array<float, 256> previewLeft {}, previewRight {};
+        for (int offset = 0; offset < numSamples; offset += (int) previewLeft.size())
+        {
+            const int count = juce::jmin ((int) previewLeft.size(), numSamples - offset);
+            const auto read = previewQueue.readFrames (previewLeft.data(), previewRight.data(), (std::size_t) count);
+            for (int c = 0; c < numOutputs; ++c)
+            {
+                if (outputs[c] == nullptr) continue;
+                const float* preview = c == 0 ? previewLeft.data() : previewRight.data();
+                for (std::size_t i = 0; i < read; ++i)
+                    outputs[c][offset + (int) i] += preview[i];
+            }
         }
     }
 
     void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
     void audioDeviceStopped() override {}
 
+    std::atomic<bool> userMonitorEnabled { false };
+    std::atomic<bool> privatePreviewEnabled { false };
+    turdpolish::SessionPreviewQueue previewQueue;
     juce::AudioDeviceManager manager;
 };
 
@@ -650,19 +725,16 @@ private:
                                          [this] (juce::Component& anchor) { recoverMic (anchor); });
         processor->setLocalMonitorHandler ([this] (bool enabled)
         {
-            if (enabled)
+            juce::String error;
+            const auto type = window->getDeviceManager().getCurrentAudioDeviceType();
+            auto* device = window->getDeviceManager().getCurrentAudioDevice();
+            const auto sampleRate = device != nullptr ? device->getCurrentSampleRate() : 0.0;
+            if (! localMonitor->setUserMonitorEnabled (enabled, type, sampleRate, error))
             {
-                juce::String error;
-                const auto type = window->getDeviceManager().getCurrentAudioDeviceType();
-                if (! localMonitor->open (type, error))
-                {
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                        "Local monitor", error);
-                    return false;
-                }
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    "Local monitor", error);
+                return false;
             }
-            else
-                localMonitor->close();
 
             if (auto* settings = window->pluginHolder->settings.get())
             {
@@ -670,6 +742,25 @@ private:
                 appProperties.saveIfNeeded();
             }
             return true;
+        });
+        processor->setSessionPreviewHandler ([this] (bool enabled)
+        {
+            juce::String error;
+            const auto type = window->getDeviceManager().getCurrentAudioDeviceType();
+            auto* device = window->getDeviceManager().getCurrentAudioDevice();
+            const auto sampleRate = device != nullptr ? device->getCurrentSampleRate() : 0.0;
+            if (! localMonitor->setPrivatePreviewEnabled (enabled, type, sampleRate, error))
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    "Private preview", error);
+                return false;
+            }
+            return true;
+        });
+        processor->setSessionPreviewBlockHandler ([this] (const float* const* channels, int numChannels,
+                                                           int numSamples)
+        {
+            localMonitor->writePrivatePreview (channels, numChannels, numSamples);
         });
 
         if (auto* settings = window->pluginHolder->settings.get();
@@ -1058,7 +1149,18 @@ private:
         activeProfileMic = mic;
     }
 
-    void changeListenerCallback (juce::ChangeBroadcaster*) override { syncMicProfile(); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        syncMicProfile();
+        if (! maintainVirtualRoute || window == nullptr || micSetup == MicSetup::chooseMic)
+            return;
+
+        // A later device change can invalidate a route after the startup repair timer
+        // has stopped. Recheck only while TurdPolish still owns the virtual-mic route.
+        defaultRepairUntil = 0.0;
+        nextRouteAttempt = 0.0;
+        startTimer (3000);
+    }
 
     void timerCallback() override
     {

@@ -9,6 +9,8 @@
 
 namespace mfui
 {
+juce::String calibrationCompletionFeedback (const turdpolish::CalibrationResult& result);
+
 inline const juce::Colour kBg          (0xFF08090A);
 inline const juce::Colour kCard        (0xFF141517);
 inline const juce::Colour kCardBorder  (0xFF2A2B2F);
@@ -113,6 +115,12 @@ public:
                       bool shouldDrawButtonAsDown) override;
 };
 
+class ConsoleSlider : public juce::Slider
+{
+public:
+    void paint (juce::Graphics& g) override;
+};
+
 class CardComponent : public juce::Component
 {
 public:
@@ -206,7 +214,7 @@ private:
     ConsoleButton beforeBtn, afterBtn, curveButton, profileButton, activityButton;
     ConsoleButton retakeNoiseButton, retakeSpeechButton, loudButton, skipLoudButton;
     juce::ToggleButton dynamicsButton;
-    juce::Slider amountSlider;
+    ConsoleSlider amountSlider;
     juce::ToggleButton bypassMatch;
     std::unique_ptr<juce::FileChooser> profileChooser;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttach;
@@ -222,24 +230,31 @@ private:
 class SessionBar : public CardComponent
 {
 public:
+    enum class QuickTestState { ready, starting, recording, processing };
+
     explicit SessionBar (TurdPolishAudioProcessor& proc);
 
     void resized() override;
     void paint (juce::Graphics& g) override;
     void refresh();
     void setLoadEnabled (bool enabled) { loadButton.setEnabled (enabled); }
+    void setQuickTestState (QuickTestState state);
+    void setQuickTestEnabled (bool enabled) { quickTestEnabled = enabled; refresh(); }
+    void setStatus (juce::String text, bool isError = false, double durationMs = 7000.0);
     std::function<void()> onLoadWav;
+    std::function<void()> onQuickTest;
 
 private:
     juce::Rectangle<int> waveBounds() const;
     void updateButtons (bool playing, bool hasSession);
 
     TurdPolishAudioProcessor& proc;
-    ConsoleButton playButton, loopButton, saveButton, loadButton;
+    ConsoleButton playButton, loopButton, saveButton, loadButton, liveBypassButton, quickTestButton;
     ConsoleButton beforeButton, afterButton;
     juce::ToggleButton liveMonitorButton, localMonitorButton, levelMatchButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> matchAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monitorAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> liveBypassAttach;
 
     bool lastPlaying = false;
     bool lastHasSession = false;
@@ -247,6 +262,10 @@ private:
     bool lastBefore = false;
     bool lastMonitor = true;
     bool lastSaving = false;
+    bool privatePreviewActive = false;
+    bool quickTestEnabled = true;
+    QuickTestState quickTestState = QuickTestState::ready;
+    double privatePreviewStopAtMs = 0.0;
     juce::String statusText;
     bool statusIsError = false;
     double statusUntilMs = 0.0;
@@ -263,6 +282,7 @@ class MeterCard : public CardComponent, public juce::SettableTooltipClient
 public:
     MeterCard();
     void setState (float inDb, float outDb, float grDb, float lufs, float tp);
+    void setInputGuidance (bool noLiveInput, bool standalone);
     std::function<void()> onReset;
     void mouseDown (const juce::MouseEvent&) override { if (onReset) onReset(); }
     void paint (juce::Graphics& g) override;
@@ -307,13 +327,17 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
     std::function<void (int)> onSelect;
-    static constexpr int preferredHeight = 114;
+    static constexpr int preferredHeight = 132;
 
 private:
     TurdPolishAudioProcessor& proc;
     std::array<ConsoleButton, turdpolish::moduleCount> buttons;
     std::array<bool, turdpolish::moduleCount> enabled {};
     turdpolish::ModuleOrder order = turdpolish::defaultModuleOrder;
+    juce::Label noiseCleanupLabel, speechClarityLabel, voiceLevelLabel;
+    juce::ComboBox noiseCleanupChoice, speechClarityChoice;
+    ConsoleSlider voiceLevelSlider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> voiceLevelAttachment;
 };
 
 // Interactive EQ response and controls for the selected band.
@@ -344,7 +368,7 @@ private:
     int selected = 1;
     int hoveredRegion = -1;
     bool dragging = false;
-    juce::Slider frequency, gain, width;
+    ConsoleSlider frequency, gain, width;
     juce::ComboBox bandSelector;
     juce::ToggleButton extraEnabled;
     juce::Label frequencyLabel, gainLabel, widthLabel, hint;
@@ -383,7 +407,7 @@ private:
     struct Control
     {
         juce::Label label;
-        juce::Slider slider;
+        ConsoleSlider slider;
         std::unique_ptr<juce::ComboBox> choice;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttach;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
@@ -482,6 +506,7 @@ private:
 
     void timerCallback() override;
     void startStopCalibration();
+    void confirmReset();
     void resetAllParameters();
     void choosePreset (bool save);
     std::vector<float> captureHistory() const;
@@ -518,6 +543,7 @@ private:
     void chooseReference();
     void chooseSessionWav (bool continueToReference);
     void captureReferenceSource();
+    void startQuickVoiceTest();
     void showReferenceStatus (juce::String text, double durationMs = 8000.0);
 
     class ConsolePage : public juce::Component
@@ -536,13 +562,14 @@ private:
     ConsolePage consolePage { *this };
     juce::Viewport consoleViewport { "TurdPolish controls" };
     ConsoleButton helpButton, presetButton, resetButton, calibrateButton, recalibrateButton, referenceButton;
-    ConsoleButton muteMicButton, shortcutsButton;
+    ConsoleButton soundModeButton;
+    ConsoleButton muteMicButton, micCheckButton, shortcutsButton;
     juce::Label micStatusLabel;
     StandaloneMicStatus micStatus;
     double nextMicStatusRefresh = 0.0;
     std::unique_ptr<juce::ParameterAttachment> muteMicAttachment;
     SuperstarButton superstarButton;
-    juce::Slider superstarMix;
+    ConsoleSlider superstarMix;
     bool showingSuperstar = false;
     double superstarGlowStartMs = 0.0, superstarGlowFrameMs = 0.0;
     float superstarVoiceGlow = 0.0f;
@@ -557,6 +584,9 @@ private:
     juce::Label referenceUnavailable;
     bool referenceAfterImport = false;
     double referenceCaptureDeadline = 0.0;
+    bool quickTestCaptureActive = false;
+    bool quickTestAfterImport = false;
+    double quickTestCaptureDeadline = 0.0;
     juce::String referenceStatus;
     double referenceStatusUntil = 0;
     AnalyzerCard analyzer;

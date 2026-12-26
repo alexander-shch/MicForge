@@ -3,6 +3,7 @@
 #include "FactoryPresets.h"
 #include "ReleaseVersion.h"
 #include <BinaryData.h>
+#include <algorithm>
 #include <cstring>
 #include <iterator>
 #include <utility>
@@ -19,7 +20,7 @@ constexpr const char* chainGroups[] = { "Gate", "Denoise", "Plosive Filter", "De
     "Pitch Correction", "Voice FX", "Reverb", "Limiter", "Global" };
 constexpr int numEffects = (int) std::size (chainGroups) - 1;
 constexpr auto levelMatchHelp = "Evens out the loudness of Before and After so you can compare how "
-                                "the processing sounds at similar volume. Applies to live A/B and session playback.";
+                                "the processing sounds at similar volume during session playback.";
 const juce::Colour superstarAccent (0xFFFF750B), superstarBackground (0xFF0B0A09),
                    superstarPanel (0xFF171617), superstarBorder (0xFF52321E),
                    superstarText (0xFFF8F9FA);
@@ -208,6 +209,10 @@ uint64_t computeParameterSignature (TurdPolishAudioProcessor& p)
     for (auto* param : p.getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
         {
+            const auto& id = ranged->getParameterID();
+            if (id == pid::monitorEnabled || id == pid::compareDry || id == pid::compareMatch
+                || id == pid::liveBypass)
+                continue;
             const uint64_t v = (uint64_t) std::llround ((double) ranged->getValue() * 1000000.0);
             h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
             h *= 1099511628211ull;
@@ -383,6 +388,11 @@ void ConsoleLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton
     drawCentredInk (g, uiFont (12.0f, false), button.getButtonText(),
                 juce::Rectangle<float> (pill.getRight() + 8.0f, area.getY(), area.getWidth() - pw - 8.0f, area.getHeight()),
                 juce::Justification::centredLeft);
+    if (button.hasKeyboardFocus (true))
+    {
+        g.setColour (kAccentLight);
+        g.drawRoundedRectangle (area.reduced (0.5f), 6.0f, 1.5f);
+    }
 }
 
 void ConsoleLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
@@ -391,8 +401,9 @@ void ConsoleLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
     const auto b = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
     g.setColour (kInset);
     g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
-    g.setColour (box.isMouseOver() ? kAccentDeep : kInsetBorder);
-    g.drawRoundedRectangle (b, b.getHeight() * 0.5f, 1.0f);
+    const bool focused = box.hasKeyboardFocus (true);
+    g.setColour (focused ? kAccentLight : box.isMouseOver() ? kAccentDeep : kInsetBorder);
+    g.drawRoundedRectangle (b, b.getHeight() * 0.5f, focused ? 1.8f : 1.0f);
 
     const auto arrow = juce::Rectangle<float> (b.getRight() - 22.0f, b.getCentreY() - 5.0f, 12.0f, 10.0f);
     juce::Path p;
@@ -417,7 +428,17 @@ juce::Font ConsoleLookAndFeel::getPopupMenuFont()
 ConsoleButton::ConsoleButton (const juce::String& text)
     : juce::TextButton (text)
 {
-    setWantsKeyboardFocus (false);
+    setWantsKeyboardFocus (true);
+}
+
+void ConsoleSlider::paint (juce::Graphics& g)
+{
+    juce::Slider::paint (g);
+    if (hasKeyboardFocus (true))
+    {
+        g.setColour (kAccentLight);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 1.5f);
+    }
 }
 
 void SuperstarButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
@@ -1065,7 +1086,7 @@ void WaveformView::paint (juce::Graphics& g)
             g.setColour (kTextDim);
             g.setFont (uiFont (12.0f));
             g.drawText ("Live input" + juce::String::fromUTF8 (" \xE2\x80\x94 ")
-                            + "press Calibrate to walk through noise, speech and optional loud takes.",
+                            + "Choose Set up mic for room noise and speech. The louder take is optional.",
                         inner.toNearestInt(), juce::Justification::centred, false);
         }
         return;
@@ -1194,6 +1215,7 @@ AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
     addAndMakeVisible (profileButton);
     amountSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     amountSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 22);
+    amountSlider.setWantsKeyboardFocus (true);
     amountSlider.setTextValueSuffix ("%");
     amountSlider.setTooltip ("Reference match amount. Zero restores the calibrated chain.");
     amountAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
@@ -1206,7 +1228,7 @@ AnalyzerCard::AnalyzerCard (TurdPolishAudioProcessor& p)
     addAndMakeVisible (bypassMatch);
 
     matchButton.setButtonText ("Level match");
-    matchButton.setWantsKeyboardFocus (false);
+    matchButton.setWantsKeyboardFocus (true);
     matchButton.setTooltip (levelMatchHelp);
     matchAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         proc.getAPVTS(), pid::compareMatch, matchButton);
@@ -1474,7 +1496,7 @@ void AnalyzerCard::paint (juce::Graphics& g)
         g.setColour (kTextDim);
         const auto hint = result != nullptr && result->valid
             ? "This saved calibration has no room noise or speech readings."
-            : "Calibrate to measure room noise and speech.";
+            : "Set up mic to measure room noise and speech.";
         g.drawText (hint, regionX, statsTop, regionR - regionX, statsH, juce::Justification::centredLeft);
     }
 
@@ -1487,9 +1509,31 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     playButton.onClick = [this]
     {
         if (proc.isSessionPlaying())
+        {
             proc.requestSessionStopPlayback();
+            if (privatePreviewActive)
+            {
+                proc.setPrivateSessionPreviewEnabled (false);
+                privatePreviewActive = false;
+                privatePreviewStopAtMs = 0.0;
+            }
+        }
         else if (proc.hasSession())
-            proc.requestSessionPlay();
+        {
+            const bool usePrivatePreview = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+            if (! usePrivatePreview || proc.setPrivateSessionPreviewEnabled (true))
+            {
+                privatePreviewActive = usePrivatePreview;
+                privatePreviewStopAtMs = 0.0;
+                proc.requestSessionPlay();
+            }
+            else
+            {
+                statusText = "Could not open private preview. Check your playback device.";
+                statusIsError = true;
+                statusUntilMs = juce::Time::getMillisecondCounterHiRes() + 7000.0;
+            }
+        }
         refresh();
     };
     playButton.radius = 8.0f;
@@ -1499,9 +1543,26 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     playButton.textColour = kDark;
     playButton.onTextColour = kDark;
     playButton.setButtonText ("Play");
+    playButton.setComponentID ("session-play");
+    playButton.setTooltip ("Make a voice sample with Voice test or Set up mic before playback.");
     playButton.glyph = ConsoleButton::Glyph::play;
     playButton.setEnabled (false);
     addAndMakeVisible (playButton);
+
+    quickTestButton.setButtonText ("Voice test");
+    quickTestButton.setComponentID ("session-quick-mic-test");
+    quickTestButton.fill = kControl;
+    quickTestButton.border = kCardBorder;
+    quickTestButton.textColour = kText;
+    quickTestButton.onFill = kAccentFill;
+    quickTestButton.onTextColour = kAccent;
+    quickTestButton.radius = 8.0f;
+    quickTestButton.fontSize = 11.5f;
+    quickTestButton.setTooltip (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        ? "Record up to five seconds for private Before/After playback. No calibration or WAV files are needed."
+        : "Record up to five seconds for Before/After playback through the plugin output. No calibration or WAV files are needed.");
+    quickTestButton.onClick = [this] { if (onQuickTest) onQuickTest(); };
+    addAndMakeVisible (quickTestButton);
 
     loopButton.onClick = [this]
     {
@@ -1588,7 +1649,7 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     if (! standalone)
     {
         liveMonitorButton.setButtonText ("Live Monitor");
-        liveMonitorButton.setWantsKeyboardFocus (false);
+        liveMonitorButton.setWantsKeyboardFocus (true);
         liveMonitorButton.setTooltip ("When on, the live microphone feeds the plugin output. Turn off to mute live monitoring while auditioning a session or to avoid feedback.");
         monitorAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
             proc.getAPVTS(), pid::monitorEnabled, liveMonitorButton);
@@ -1598,7 +1659,7 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     if (standalone)
     {
         localMonitorButton.setButtonText ("Local monitor");
-        localMonitorButton.setWantsKeyboardFocus (false);
+        localMonitorButton.setWantsKeyboardFocus (true);
         localMonitorButton.setTooltip ("Send a copy to the Windows default playback device. Turning this off leaves the virtual microphone active. Use headphones to prevent feedback.");
         localMonitorButton.onClick = [this]
         {
@@ -1608,13 +1669,28 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
         localMonitorButton.setToggleState (proc.isLocalMonitorEnabled(), juce::dontSendNotification);
         addAndMakeVisible (localMonitorButton);
     }
+
+    liveBypassButton.setButtonText ("Live bypass");
+    liveBypassButton.setComponentID ("session-live-bypass");
+    liveBypassButton.setClickingTogglesState (true);
+    liveBypassButton.setTooltip ("Send unprocessed microphone audio to the output. This does not change Before/After session playback.");
+    liveBypassButton.fill = kControl;
+    liveBypassButton.onFill = kAmber;
+    liveBypassButton.border = kCardBorder;
+    liveBypassButton.textColour = kTextSoft;
+    liveBypassButton.onTextColour = kDark;
+    liveBypassButton.radius = 8.0f;
+    liveBypassButton.fontSize = 11.5f;
+    liveBypassAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        proc.getAPVTS(), pid::liveBypass, liveBypassButton);
+    addAndMakeVisible (liveBypassButton);
 }
 
 juce::Rectangle<int> SessionBar::waveBounds() const
 {
     const int left = loadButton.getRight() + 14;
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
-    const int right = getWidth() - 18 - (standalone ? 132 : 164) - 14;
+    const int right = getWidth() - 18 - (standalone ? 132 : 164) - 8 - 92 - 14;
     return { left, 25, juce::jmax (40, right - left), 32 };
 }
 
@@ -1626,13 +1702,17 @@ void SessionBar::resized()
     saveButton.setBounds (18 + 82 + 8 + 58 + 8, y, 86, h);
     loadButton.setBounds (saveButton.getRight() + 8, y, 88, h);
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    const int monitorWidth = standalone ? 132 : 164;
+    const int monitorX = getWidth() - 18 - monitorWidth;
+    liveBypassButton.setBounds (monitorX - 8 - 92, y, 92, h);
     if (standalone)
-        localMonitorButton.setBounds (getWidth() - 18 - 132, y - 2, 132, 30);
+        localMonitorButton.setBounds (monitorX, y - 2, monitorWidth, 30);
     else
-        liveMonitorButton.setBounds (getWidth() - 18 - 164, y - 2, 164, 30);
-    beforeButton.setBounds (68, 66, 75, 28);
-    afterButton.setBounds (147, 66, 66, 28);
-    levelMatchButton.setBounds (225, 65, 145, 30);
+        liveMonitorButton.setBounds (monitorX, y - 2, monitorWidth, 30);
+    quickTestButton.setBounds (18, 65, 90, 30);
+    beforeButton.setBounds (114, 66, 75, 28);
+    afterButton.setBounds (193, 66, 66, 28);
+    levelMatchButton.setBounds (271, 65, 145, 30);
 }
 
 void SessionBar::updateButtons (bool playing, bool hasSession)
@@ -1643,11 +1723,30 @@ void SessionBar::updateButtons (bool playing, bool hasSession)
     playButton.glyph = playing ? ConsoleButton::Glyph::stop : ConsoleButton::Glyph::play;
     const bool calBusy = proc.isCalRecording();
     const bool saveBusy = proc.isSessionSaveRunning();
-    playButton.setEnabled ((hasSession || playing) && ! calBusy);
+    const bool playEnabled = (hasSession || playing) && ! calBusy;
+    playButton.setEnabled (playEnabled);
+    playButton.fill = playEnabled ? kAccent : kControl;
+    playButton.textColour = playEnabled ? kDark : kTextMuted;
+    playButton.setTooltip (playing ? "Stop session playback."
+        : hasSession ? "Play the session for a Before/After comparison."
+                     : "Make a voice sample with Voice test or Set up mic before playback.");
     const juce::String saveText = saveBusy ? juce::String ("Saving...") : juce::String ("Save WAVs");
     if (saveButton.getButtonText() != saveText)
         saveButton.setButtonText (saveText);
     saveButton.setEnabled (hasSession && ! calBusy && ! saveBusy);
+
+    juce::String testText = "Voice test";
+    if (quickTestState == QuickTestState::starting) testText = "Starting...";
+    else if (quickTestState == QuickTestState::recording) testText = "Stop test";
+    else if (quickTestState == QuickTestState::processing) testText = "Preparing...";
+    if (quickTestButton.getButtonText() != testText)
+        quickTestButton.setButtonText (testText);
+    quickTestButton.setEnabled (quickTestState == QuickTestState::recording
+                                || (quickTestState == QuickTestState::ready && quickTestEnabled && ! calBusy));
+    quickTestButton.fill = quickTestState == QuickTestState::recording ? kAmberBg : kControl;
+    quickTestButton.border = quickTestState == QuickTestState::recording ? kAmberBorder : kCardBorder;
+    quickTestButton.textColour = quickTestState == QuickTestState::recording ? kAmber : kText;
+    quickTestButton.repaint();
 
     const bool loop = proc.isSessionLoop();
     const bool before = proc.getAPVTS().getRawParameterValue (pid::compareDry)->load() > 0.5f;
@@ -1658,6 +1757,22 @@ void SessionBar::updateButtons (bool playing, bool hasSession)
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone
         && localMonitorButton.getToggleState() != proc.isLocalMonitorEnabled())
         localMonitorButton.setToggleState (proc.isLocalMonitorEnabled(), juce::dontSendNotification);
+}
+
+void SessionBar::setQuickTestState (QuickTestState state)
+{
+    if (quickTestState == state)
+        return;
+    quickTestState = state;
+    refresh();
+}
+
+void SessionBar::setStatus (juce::String text, bool isError, double durationMs)
+{
+    statusText = std::move (text);
+    statusIsError = isError;
+    statusUntilMs = juce::Time::getMillisecondCounterHiRes() + durationMs;
+    repaint();
 }
 
 void SessionBar::refresh()
@@ -1678,6 +1793,19 @@ void SessionBar::refresh()
     }
 
     const bool playing = proc.isSessionPlaying();
+    if (privatePreviewActive)
+    {
+        if (playing || proc.isSessionPlayPending())
+            privatePreviewStopAtMs = 0.0;
+        else if (privatePreviewStopAtMs == 0.0)
+            privatePreviewStopAtMs = now + 180.0;
+        else if (now >= privatePreviewStopAtMs)
+        {
+            proc.setPrivateSessionPreviewEnabled (false);
+            privatePreviewActive = false;
+            privatePreviewStopAtMs = 0.0;
+        }
+    }
     const bool hasSession = proc.hasSession();
     const bool before = proc.getAPVTS().getRawParameterValue (pid::compareDry)->load() > 0.5f;
     const bool monitor = proc.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
@@ -1783,13 +1911,11 @@ void SessionBar::paint (juce::Graphics& g)
         }
         else
         {
-            g.setColour (kTextMuted);
-            for (float x = wave.getX() + 6.0f; x < wave.getRight() - 4.0f; x += 7.0f)
-                g.fillRect (x, centreY - 0.75f, 3.0f, 1.5f);
-
             g.setColour (kTextDim);
             g.setFont (uiFont (10.5f, false));
-            g.drawText ("No session yet" + kDash + "press Calibrate to capture the takes.",
+            const juce::String hint = wave.getWidth() < 145.0f
+                ? "No sample" : "No sample yet" + kDash + "Voice test or Set up mic.";
+            g.drawText (hint,
                         (int) wave.getX(), (int) centreY - 7, (int) wave.getWidth(), 14,
                         juce::Justification::centred, false);
         }
@@ -1799,7 +1925,8 @@ void SessionBar::paint (juce::Graphics& g)
 
     g.setFont (uiFont (10.0f, false));
     g.setColour (standalone ? kTextDim : monitor ? kAccent : kAmber);
-    g.drawText (standalone ? "Playback copy only" : monitor ? "Mic feeds output" : "Live output muted",
+    g.drawText (standalone ? (playing ? "Private preview" : "Playback copy only")
+                           : monitor ? "Mic feeds output" : "Live output muted",
                 w - 18 - 164, 55, 164, 14, juce::Justification::centredRight, false);
 
     // status line
@@ -1815,6 +1942,7 @@ void SessionBar::paint (juce::Graphics& g)
     {
         status = before ? ("Playing Before" + kDash + "raw microphone")
                         : ("Playing After" + kDash + "processed signal");
+        if (privatePreviewActive) status << "  ·  Private preview";
         statusCol = before ? kAmber : kAccent;
     }
     else if (hasSession)
@@ -1825,13 +1953,12 @@ void SessionBar::paint (juce::Graphics& g)
     }
     else
     {
-        status = "Calibrate captures a session you can play back and compare.";
+        status = "Voice test records up to five seconds for Before/After playback. No calibration or files needed.";
         statusCol = kTextDim;
     }
 
     g.setFont (uiFont (11.5f, showTransient));
     g.setColour (statusCol);
-    g.drawText ("LISTEN", 18, 66, 48, 28, juce::Justification::centredLeft, false);
     g.drawText (status, 18, 99, w - 36, 16, juce::Justification::centredLeft, true);
 }
 
@@ -1857,6 +1984,95 @@ ChainOverview::ChainOverview (TurdPolishAudioProcessor& p) : proc (p)
         button.onClick = [this, i] { if (onSelect) onSelect (i); };
         addChildComponent (button);
     }
+
+    auto setupSimpleLabel = [this] (juce::Label& label, const juce::String& text)
+    {
+        label.setText (text, juce::dontSendNotification);
+        label.setFont (uiFont (10.5f, true));
+        label.setColour (juce::Label::textColourId, kTextDim);
+        label.setJustificationType (juce::Justification::centredLeft);
+        addAndMakeVisible (label);
+    };
+    setupSimpleLabel (noiseCleanupLabel, "Noise reduction");
+    setupSimpleLabel (speechClarityLabel, "Speech clarity");
+    setupSimpleLabel (voiceLevelLabel, "Voice level");
+
+    auto setupSimpleChoice = [this] (juce::ComboBox& choice, const juce::String& id,
+                                     const juce::String& tooltip)
+    {
+        choice.setComponentID (id);
+        choice.setWantsKeyboardFocus (true);
+        choice.setTooltip (tooltip);
+        choice.setColour (juce::ComboBox::backgroundColourId, kControl);
+        choice.setColour (juce::ComboBox::outlineColourId, kCardBorder);
+        choice.setColour (juce::ComboBox::textColourId, kTextSoft);
+        choice.setColour (juce::ComboBox::arrowColourId, kTextDim);
+        choice.addItem ("Off", 1);
+        choice.addItem ("Light", 2);
+        choice.addItem ("Strong", 3);
+        choice.addItem ("Custom", 4);
+        choice.setItemEnabled (4, false);
+        addAndMakeVisible (choice);
+    };
+    setupSimpleChoice (noiseCleanupChoice, "simple-background-noise",
+        "Set background-noise reduction to Off, Light, or Strong. Custom appears when Advanced controls use another amount.");
+    setupSimpleChoice (speechClarityChoice, "simple-speech-clarity",
+        "Add a gentle presence boost for intelligibility. Custom appears when Advanced controls use another amount.");
+    noiseCleanupChoice.onChange = [this]
+    {
+        const int choice = noiseCleanupChoice.getSelectedId();
+        const float strength = choice == 2 ? 0.50f : choice == 3 ? 0.80f : 0.0f;
+        auto& apvts = proc.getAPVTS();
+        if (choice == 2 || choice == 3)
+            if (auto* amount = apvts.getParameter (pid::nrStrength))
+            {
+                amount->beginChangeGesture();
+                amount->setValueNotifyingHost (amount->convertTo0to1 (strength));
+                amount->endChangeGesture();
+            }
+        if (choice != 4)
+            if (auto* enabledParam = apvts.getParameter (pid::nrEnabled))
+            {
+                enabledParam->beginChangeGesture();
+                enabledParam->setValueNotifyingHost (enabledParam->convertTo0to1 (choice == 1 ? 0.0f : 1.0f));
+                enabledParam->endChangeGesture();
+            }
+    };
+    speechClarityChoice.onChange = [this]
+    {
+        const int choice = speechClarityChoice.getSelectedId();
+        const float amountValue = choice == 2 ? 0.35f : choice == 3 ? 0.65f : 0.0f;
+        auto& apvts = proc.getAPVTS();
+        if (choice == 2 || choice == 3)
+            if (auto* amount = apvts.getParameter (pid::clarityAmount))
+            {
+                amount->beginChangeGesture();
+                amount->setValueNotifyingHost (amount->convertTo0to1 (amountValue));
+                amount->endChangeGesture();
+            }
+        if (choice != 4)
+            if (auto* enabledParam = apvts.getParameter (pid::clarityEnabled))
+            {
+                enabledParam->beginChangeGesture();
+                enabledParam->setValueNotifyingHost (enabledParam->convertTo0to1 (choice == 1 ? 0.0f : 1.0f));
+                enabledParam->endChangeGesture();
+            }
+    };
+
+    voiceLevelSlider.setComponentID ("simple-voice-level");
+    voiceLevelSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    voiceLevelSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+    voiceLevelSlider.setRange (-12.0, 12.0, 0.1);
+    voiceLevelSlider.setNumDecimalPlacesToDisplay (1);
+    voiceLevelSlider.setTextValueSuffix (" dB");
+    voiceLevelSlider.setTooltip ("Adjust the output level from 12 dB quieter to 12 dB louder.");
+    voiceLevelSlider.setColour (juce::Slider::textBoxTextColourId, kTextSoft);
+    voiceLevelSlider.setColour (juce::Slider::textBoxBackgroundColourId, kControl);
+    voiceLevelSlider.setColour (juce::Slider::textBoxOutlineColourId, kCardBorder);
+    voiceLevelSlider.setWantsKeyboardFocus (true);
+    voiceLevelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        proc.getAPVTS(), pid::outputGain, voiceLevelSlider);
+    addAndMakeVisible (voiceLevelSlider);
     refresh();
 }
 
@@ -1872,12 +2088,38 @@ void ChainOverview::refresh()
         const bool on = value != nullptr && value->load() > .5f;
         if (enabled[(size_t) i] != on) { enabled[(size_t) i] = on; changed = true; }
     }
+    auto simpleChoiceFor = [] (bool isEnabled, float amount, float light, float strong)
+    {
+        if (! isEnabled) return 1;
+        if (std::abs (amount - light) <= 0.005f) return 2;
+        if (std::abs (amount - strong) <= 0.005f) return 3;
+        return 4;
+    };
+    const auto& apvts = proc.getAPVTS();
+    const auto* noiseOn = apvts.getRawParameterValue (pid::nrEnabled);
+    const auto* noiseAmount = apvts.getRawParameterValue (pid::nrStrength);
+    const auto* clarityOn = apvts.getRawParameterValue (pid::clarityEnabled);
+    const auto* clarityAmount = apvts.getRawParameterValue (pid::clarityAmount);
+    const int noiseChoice = noiseOn != nullptr && noiseAmount != nullptr
+        ? simpleChoiceFor (noiseOn->load() > 0.5f, noiseAmount->load(), 0.50f, 0.80f) : 1;
+    const int clarityChoice = clarityOn != nullptr && clarityAmount != nullptr
+        ? simpleChoiceFor (clarityOn->load() > 0.5f, clarityAmount->load(), 0.35f, 0.65f) : 1;
+    if (noiseCleanupChoice.getSelectedId() != noiseChoice)
+        noiseCleanupChoice.setSelectedId (noiseChoice, juce::dontSendNotification);
+    if (speechClarityChoice.getSelectedId() != clarityChoice)
+        speechClarityChoice.setSelectedId (clarityChoice, juce::dontSendNotification);
     if (changed) { resized(); repaint(); }
 }
 
 void ChainOverview::resized()
 {
     for (auto& button : buttons) button.setVisible (false);
+    noiseCleanupLabel.setBounds (16, 6, 94, 24);
+    noiseCleanupChoice.setBounds (112, 6, 86, 24);
+    speechClarityLabel.setBounds (210, 6, 76, 24);
+    speechClarityChoice.setBounds (288, 6, 84, 24);
+    voiceLevelLabel.setBounds (384, 6, 70, 24);
+    voiceLevelSlider.setBounds (456, 6, std::max (120, getWidth() - 472), 24);
     for (int row = 0; row < (int) overviewGroups.size(); ++row)
     {
         int x = 170;
@@ -1890,7 +2132,7 @@ void ChainOverview::resized()
                 + (enabled[(size_t) id] ? "" : " (off)");
             button.setButtonText (label);
             const int width = label.length() * 8 + 22;
-            button.setBounds (x, 6 + row * 25, width, 23);
+            button.setBounds (x, 37 + row * 22, width, 20);
             button.setVisible (true);
             x += width + 5;
         }
@@ -1905,20 +2147,34 @@ void ChainOverview::paint (juce::Graphics& g)
     for (int row = 0; row < (int) overviewGroups.size(); ++row)
     {
         const int group = overviewGroups[(size_t) row];
-        g.drawText (moduleGroupNames[(size_t) group], 16, 6 + row * 25, 148, 23,
+        g.drawText (moduleGroupNames[(size_t) group], 16, 37 + row * 22, 148, 20,
                     juce::Justification::centredLeft, false);
         bool any = false;
         for (int id : order) if (moduleGroup (id) == group && enabled[(size_t) id]) any = true;
         if (! any && group != 4)
-            g.drawText ("None added", 170, 6 + row * 25, 130, 23, juce::Justification::centredLeft, false);
+            g.drawText ("None added", 170, 37 + row * 22, 130, 20, juce::Justification::centredLeft, false);
     }
 }
 
 //==============================================================================
 MeterCard::MeterCard()
 {
-    setTooltip ("Input and output show peak levels. Loudness shows integrated LUFS and estimated true peak. Click to reset loudness and peak hold. Peak reduction sums the compressor, de-esser and limiter. "
-                "See the gate's reduction in Dynamics.");
+    setInputGuidance (false, false);
+}
+
+void MeterCard::setInputGuidance (bool noLiveInput, bool standalone)
+{
+    auto guidance = juce::String ("Input and Output show peak levels in dBFS. Loudness shows integrated LUFS and estimated true peak in dBTP. ")
+                  + "At 0 dBTP or higher, lower the output level to leave headroom. Click to reset loudness and peak hold. "
+                  + "Peak Reduction sums the compressor, de-esser and limiter. See the gate's reduction in Dynamics.";
+    if (noLiveInput)
+    {
+        guidance += standalone
+            ? " No live input has reached the app for about 2 seconds. Check the selected microphone and mute state, then use Mic check."
+            : " No live input has reached the processor for about 2 seconds. Check the host's input selection and track routing.";
+    }
+    if (getTooltip() != guidance)
+        setTooltip (guidance);
 }
 
 void MeterCard::setState (float inDbIn, float outDbIn, float grDbIn, float lufsIn, float tpIn)
@@ -2241,6 +2497,7 @@ VisualEq::VisualEq (TurdPolishAudioProcessor& p) : proc (p)
     auto setup = [this] (juce::Slider& slider, juce::Label& label, const juce::String& name)
     {
         slider.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider.setWantsKeyboardFocus (true);
         slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 24);
         slider.setColour (juce::Slider::trackColourId, kAccent);
         slider.setColour (juce::Slider::thumbColourId, kAccent);
@@ -2739,7 +2996,7 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         enableParamId = id;
         hasEnable = true;
         enableButton.setButtonText ("Enabled");
-        enableButton.setWantsKeyboardFocus (false);
+        enableButton.setWantsKeyboardFocus (true);
         addAndMakeVisible (enableButton);
         enableAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
             proc.getAPVTS(), enableParamId, enableButton);
@@ -2794,6 +3051,7 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
                 c->choice = std::move (fxChoice);
             }
             else c->choice = std::make_unique<juce::ComboBox>();
+            c->choice->setWantsKeyboardFocus (true);
             c->choice->addItemList (choices, 1);
             addAndMakeVisible (*c->choice);
             c->choiceAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, pi.id, *c->choice);
@@ -2815,7 +3073,7 @@ ModulePanel::ModulePanel (TurdPolishAudioProcessor& proc, const juce::String& gr
         s.setColour (juce::Slider::textBoxOutlineColourId, kInsetBorder);
         s.setColour (juce::Label::textColourId, kText);
         s.setDoubleClickReturnValue (true, pi.def);
-        s.setWantsKeyboardFocus (false);
+        s.setWantsKeyboardFocus (true);
         if (group == "Compressor" && juce::String (pi.id) == pid::compRelease)
             s.setTooltip ("How quickly the compressor gives level back. Recovery slows automatically while the gate closes to reduce hiss between phrases.");
 
@@ -3413,6 +3671,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     updateCheckTarget->editor = this;
     if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     {
+        muteMicButton.setComponentID ("microphone-live-state");
         muteMicButton.setWantsKeyboardFocus (true);
         muteMicButton.fill = kInset;
         muteMicButton.border = kCardBorder;
@@ -3435,10 +3694,23 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
             updateMicStatus();
         };
         consolePage.addAndMakeVisible (muteMicButton);
+        micStatusLabel.setComponentID ("microphone-route-status");
         micStatusLabel.setFont (uiFont (12.0f));
         micStatusLabel.setColour (juce::Label::textColourId, kTextSoft);
         micStatusLabel.setInterceptsMouseClicks (true, false);
         consolePage.addAndMakeVisible (micStatusLabel);
+
+        micCheckButton.setComponentID ("microphone-connection-check");
+        micCheckButton.setButtonText ("Mic check");
+        micCheckButton.fill = kInset;
+        micCheckButton.border = kCardBorder;
+        micCheckButton.textColour = kTextSoft;
+        micCheckButton.radius = 8.0f;
+        micCheckButton.fontSize = 11.5f;
+        micCheckButton.setWantsKeyboardFocus (true);
+        micCheckButton.setTooltip ("Check that TurdPolish receives your microphone and that other apps can use its virtual microphone.");
+        micCheckButton.onClick = [this] { processor.showSignalCheck (micCheckButton); };
+        consolePage.addChildComponent (micCheckButton);
         muteMicAttachment->sendInitialUpdate();
     }
 
@@ -3511,19 +3783,22 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     };
     consolePage.addAndMakeVisible (presetButton);
 
-    resetButton.setButtonText ("Reset");
+    resetButton.setButtonText ("Reset...");
+    resetButton.setComponentID ("reset-sound-settings");
     resetButton.fill = kControl;
     resetButton.border = kCardBorder;
     resetButton.textColour = kText;
     resetButton.radius = 9.0f;
     resetButton.fontSize = 13.0f;
-    resetButton.setTooltip ("Restore default settings and clear Reference Match. Keep the learned noise profile.");
-    resetButton.onClick = [this] { resetAllParameters(); };
+    resetButton.setTooltip ("Reset sound settings. Clears Reference Match and recorded calibration takes. Keeps the learned noise profile and mic mute. This also clears Undo history.");
+    resetButton.onClick = [this] { confirmReset(); };
     consolePage.addAndMakeVisible (resetButton);
 
     calibrateButton.radius = 9.0f;
     calibrateButton.fontSize = 13.5f;
     calibrateButton.bold = true;
+    calibrateButton.setComponentID ("primary-mic-setup");
+    calibrateButton.setTooltip ("Follow a guided mic setup with room noise and normal speech. The louder sample is optional.");
     setCalibrateIdle();
     calibrateButton.onClick = [this] { startStopCalibration(); };
     consolePage.addAndMakeVisible (calibrateButton);
@@ -3581,13 +3856,33 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
     consolePage.addAndMakeVisible (meters);
     consolePage.addAndMakeVisible (sessionBar);
     consolePage.addAndMakeVisible (analysisHeader);
+    processingHeader.setComponentID ("sound-controls-disclosure");
     consolePage.addAndMakeVisible (processingHeader);
+    processingHeader.setToggleState (false, juce::dontSendNotification);
+    chainOverview.setComponentID ("simple-chain-overview");
     consolePage.addAndMakeVisible (chainOverview);
     chainOverview.onSelect = [this] (int index)
     {
         selectModule (index);
         revealPanel (processingHeader, 170);
     };
+    soundModeButton.setComponentID ("sound-mode-toggle");
+    soundModeButton.setClickingTogglesState (false);
+    soundModeButton.fill = kControl;
+    soundModeButton.border = kCardBorder;
+    soundModeButton.textColour = kTextSoft;
+    soundModeButton.radius = 9.0f;
+    soundModeButton.fontSize = 12.0f;
+    soundModeButton.setWantsKeyboardFocus (true);
+    soundModeButton.onClick = [this]
+    {
+        const bool showAdvanced = ! processingHeader.getToggleState();
+        processingHeader.setToggleState (showAdvanced, juce::dontSendNotification);
+        updatePanelVisibility();
+        resized();
+        if (showAdvanced) revealPanel (processingHeader, 170);
+    };
+    consolePage.addAndMakeVisible (soundModeButton);
     analysisHeader.onClick = [this]
     {
         setAnalysisExpanded (analysisHeader.getToggleState());
@@ -3600,6 +3895,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
         if (processingHeader.getToggleState()) revealPanel (processingHeader, 170);
     };
     sessionBar.onLoadWav = [this] { chooseSessionWav (false); };
+    sessionBar.onQuickTest = [this] { startQuickVoiceTest(); };
     consoleViewport.setScrollBarsShown (true, false);
     consoleViewport.setScrollBarThickness (12);
     consoleViewport.setSingleStepSizes (0, 36);
@@ -3635,6 +3931,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
 
     if (p.supportsSuperstar())
     {
+        shortcutsButton.setComponentID ("keyboard-shortcuts");
         shortcutsButton.setButtonText ("Keyboard shortcuts");
         shortcutsButton.setTooltip ("View or change the Windows shortcuts for mute, showing TurdPolish and Superstar.");
         shortcutsButton.setWantsKeyboardFocus (true);
@@ -3659,6 +3956,7 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
         superstarMix.setSliderStyle (juce::Slider::LinearHorizontal);
         superstarMix.setRange (0.0, 100.0, 1.0);
         superstarMix.setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 32);
+        superstarMix.setWantsKeyboardFocus (true);
         superstarMix.setTextValueSuffix ("%");
         superstarMix.setColour (juce::Slider::trackColourId, superstarAccent);
         superstarMix.setColour (juce::Slider::backgroundColourId, superstarBorder);
@@ -3724,6 +4022,8 @@ TurdPolishAudioProcessorEditor::TurdPolishAudioProcessorEditor (TurdPolishAudioP
 
 TurdPolishAudioProcessorEditor::~TurdPolishAudioProcessorEditor()
 {
+    if (quickTestCaptureActive)
+        processor.requestSessionStop();
     updateCheckTarget->editor = nullptr;
     stopTimer();
     setLookAndFeel (nullptr);
@@ -3777,6 +4077,55 @@ void TurdPolishAudioProcessorEditor::captureReferenceSource()
         return;
     processor.requestSessionStart (8.0);
     referenceCaptureDeadline = juce::Time::getMillisecondCounterHiRes() + 12000.0;
+}
+
+void TurdPolishAudioProcessorEditor::startQuickVoiceTest()
+{
+    if (quickTestCaptureActive)
+    {
+        if (processor.isSessionRecording())
+        {
+            processor.requestSessionStop();
+            sessionBar.setStatus ("Finishing the voice test...", false, 5000.0);
+        }
+        return;
+    }
+
+    if (processor.isSessionImportBusy() || processor.isSessionRecording() || processor.isSessionStartPending()
+        || processor.isCalRecording() || processor.isCalibrationStartPending()
+        || processor.isCalibrationAnalysisRunning() || processor.hasPendingCalibrationResult()
+        || processor.isReferenceMatchRunning()
+        || referenceCaptureDeadline > 0.0)
+    {
+        sessionBar.setStatus ("Finish the current audio task before starting a mic test.", true);
+        return;
+    }
+
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
+    auto begin = [safe]
+    {
+        if (safe == nullptr) return;
+        safe->processor.requestSessionStart (5.0);
+        safe->quickTestCaptureActive = true;
+        safe->quickTestCaptureDeadline = juce::Time::getMillisecondCounterHiRes() + 12000.0;
+        safe->sessionBar.setQuickTestState (SessionBar::QuickTestState::starting);
+        safe->sessionBar.setStatus ("Speak naturally for up to five seconds. You can stop early.", false, 12000.0);
+    };
+
+    if (processor.hasSession())
+    {
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon,
+            "Replace the current session?",
+            "The new mic test will replace the current in-memory listening session. Any WAV files already saved will stay untouched.",
+            "Replace", "Cancel", this,
+            juce::ModalCallbackFunction::create ([begin] (int choice)
+            {
+                if (choice == 1) begin();
+            }));
+        return;
+    }
+
+    begin();
 }
 
 void TurdPolishAudioProcessorEditor::checkForUpdates()
@@ -3835,7 +4184,8 @@ std::vector<float> TurdPolishAudioProcessorEditor::captureHistory() const
     {
         auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
         const auto id = ranged != nullptr ? ranged->getParameterID() : juce::String();
-        const bool transport = id == pid::monitorEnabled || id == pid::compareDry || id == pid::compareMatch;
+        const bool transport = id == pid::monitorEnabled || id == pid::compareDry
+                            || id == pid::compareMatch || id == pid::liveBypass;
         values.push_back (transport ? 0.0f : p->getValue());
     }
     return values;
@@ -3879,7 +4229,8 @@ void TurdPolishAudioProcessorEditor::moveHistory (int direction)
     {
         auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
         const auto id = ranged != nullptr ? ranged->getParameterID() : juce::String();
-        const bool transport = id == pid::monitorEnabled || id == pid::compareDry || id == pid::compareMatch;
+        const bool transport = id == pid::monitorEnabled || id == pid::compareDry
+                            || id == pid::compareMatch || id == pid::liveBypass;
         if (! transport && (size_t) i < values.size() && p->getValue() != values[(size_t) i])
         {
             p->beginChangeGesture(); p->setValueNotifyingHost (values[(size_t) i]); p->endChangeGesture();
@@ -3953,7 +4304,7 @@ void TurdPolishAudioProcessorEditor::selectModule (int index)
 void TurdPolishAudioProcessorEditor::setCalibrateIdle()
 {
     calibrateButton.setEnabled (true);
-    calibrateButton.setButtonText ("Calibrate");
+    calibrateButton.setButtonText ("Set up mic");
     calibrateButton.fill = kAccent;
     calibrateButton.onFill = kAccent;
     calibrateButton.textColour = kDark;
@@ -3988,10 +4339,28 @@ void TurdPolishAudioProcessorEditor::setCalibrateAnalyzing()
     calibrateButton.repaint();
 }
 
+void TurdPolishAudioProcessorEditor::confirmReset()
+{
+    auto safe = juce::Component::SafePointer<TurdPolishAudioProcessorEditor> (this);
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon,
+        "Reset sound settings?",
+        "This resets sound controls, clears Reference Match and removes recorded calibration takes. "
+        "Your learned noise profile and live mic mute stay unchanged. Undo history is cleared, so this action cannot be undone.",
+        "Reset", "Cancel", this,
+        juce::ModalCallbackFunction::create ([safe] (int choice)
+        {
+            if (safe != nullptr && choice == 1) safe->resetAllParameters();
+        }));
+}
+
 void TurdPolishAudioProcessorEditor::resetAllParameters()
 {
     processor.resetToDefaults();
     analyzer.refreshReference();
+    historyStates.clear();
+    pendingHistory = captureHistory();
+    historyStates.push_back (pendingHistory);
+    historyIndex = 0;
     resetFlashUntilMs = juce::Time::getMillisecondCounterHiRes() + 2200.0;
 }
 
@@ -4251,6 +4620,34 @@ void TurdPolishAudioProcessorEditor::beginGuidedAnalysis (bool reapplyReference)
     }
 }
 
+juce::String mfui::calibrationCompletionFeedback (const turdpolish::CalibrationResult& result)
+{
+    if (! result.valid)
+        return "Calibration did not complete. Check the mic input and try again.";
+    if (! result.hasMeasuredLevels)
+        return "Calibration saved. Try Before/After to hear the result.";
+    if (result.speechTake.clipped)
+        return "Speech peak " + juce::String (result.speechTake.peakDb, 1)
+             + " dBFS. Lower gain, then recalibrate.";
+    if (result.noiseTake.clipped)
+        return "Noise peak " + juce::String (result.noiseTake.peakDb, 1)
+             + " dBFS. Check gain, then retake noise.";
+    if (result.snrDb < 12.0f)
+        return "SNR " + juce::String (result.snrDb, 1)
+             + " dB. Move closer or reduce room noise.";
+
+    const bool hasNoiseProfile = std::any_of (result.noisePsd.begin(), result.noisePsd.end(),
+        [] (float value) { return std::isfinite (value) && value > 0.0f; });
+    if (! hasNoiseProfile)
+        return "Noise profile unavailable. Retake 2 s of room noise.";
+    if (std::abs (result.pauseFloorDb - result.noiseFloorDb) > 6.0f)
+        return "Room noise changed. Keep mic distance and gain steady.";
+    if (! result.usedLoudTake && result.dynamicSpreadDb > 18.0f)
+        return "Speech varied. An optional loud take may help compression.";
+
+    return "Calibration saved. SNR " + juce::String (result.snrDb, 1) + " dB. Try Before/After.";
+}
+
 void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
 {
     const bool reapply = processor.hasRetainedReference();
@@ -4267,9 +4664,9 @@ void TurdPolishAudioProcessorEditor::finishGuidedAnalysis()
     {
         analyzer.setFailureText ({});
         analyzer.setResult (result);
-        referenceStatus = reapply ? "Recalibrated from stored takes" + kDot + "Reference Match re-applied"
-                                  : juce::String ("Calibrated from your takes");
-        referenceStatusUntil = now + 6000.0;
+        referenceStatus = reapply ? "Recalibrated. Reference Match was re-applied."
+                                  : calibrationCompletionFeedback (*result);
+        referenceStatusUntil = now + 10000.0;
     }
     else
     {
@@ -4345,22 +4742,68 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         }
     }
 
+    if (quickTestCaptureActive)
+    {
+        if (processor.isSessionRecording())
+            sessionBar.setQuickTestState (SessionBar::QuickTestState::recording);
+
+        if (quickTestCaptureDeadline > 0.0 && now >= quickTestCaptureDeadline)
+        {
+            processor.requestSessionStop();
+            quickTestCaptureActive = false;
+            quickTestCaptureDeadline = 0.0;
+            sessionBar.setQuickTestState (SessionBar::QuickTestState::ready);
+            sessionBar.setStatus ("The mic test timed out. Check the input route and try again.", true);
+        }
+        else if (! processor.isSessionStartPending() && ! processor.isSessionRecording())
+        {
+            quickTestCaptureActive = false;
+            quickTestCaptureDeadline = 0.0;
+            if (processor.startCapturedSessionImport())
+            {
+                quickTestAfterImport = true;
+                sessionBar.setQuickTestState (SessionBar::QuickTestState::processing);
+                sessionBar.setStatus ("Preparing the Before and After clips...", false, 30000.0);
+            }
+            else
+            {
+                sessionBar.setQuickTestState (SessionBar::QuickTestState::ready);
+                const bool tooShort = processor.getSessionRecordedSamples() < processor.getSessionSampleRate();
+                sessionBar.setStatus (tooShort
+                    ? "Speak for at least one second to make a voice test."
+                    : "Could not prepare the voice test. Please try again.", true);
+            }
+        }
+    }
+
     juce::String importStatus;
     bool importOk = false;
     if (processor.collectSessionImport (importStatus, importOk))
     {
-        showReferenceStatus (importStatus);
-        const bool continueToReference = std::exchange (referenceAfterImport, false);
-        if (importOk && continueToReference)
+        const bool quickTestResult = std::exchange (quickTestAfterImport, false);
+        if (quickTestResult)
         {
-            if (processor.hasReferenceSource())
-                chooseReference();
-            else
-                showReferenceStatus ("Reference Match needs a voice sample at 24 kHz or higher.");
+            sessionBar.setQuickTestState (SessionBar::QuickTestState::ready);
+            sessionBar.setStatus (importOk
+                ? "Voice test ready. Choose Before or After, then press Play."
+                : importStatus, ! importOk);
+        }
+        else
+        {
+            showReferenceStatus (importStatus);
+            const bool continueToReference = std::exchange (referenceAfterImport, false);
+            if (importOk && continueToReference)
+            {
+                if (processor.hasReferenceSource())
+                    chooseReference();
+                else
+                    showReferenceStatus ("Reference Match needs a voice sample at 24 kHz or higher.");
+            }
         }
     }
 
-    const bool sourceBusy = referenceCaptureDeadline > 0.0 || processor.isSessionImportBusy();
+    const bool sourceBusy = referenceCaptureDeadline > 0.0 || quickTestCaptureActive
+                            || processor.isSessionImportBusy();
     const bool referenceBusy = processor.isReferenceMatchRunning();
     const bool hasSource = processor.hasReferenceSource();
     const bool calibrated = processor.hasSavedCalibration();
@@ -4370,13 +4813,16 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         : sourceBusy ? "Wait for the voice sample to finish recording or loading."
         : referenceBusy ? "Reference Match is analyzing the reference audio."
         : hasSource ? "Compare this raw mic session with a reference voice recording."
-        : calibrated ? "Record a short voice sample or load a saved raw WAV. Your calibration is already saved."
-        : "Calibrate or use Load WAV to add a raw mic recording before matching a reference.";
+        : calibrated ? "Record a short voice sample or load a saved raw WAV. Your mic setup is already saved."
+        : "Set up mic or use Load WAV to add a raw mic recording before matching a reference.";
     referenceButton.setEnabled (referenceAvailable);
     referenceButton.setTooltip (referenceTip);
     referenceUnavailable.setTooltip (referenceTip);
     referenceUnavailable.setVisible (! referenceAvailable && analysisHeader.getToggleState() && ! showingSuperstar);
     sessionBar.setLoadEnabled (! calBusy && ! sourceBusy && ! referenceBusy);
+    sessionBar.setQuickTestEnabled (! calBusy && ! sourceBusy && ! referenceBusy
+                                    && ! processor.isSessionRecording() && ! processor.isSessionStartPending()
+                                    && ! processor.hasPendingCalibrationResult());
     presetButton.setEnabled (! sourceBusy);
     resetButton.setEnabled (! sourceBusy);
     if (! calBusy) calibrateButton.setEnabled (! sourceBusy);
@@ -4553,10 +4999,13 @@ void TurdPolishAudioProcessorEditor::timerCallback()
     }
     const float outDb = processor.getOutputLevelDb();
     const bool sessionPlaying = processor.isSessionPlaying();
-    const float gr = before ? 0.0f
-                           : (sessionPlaying ? 0.0f
-                                             : (processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb()));
+    const bool liveBypassed = ! processor.isSuperstarEnabled()
+        && apvts.getRawParameterValue (pid::liveBypass)->load() > 0.5f;
+    const float gr = (liveBypassed || sessionPlaying) ? 0.0f
+        : processor.getCompGrDb() + processor.getDeEssGrDb() + processor.getLimiterGrDb();
     meters.setState (inDb, outDb, gr, processor.getIntegratedLoudness(), processor.getTruePeak());
+    meters.setInputGuidance (processor.isInputSilent() && ! sessionPlaying && ! micStatus.inputMuted,
+                             processor.supportsSuperstar());
     chain.refreshEnabledStates();
     chainOverview.refresh();
     effectsChain.refreshEnabledStates();
@@ -4639,19 +5088,14 @@ void TurdPolishAudioProcessorEditor::timerCallback()
         rightText = "Making your microphone sound dreamy...";
         rc = kAccent;
     }
-    else if (before)
+    else if (liveBypassed)
     {
-        rightText = "Before" + kDot + "chain bypassed";
+        rightText = "Live processing bypassed";
         rc = kAmber;
-    }
-    else if (processor.getLatestResult() != nullptr)
-    {
-        rightText = "After" + kDot + "chain restored";
-        rc = kAccent;
     }
     else
     {
-        rightText = "After" + kDot + "chain active";
+        rightText = "Live processing active";
         rc = kAccent;
     }
     footer.setTexts (leftText, rightText, rc);
@@ -4697,7 +5141,11 @@ void TurdPolishAudioProcessorEditor::updateMicStatus()
     muteMicButton.setTooltip (needsAction ? status.message
         : juce::String (muted ? "Click to unmute the microphone." : "Click to mute the microphone.")
             + (detail.isNotEmpty() ? "\n" + detail : juce::String()));
-    micStatusLabel.setText (showRoute ? route : status.message, juce::dontSendNotification);
+    const auto instruction = status.message.fromLastOccurrenceOf ("choose ", false, false);
+    const auto visibleStatus = showRoute && status.message.isNotEmpty()
+        ? (instruction.isNotEmpty() ? "Other apps: " + instruction : status.message)
+        : showRoute ? route : status.message;
+    micStatusLabel.setText (visibleStatus, juce::dontSendNotification);
     micStatusLabel.setTitle (detail);
     micStatusLabel.setTooltip (detail);
     resized();
@@ -4730,6 +5178,7 @@ void TurdPolishAudioProcessorEditor::updateSuperstarView()
         }
     }
     muteMicButton.setVisible (muteMicAttachment != nullptr);
+    micCheckButton.setVisible (! showingSuperstar && muteMicAttachment != nullptr);
     shortcutsButton.setVisible (! showingSuperstar && processor.supportsSuperstar());
     for (auto* button : { &helpButton, &presetButton, &calibrateButton })
         button->setVisible (! showingSuperstar);
@@ -4744,10 +5193,15 @@ void TurdPolishAudioProcessorEditor::updatePanelVisibility()
 {
     const bool showAnalysis = ! showingSuperstar && analysisHeader.getToggleState();
     const bool showProcessing = ! showingSuperstar && processingHeader.getToggleState();
+    soundModeButton.setVisible (! showingSuperstar);
+    soundModeButton.setButtonText (showProcessing ? "Simple" : "Advanced");
+    soundModeButton.setTooltip (showProcessing
+        ? "Show the simple signal-chain overview."
+        : "Show detailed controls for the selected processor.");
     analyzer.setVisible (showAnalysis);
     referenceButton.setVisible (showAnalysis);
     referenceUnavailable.setVisible (showAnalysis && ! referenceButton.isEnabled());
-    resetButton.setVisible (showProcessing);
+    resetButton.setVisible (! showingSuperstar);
     chain.setVisible (showProcessing);
     chainOverview.setVisible (! showingSuperstar && ! showProcessing);
     if (! processor.supportsSuperstar()) effectsChain.setVisible (showProcessing);
@@ -4906,7 +5360,9 @@ void TurdPolishAudioProcessorEditor::resized()
     const int micRowY = showingSuperstar ? 24 : 70;
     muteMicButton.setBounds (24, micRowY, micStatus.action.isEmpty() ? 104 : 180, 28);
     shortcutsButton.setBounds (width - 180, micRowY, 156, 28);
-    const int statusRight = showingSuperstar ? width - 24 : shortcutsButton.getX() - 10;
+    micCheckButton.setBounds (shortcutsButton.getX() - 98, micRowY, 88, 28);
+    const int statusRight = showingSuperstar ? width - 24
+        : micCheckButton.isVisible() ? micCheckButton.getX() - 10 : shortcutsButton.getX() - 10;
     micStatusLabel.setBounds (muteMicButton.getRight() + 12, micRowY,
                               juce::jmax (0, statusRight - muteMicButton.getRight() - 12), 28);
     if (showingSuperstar)
@@ -4958,10 +5414,12 @@ void TurdPolishAudioProcessorEditor::resized()
 
     auto processingRow = area.removeFromTop (sectionHeight);
     area.removeFromTop (gap);
+    resetButton.setBounds (processingRow.removeFromRight (84));
+    processingRow.removeFromRight (gap);
+    soundModeButton.setBounds (processingRow.removeFromRight (88));
+    processingRow.removeFromRight (gap);
     if (showProcessing)
     {
-        resetButton.setBounds (processingRow.removeFromRight (84));
-        processingRow.removeFromRight (gap);
         auto processors = area.removeFromTop (processorHeight);
         chain.setBounds (processors.removeFromLeft (204));
         processors.removeFromLeft (12);

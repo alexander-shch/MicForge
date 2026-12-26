@@ -52,6 +52,7 @@ inline constexpr const char* calSeconds = "calSeconds";
 inline constexpr const char* compareDry = "compareDry";
 inline constexpr const char* compareMatch = "compareMatch";
 inline constexpr const char* monitorEnabled = "monitorEnabled";
+inline constexpr const char* liveBypass = "liveBypass";
 inline constexpr const char* referenceAmount = "referenceAmount";
 inline constexpr const char* referenceBypass = "referenceBypass";
 inline constexpr const char* dynamicEqEnabled = "dynamicEqEnabled";
@@ -283,6 +284,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     for (int i = 0; i < moduleCount; ++i)
         addFloat (modulePositionIds[(size_t) i], (juce::String (moduleNames[(size_t) i]) + " Position").toRawUTF8(),
                   0, moduleCount - 1, (float) defaultModulePositions[(size_t) i], 1, "");
+    addBool (pid::liveBypass, "Live Processing Bypass", false);
     return { params.begin(), params.end() };
 }
 

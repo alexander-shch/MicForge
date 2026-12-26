@@ -26,7 +26,7 @@
 - **Profile menu:** load or save a reference profile and clear the active Reference Match.
   Clearing the match restores the calibrated chain without recording or recalibrating.
 - **Footer:** sample rate / channel layout and chain state
-  (`After · chain restored`, `Before · chain bypassed`, session playback, `No input signal`, etc.).
+  (`Live processing active`, `Live processing bypassed`, session playback, `No input signal`, etc.).
 
 ## Manual controls
 

@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "MicProfiles.h"
 #include "FactoryPresets.h"
+#include "SessionPreviewQueue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -765,6 +766,63 @@ static int testConcurrentExports()
     return ok ? 0 : 1;
 }
 
+static int testQuickVoiceTestCapture()
+{
+    constexpr int rate = 48000, block = 256;
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        .getChildFile ("turdpolish-quick-voice-test-" + juce::Uuid().toString());
+    if (dir.createDirectory().failed()) return 1;
+
+    const auto oldSessionDir = juce::SystemStats::getEnvironmentVariable ("TURDPOLISH_SESSION_DIR", {});
+   #ifdef _WIN32
+    _putenv_s ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8());
+   #else
+    setenv ("TURDPOLISH_SESSION_DIR", dir.getFullPathName().toRawUTF8(), 1);
+   #endif
+
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    proc->setPlayConfigDetails (2, 2, rate, block);
+    proc->prepareToPlay (rate, block);
+    std::vector<float> voice ((size_t) rate * 2);
+    for (int n = 0; n < (int) voice.size(); ++n)
+        voice[(size_t) n] = 0.1f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) n / rate);
+
+    proc->requestSessionStart (2.0);
+    bool feedOk = true;
+    const int captureSamples = rate * 5 / 4;
+    for (int pos = 0; pos < captureSamples; pos += block)
+        feedOk = feedBlock (*proc, voice.data(), pos, std::min (block, captureSamples - pos)) && feedOk;
+    proc->requestSessionStop();
+    std::vector<float> silence (block, 0.0f);
+    feedOk = feedBlock (*proc, silence.data(), 0, block) && feedOk;
+
+    bool imported = false, collected = false;
+    juce::String status;
+    bool started = proc->startCapturedSessionImport();
+    for (int i = 0; started && i < 3000 && ! collected; ++i)
+    {
+        collected = proc->collectSessionImport (status, imported);
+        if (! collected) juce::Thread::sleep (10);
+    }
+    const auto files = dir.findChildFiles (juce::File::findFiles, false);
+    const bool ready = feedOk && started && collected && imported && proc->hasSession()
+        && proc->getSessionDurationSeconds() >= 1.0f && files.isEmpty();
+
+   #ifdef _WIN32
+    _putenv_s ("TURDPOLISH_SESSION_DIR", oldSessionDir.toRawUTF8());
+   #else
+    if (oldSessionDir.isEmpty()) unsetenv ("TURDPOLISH_SESSION_DIR");
+    else setenv ("TURDPOLISH_SESSION_DIR", oldSessionDir.toRawUTF8(), 1);
+   #endif
+    dir.deleteRecursively();
+    std::printf ("QUICK voice test capture: %s\n", ready ? "ok" : "failed");
+    if (! ready)
+        std::printf ("  capture=%d import-start=%d collected=%d imported=%d duration=%.2f files=%d status=%s\n",
+                     feedOk ? 1 : 0, started ? 1 : 0, collected ? 1 : 0, imported ? 1 : 0,
+                     proc->getSessionDurationSeconds(), files.size(), status.toRawUTF8());
+    return ready ? 0 : 1;
+}
+
 static int testSessionCompareControls()
 {
     auto proc = std::make_unique<TurdPolishAudioProcessor>();
@@ -773,23 +831,346 @@ static int testSessionCompareControls()
     bar.refresh();
     auto* before = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-before"));
     auto* after = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-after"));
+    auto* play = dynamic_cast<ConsoleButton*> (bar.findChildWithID ("session-play"));
     auto* match = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-level-match"));
-    if (before == nullptr || after == nullptr || match == nullptr) return 1;
+    auto* bypass = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-live-bypass"));
+    auto* quickTest = dynamic_cast<juce::Button*> (bar.findChildWithID ("session-quick-mic-test"));
+    if (before == nullptr || after == nullptr || play == nullptr || match == nullptr || bypass == nullptr || quickTest == nullptr) return 1;
     auto& params = proc->getAPVTS();
     auto value = [&] (const char* id) { return params.getRawParameterValue (id)->load() > .5f; };
     bool ok = ! before->getBounds().intersects (after->getBounds())
+           && ! play->isEnabled() && play->fill == mfui::kControl
            && ! after->getBounds().intersects (match->getBounds())
+           && ! quickTest->getBounds().intersects (before->getBounds())
+           && ! quickTest->getBounds().intersects (after->getBounds())
+           && ! match->getBounds().intersects (bypass->getBounds())
            && bar.getLocalBounds().contains (match->getBounds());
+    int quickTestClicks = 0;
+    bar.onQuickTest = [&] { ++quickTestClicks; };
+    quickTest->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    ok = ok && quickTestClicks == 1 && quickTest->getButtonText() == "Voice test";
+    bar.setQuickTestState (SessionBar::QuickTestState::starting);
+    ok = ok && quickTest->getButtonText() == "Starting..." && ! quickTest->isEnabled();
+    bar.setQuickTestState (SessionBar::QuickTestState::recording);
+    ok = ok && quickTest->getButtonText() == "Stop test" && quickTest->isEnabled();
+    bar.setQuickTestState (SessionBar::QuickTestState::processing);
+    ok = ok && quickTest->getButtonText() == "Preparing..." && ! quickTest->isEnabled();
+    bar.setQuickTestState (SessionBar::QuickTestState::ready);
+    ok = ok && quickTest->getButtonText() == "Voice test";
     before->onClick();
     ok = ok && value (pid::compareDry) && before->getToggleState() && ! after->getToggleState();
     after->onClick();
     ok = ok && ! value (pid::compareDry) && ! before->getToggleState() && after->getToggleState();
     match->setToggleState (true, juce::sendNotificationSync);
     ok = ok && value (pid::compareMatch);
+    bypass->setToggleState (true, juce::sendNotificationSync);
+    ok = ok && value (pid::liveBypass) && ! value (pid::compareDry);
     params.getParameter (pid::compareDry)->setValueNotifyingHost (1.0f);
     bar.refresh();
-    ok = ok && before->getToggleState() && ! after->getToggleState();
-    if (! ok) std::printf ("FAIL: session compare controls\n");
+    ok = ok && before->getToggleState() && ! after->getToggleState() && value (pid::liveBypass);
+    if (! ok)
+        std::printf ("FAIL: session compare controls (before=%d after=%d match=%d bypass=%d param=%d compare=%d)\n",
+                     before->getToggleState(), after->getToggleState(), match->getToggleState(),
+                     bypass->getToggleState(), value (pid::liveBypass), value (pid::compareDry));
+    return ok ? 0 : 1;
+}
+
+static int testMeterGuidance()
+{
+    MeterCard meter;
+    auto tooltip = meter.getTooltip();
+    bool ok = tooltip.contains ("integrated LUFS")
+           && tooltip.contains ("estimated true peak in dBTP")
+           && tooltip.contains ("lower the output level to leave headroom")
+           && ! tooltip.contains ("No live input");
+    meter.setInputGuidance (true, false);
+    tooltip = meter.getTooltip();
+    ok = ok && tooltip.contains ("Check the host's input selection and track routing");
+    meter.setInputGuidance (true, true);
+    tooltip = meter.getTooltip();
+    ok = ok && tooltip.contains ("use Mic check")
+           && ! tooltip.contains ("host's input selection");
+    meter.setInputGuidance (false, true);
+    ok = ok && ! meter.getTooltip().contains ("No live input");
+    if (! ok)
+        std::printf ("FAIL: meter guidance tooltip did not match current signal context\n");
+    return ok ? 0 : 1;
+}
+
+static int testKeyboardFocusForProcessingControls()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    ModulePanel compressor (*proc, "Compressor", "Test compressor controls");
+    ModulePanel voiceFx (*proc, "Voice FX", "Test voice effect controls");
+    int sliders = 0, choices = 0, toggles = 0;
+    bool ok = true;
+    for (auto* panel : { &compressor, &voiceFx })
+    {
+        for (int i = 0; i < panel->getNumChildComponents(); ++i)
+        {
+            auto* child = panel->getChildComponent (i);
+            if (auto* slider = dynamic_cast<juce::Slider*> (child))
+            {
+                ++sliders;
+                ok = ok && slider->getWantsKeyboardFocus();
+                ok = ok && dynamic_cast<ConsoleSlider*> (slider) != nullptr;
+            }
+            if (auto* choice = dynamic_cast<juce::ComboBox*> (child))
+            {
+                ++choices;
+                ok = ok && choice->getWantsKeyboardFocus();
+            }
+            if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child))
+            {
+                ++toggles;
+                ok = ok && toggle->getWantsKeyboardFocus();
+            }
+        }
+    }
+    ok = ok && sliders > 0 && choices > 0 && toggles > 0;
+    if (! ok)
+        std::printf ("FAIL: Advanced processing controls are not keyboard reachable\n");
+    return ok ? 0 : 1;
+}
+
+static int testCalibrationCompletionFeedback()
+{
+    turdpolish::CalibrationResult result;
+    result.valid = true;
+    result.hasMeasuredLevels = true;
+    result.noiseFloorDb = -54.0f;
+    result.pauseFloorDb = -53.0f;
+    result.snrDb = 18.5f;
+    result.dynamicSpreadDb = 9.0f;
+    result.noisePsd.fill (0.001f);
+    auto fitsFooter = [] (const juce::String& text)
+    {
+        return mfui::uiFont (11.5f, true).getStringWidthFloat (text) <= 440.0f;
+    };
+
+    const auto good = mfui::calibrationCompletionFeedback (result);
+    bool ok = good.contains ("18.5 dB") && good.contains ("Before/After") && fitsFooter (good);
+    result.snrDb = 8.5f;
+    const auto lowSnr = mfui::calibrationCompletionFeedback (result);
+    ok = ok && lowSnr.contains ("8.5 dB") && lowSnr.contains ("Move closer") && fitsFooter (lowSnr);
+
+    result.snrDb = 20.0f;
+    result.speechTake.clipped = true;
+    result.speechTake.peakDb = -0.2f;
+    const auto clippedSpeech = mfui::calibrationCompletionFeedback (result);
+    ok = ok && clippedSpeech.contains ("-0.2 dBFS") && clippedSpeech.contains ("recalibrate")
+        && fitsFooter (clippedSpeech);
+
+    result.speechTake.clipped = false;
+    result.noiseTake.clipped = true;
+    result.noiseTake.peakDb = -0.1f;
+    auto clippedNoise = mfui::calibrationCompletionFeedback (result);
+    ok = ok && clippedNoise.contains ("retake noise") && fitsFooter (clippedNoise);
+
+    result.noiseTake.clipped = false;
+    result.noisePsd.fill (0.0f);
+    auto noNoiseProfile = mfui::calibrationCompletionFeedback (result);
+    ok = ok && noNoiseProfile.contains ("Noise profile unavailable") && fitsFooter (noNoiseProfile);
+    result.noisePsd.fill (0.001f);
+    result.pauseFloorDb = -45.0f;
+    auto noiseChanged = mfui::calibrationCompletionFeedback (result);
+    ok = ok && noiseChanged.contains ("Room noise changed") && fitsFooter (noiseChanged);
+
+    result.pauseFloorDb = -53.0f;
+    result.usedLoudTake = false;
+    result.dynamicSpreadDb = 19.0f;
+    auto levelSpread = mfui::calibrationCompletionFeedback (result);
+    ok = ok && levelSpread.contains ("optional loud take") && fitsFooter (levelSpread);
+    std::printf ("CALIBRATION completion feedback: %s\n", ok ? "ok" : "failed");
+    return ok ? 0 : 1;
+}
+
+static int testResetConfirmationCancel()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    auto* gain = proc->getAPVTS().getParameter (pid::outputGain);
+    if (gain == nullptr) return 1;
+    gain->setValueNotifyingHost (gain->convertTo0to1 (-6.0f));
+    const float gainBefore = gain->getValue();
+
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
+        dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor == nullptr)
+    {
+        std::printf ("FAIL: reset confirmation editor missing\n");
+        return 1;
+    }
+    editor->setSize (880, 720);
+    auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    auto* reset = dynamic_cast<juce::Button*> (findById (findById, *editor, "reset-sound-settings"));
+    if (reset == nullptr)
+    {
+        std::printf ("FAIL: reset confirmation button missing\n");
+        return 1;
+    }
+
+    auto& lookAndFeel = juce::LookAndFeel::getDefaultLookAndFeel();
+    const bool useNativeAlerts = lookAndFeel.isUsingNativeAlertWindows();
+    lookAndFeel.setUsingNativeAlertWindows (false);
+    reset->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+    auto* alert = dynamic_cast<juce::AlertWindow*> (juce::Component::getCurrentlyModalComponent());
+    const bool confirmationShown = alert != nullptr
+        && alert->getButton ("Reset") != nullptr && alert->getButton ("Cancel") != nullptr;
+    if (alert != nullptr && alert->getButton ("Cancel") != nullptr)
+        alert->triggerButtonClick ("Cancel");
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+    lookAndFeel.setUsingNativeAlertWindows (useNativeAlerts);
+
+    const bool unchanged = std::abs (gain->getValue() - gainBefore) < 1.0e-6f;
+    const bool ok = confirmationShown && unchanged;
+    if (! ok)
+        std::printf ("FAIL: reset confirmation cancel (shown=%d unchanged=%d)\n",
+                     confirmationShown ? 1 : 0, unchanged ? 1 : 0);
+    editor.reset();
+    return ok ? 0 : 1;
+}
+
+static int testSimpleAdvancedMode()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
+        dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor == nullptr) return 1;
+    editor->setSize (800, 640);
+
+    auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    auto* mode = dynamic_cast<juce::Button*> (findById (findById, *editor, "sound-mode-toggle"));
+    auto* primary = dynamic_cast<juce::Button*> (findById (findById, *editor, "primary-mic-setup"));
+    auto* reset = dynamic_cast<juce::Button*> (findById (findById, *editor, "reset-sound-settings"));
+    auto* disclosure = dynamic_cast<DisclosureButton*> (
+        findById (findById, *editor, "sound-controls-disclosure"));
+    auto* overview = findById (findById, *editor, "simple-chain-overview");
+    if (mode == nullptr || primary == nullptr || reset == nullptr || disclosure == nullptr || overview == nullptr)
+    {
+        std::printf ("FAIL: simple/advanced mode controls missing\n");
+        return 1;
+    }
+
+    const bool simpleStartup = mode->getButtonText() == "Advanced" && primary->isVisible()
+        && primary->getButtonText() == "Set up mic"
+        && ! disclosure->getToggleState() && overview->isVisible() && reset->isVisible();
+    const bool layoutFits = ! mode->getBounds().intersects (reset->getBounds())
+        && ! primary->getBounds().intersects (mode->getBounds());
+    auto simpleImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File simpleImageFile ("build/ui_simple_mode.png");
+    simpleImageFile.deleteFile();
+    juce::FileOutputStream simpleImageStream (simpleImageFile);
+    juce::PNGImageFormat simplePng;
+    const bool simpleSnapshotSaved = simpleImageStream.openedOk()
+        && simplePng.writeImageToStream (simpleImage, simpleImageStream);
+    editor->setSize (1366, 768);
+    const bool wideLayoutFits = mode->isVisible() && primary->isVisible() && reset->isVisible()
+        && ! mode->getBounds().intersects (reset->getBounds())
+        && ! primary->getBounds().intersects (mode->getBounds());
+    auto wideImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File wideImageFile ("build/ui_simple_mode_wide.png");
+    wideImageFile.deleteFile();
+    juce::FileOutputStream wideImageStream (wideImageFile);
+    const bool wideSnapshotSaved = wideImageStream.openedOk()
+        && simplePng.writeImageToStream (wideImage, wideImageStream);
+    editor->setSize (800, 640);
+    mode->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool advancedVisible = mode->getButtonText() == "Simple"
+        && disclosure->getToggleState() && ! overview->isVisible() && reset->isVisible();
+    mode->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool simpleRestored = mode->getButtonText() == "Advanced"
+        && ! disclosure->getToggleState() && overview->isVisible();
+
+    const auto gateId = "chain-overview-" + juce::String ((int) Module::gate);
+    auto* gate = dynamic_cast<juce::Button*> (findById (findById, *editor, gateId));
+    if (gate != nullptr && gate->isVisible()) gate->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool selectingModuleOpensAdvanced = gate != nullptr && ! overview->isVisible()
+        && mode->getButtonText() == "Simple" && disclosure->getToggleState();
+    const bool ok = simpleStartup && layoutFits && simpleSnapshotSaved && wideLayoutFits && wideSnapshotSaved
+        && advancedVisible && simpleRestored
+        && selectingModuleOpensAdvanced;
+    if (! ok)
+        std::printf ("FAIL: simple/advanced mode (startup=%d layout=%d screenshot=%d wide=%d/%d advanced=%d return=%d select=%d)\n",
+                     simpleStartup ? 1 : 0, layoutFits ? 1 : 0, simpleSnapshotSaved ? 1 : 0,
+                     wideLayoutFits ? 1 : 0, wideSnapshotSaved ? 1 : 0,
+                     advancedVisible ? 1 : 0, simpleRestored ? 1 : 0, selectingModuleOpensAdvanced ? 1 : 0);
+    editor.reset();
+    return ok ? 0 : 1;
+}
+
+static int testMicConnectionCheck()
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    bool signalCheckOpened = false;
+    proc->setSignalCheckHandler ([&] (juce::Component&) { signalCheckOpened = true; });
+    proc->setMicStatusHandlers ([]
+    {
+        return StandaloneMicStatus { "In Discord or a recorder, choose CABLE Output (VB-Audio Virtual Cable)",
+                                     {}, false, "USB microphone", "CABLE Input (VB-Audio Virtual Cable)" };
+    }, {});
+
+    std::unique_ptr<TurdPolishAudioProcessorEditor> editor (
+        dynamic_cast<TurdPolishAudioProcessorEditor*> (proc->createEditor()));
+    if (editor == nullptr) return 1;
+    editor->setSize (800, 640);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+
+    auto findById = [] (auto&& self, juce::Component& parent, const juce::String& id) -> juce::Component*
+    {
+        if (parent.getComponentID() == id) return &parent;
+        for (int i = 0; i < parent.getNumChildComponents(); ++i)
+            if (auto* found = self (self, *parent.getChildComponent (i), id)) return found;
+        return nullptr;
+    };
+    auto* check = dynamic_cast<juce::Button*> (findById (findById, *editor, "microphone-connection-check"));
+    auto* status = dynamic_cast<juce::Label*> (findById (findById, *editor, "microphone-route-status"));
+    auto* liveState = dynamic_cast<juce::Button*> (findById (findById, *editor, "microphone-live-state"));
+    auto* shortcuts = dynamic_cast<juce::Button*> (findById (findById, *editor, "keyboard-shortcuts"));
+    const bool controlsPresent = check != nullptr && status != nullptr && liveState != nullptr && shortcuts != nullptr;
+    if (! controlsPresent)
+    {
+        std::printf ("FAIL: microphone connection controls missing\n");
+        return 1;
+    }
+
+    const bool hintVisible = status->getText() == "Other apps: CABLE Output (VB-Audio Virtual Cable)";
+    const bool layoutFits = ! check->getBounds().intersects (status->getBounds())
+        && ! check->getBounds().intersects (liveState->getBounds())
+        && ! check->getBounds().intersects (shortcuts->getBounds());
+    auto micImage = editor->createComponentSnapshot (editor->getLocalBounds(), true);
+    juce::File micImageFile ("build/ui_mic_connection.png");
+    micImageFile.deleteFile();
+    juce::FileOutputStream micImageStream (micImageFile);
+    juce::PNGImageFormat micPng;
+    const bool micSnapshotSaved = micImageStream.openedOk() && micPng.writeImageToStream (micImage, micImageStream);
+    check->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    const bool ok = check->isVisible() && status->isVisible() && hintVisible
+        && layoutFits && micSnapshotSaved && signalCheckOpened;
+    if (! ok)
+        std::printf ("FAIL: microphone connection check (visible=%d hint=%d layout=%d screenshot=%d opened=%d text=%s)\n",
+                     check->isVisible() ? 1 : 0, hintVisible ? 1 : 0, layoutFits ? 1 : 0,
+                     micSnapshotSaved ? 1 : 0, signalCheckOpened ? 1 : 0, status->getText().toRawUTF8());
+    editor.reset();
     return ok ? 0 : 1;
 }
 
@@ -824,6 +1205,180 @@ static int testChainOverview()
     return ok ? 0 : 1;
 }
 
+static int testSimpleSoundControls()
+{
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    ChainOverview overview (*proc);
+    overview.setSize (760, ChainOverview::preferredHeight);
+    auto* noise = dynamic_cast<juce::ComboBox*> (overview.findChildWithID ("simple-background-noise"));
+    auto* clarity = dynamic_cast<juce::ComboBox*> (overview.findChildWithID ("simple-speech-clarity"));
+    auto* voice = dynamic_cast<juce::Slider*> (overview.findChildWithID ("simple-voice-level"));
+    if (noise == nullptr || clarity == nullptr || voice == nullptr) return 1;
+
+    bool ok = noise->getNumItems() == 4 && clarity->getNumItems() == 4
+        && noise->getBounds().getRight() < clarity->getBounds().getX()
+        && clarity->getBounds().getRight() < voice->getBounds().getX()
+        && overview.getLocalBounds().contains (voice->getBounds());
+
+    noise->setSelectedId (2, juce::sendNotificationSync);
+    ok = ok && proc->getAPVTS().getRawParameterValue (pid::nrEnabled)->load() > 0.5f
+        && std::abs (proc->getAPVTS().getRawParameterValue (pid::nrStrength)->load() - 0.50f) < 0.02f;
+    noise->setSelectedId (3, juce::sendNotificationSync);
+    ok = ok && std::abs (proc->getAPVTS().getRawParameterValue (pid::nrStrength)->load() - 0.80f) < 0.02f;
+    noise->setSelectedId (1, juce::sendNotificationSync);
+    ok = ok && proc->getAPVTS().getRawParameterValue (pid::nrEnabled)->load() < 0.5f;
+
+    clarity->setSelectedId (3, juce::sendNotificationSync);
+    ok = ok && proc->getAPVTS().getRawParameterValue (pid::clarityEnabled)->load() > 0.5f
+        && std::abs (proc->getAPVTS().getRawParameterValue (pid::clarityAmount)->load() - 0.65f) < 0.02f;
+    clarity->setSelectedId (1, juce::sendNotificationSync);
+    ok = ok && proc->getAPVTS().getRawParameterValue (pid::clarityEnabled)->load() < 0.5f;
+
+    voice->setValue (-4.5, juce::sendNotificationSync);
+    ok = ok && std::abs (proc->getAPVTS().getRawParameterValue (pid::outputGain)->load() + 4.5f) < 0.11f;
+    auto* customAmount = proc->getAPVTS().getParameter (pid::clarityAmount);
+    auto* customEnabled = proc->getAPVTS().getParameter (pid::clarityEnabled);
+    customAmount->setValueNotifyingHost (customAmount->convertTo0to1 (0.48f));
+    customEnabled->setValueNotifyingHost (1.0f);
+    overview.refresh();
+    ok = ok && clarity->getSelectedId() == 4;
+
+    if (! ok) std::printf ("FAIL: bounded simple sound controls\n");
+    return ok ? 0 : 1;
+}
+
+static int testSessionPreviewQueue()
+{
+    SessionPreviewQueue queue;
+    const std::array<float, 4> left { 1.0f, 2.0f, 3.0f, 4.0f };
+    const std::array<float, 4> right { -1.0f, -2.0f, -3.0f, -4.0f };
+    std::array<float, 4> outLeft {}, outRight {};
+    bool ok = queue.write (left.data(), right.data(), left.size()) == left.size()
+        && queue.readFrames (outLeft.data(), outRight.data(), outLeft.size()) == outLeft.size()
+        && outLeft == left && outRight == right
+        && queue.readFrames (outLeft.data(), outRight.data(), outLeft.size()) == 0;
+    ok = ok && queue.write (left.data(), right.data(), left.size()) == left.size();
+    queue.requestFlush();
+    ok = ok && queue.readFrames (outLeft.data(), outRight.data(), outLeft.size()) == 0;
+    ok = ok && queue.write (left.data(), right.data(), left.size()) == left.size();
+    queue.requestFlush();
+    ok = ok && queue.write (right.data(), left.data(), right.size()) == right.size()
+        && queue.readFrames (outLeft.data(), outRight.data(), outLeft.size()) == outLeft.size()
+        && outLeft == right && outRight == left;
+
+    std::vector<float> source (SessionPreviewQueue::capacityFrames);
+    std::vector<float> captured (SessionPreviewQueue::capacityFrames);
+    for (std::size_t i = 0; i < source.size(); ++i) source[i] = (float) i;
+    ok = ok && queue.write (source.data(), source.data(), source.size()) == source.size();
+    const auto firstPart = source.size() - 3;
+    ok = ok && queue.readFrames (captured.data(), nullptr, firstPart) == firstPart
+        && std::equal (captured.begin(), captured.begin() + firstPart, source.begin());
+
+    const std::array<float, 6> wrapped { 10000, 10001, 10002, 10003, 10004, 10005 };
+    ok = ok && queue.write (wrapped.data(), wrapped.data(), wrapped.size()) == wrapped.size();
+    std::array<float, 9> tailLeft {}, tailRight {};
+    ok = ok && queue.readFrames (tailLeft.data(), tailRight.data(), tailLeft.size()) == tailLeft.size();
+    for (int i = 0; i < 3; ++i)
+        ok = ok && tailLeft[(size_t) i] == source[source.size() - 3 + (size_t) i]
+            && tailRight[(size_t) i] == source[source.size() - 3 + (size_t) i];
+    for (int i = 0; i < 6; ++i)
+        ok = ok && tailLeft[(size_t) (i + 3)] == wrapped[(size_t) i]
+            && tailRight[(size_t) (i + 3)] == wrapped[(size_t) i];
+    if (! ok) std::printf ("FAIL: session preview queue ordering and wraparound\n");
+    return ok ? 0 : 1;
+}
+
+static int testStandalonePrivateSessionPreview()
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    auto proc = std::make_unique<TurdPolishAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+    const juce::File directory ("build/session_private_test");
+    directory.deleteRecursively();
+    directory.createDirectory();
+#ifdef _WIN32
+    _putenv_s ("TURDPOLISH_SESSION_DIR", directory.getFullPathName().toRawUTF8());
+#endif
+    proc->setPlayConfigDetails (2, 2, sampleRate, blockSize);
+    proc->prepareToPlay (sampleRate, blockSize);
+    auto* monitor = proc->getAPVTS().getParameter (pid::monitorEnabled);
+    auto* compare = proc->getAPVTS().getParameter (pid::compareDry);
+    monitor->setValueNotifyingHost (1.0f);
+    compare->setValueNotifyingHost (1.0f);
+
+    SessionPreviewQueue preview;
+    bool previewDeviceOpen = false;
+    proc->setSessionPreviewHandler ([&] (bool enabled)
+    {
+        previewDeviceOpen = enabled;
+        return true;
+    });
+    proc->setSessionPreviewBlockHandler ([&] (const float* const* channels, int numChannels, int numSamples)
+    {
+        preview.write (numChannels > 0 ? channels[0] : nullptr,
+                       numChannels > 1 ? channels[1] : nullptr, (std::size_t) numSamples);
+    });
+
+    juce::MidiBuffer midi;
+    proc->requestSessionStart (0.34);
+    int position = 0;
+    for (int block = 0; block < 40; ++block)
+    {
+        juce::AudioBuffer<float> input (2, blockSize);
+        for (int i = 0; i < blockSize; ++i)
+        {
+            const float sample = 0.22f * std::sin (2.0f * juce::MathConstants<double>::pi * 330.0
+                                                   * (double) (position + i) / sampleRate);
+            input.setSample (0, i, sample);
+            input.setSample (1, i, sample);
+        }
+        proc->processBlock (input, midi);
+        position += blockSize;
+    }
+    proc->requestSessionStop();
+    { juce::AudioBuffer<float> flush (2, blockSize); proc->processBlock (flush, midi); }
+    juce::String status;
+    bool ok = proc->finalizeSession (&status) && proc->hasSession();
+
+    ok = proc->setPrivateSessionPreviewEnabled (true) && ok && previewDeviceOpen;
+    proc->requestSessionPlay();
+    std::array<float, blockSize> previewLeft {}, previewRight {};
+    double previewPower = 0.0;
+    int previewFrames = 0;
+    float outputPeak = 0.0f;
+    for (int block = 0; block < 50; ++block)
+    {
+        juce::AudioBuffer<float> output (2, blockSize);
+        output.clear();
+        proc->processBlock (output, midi);
+        for (int i = 0; i < blockSize; ++i)
+            outputPeak = std::max (outputPeak, std::abs (output.getSample (0, i)));
+        const auto read = preview.readFrames (previewLeft.data(), previewRight.data(), blockSize);
+        for (std::size_t i = 0; i < read; ++i)
+        {
+            previewPower += (double) previewLeft[i] * previewLeft[i];
+            ++previewFrames;
+        }
+        if (block > 2 && ! proc->isSessionPlaying()) break;
+    }
+    ok = proc->setPrivateSessionPreviewEnabled (false) && ok && ! previewDeviceOpen;
+    const double previewRms = previewFrames > 0 ? std::sqrt (previewPower / previewFrames) : 0.0;
+    ok = ok && outputPeak < 1.0e-6f && previewRms > 0.03;
+    // A block rendered without local delivery must never fall through to the virtual mic.
+    proc->requestSessionPlay();
+    juce::AudioBuffer<float> undelivered (2, blockSize);
+    undelivered.clear();
+    proc->processBlock (undelivered, midi);
+    ok = ok && proc->isSessionPlaying()
+            && undelivered.getMagnitude (0, blockSize) < 1.0e-6f;
+    if (! ok)
+        std::printf ("FAIL: standalone private session preview (out %.6f, local %.4f, frames %d)\n",
+                     outputPeak, previewRms, previewFrames);
+    return ok ? 0 : 1;
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);
@@ -833,8 +1388,18 @@ int main (int argc, char** argv)
     if (argc == 2 && juce::String (argv[1]) == "--test-concurrent-exports")
         return testConcurrentExports();
     int fails = testRealtimeSessionOwnership();
+    fails += testSessionPreviewQueue();
+    fails += testStandalonePrivateSessionPreview();
+    fails += testQuickVoiceTestCapture();
     fails += testSessionCompareControls();
+    fails += testMeterGuidance();
+    fails += testKeyboardFocusForProcessingControls();
+    fails += testCalibrationCompletionFeedback();
+    fails += testResetConfirmationCancel();
+    fails += testSimpleAdvancedMode();
+    fails += testMicConnectionCheck();
     fails += testChainOverview();
+    fails += testSimpleSoundControls();
     fails += testConcurrentExports();
     fails += testVoiceDynamicsIntegration();
     fails += testExpandedChain();
@@ -1093,7 +1658,7 @@ int main (int argc, char** argv)
         for (int n = 0; n < total; ++n)
             in[(size_t) n] = 0.02f * std::sin (2.0f * 3.14159265f * 330.0f * (float) n / (float) sr)
                            + 0.01f * std::sin (2.0f * 3.14159265f * 1750.0f * (float) n / (float) sr);
-        auto* cp = p->getAPVTS().getParameter (pid::compareDry);
+        auto* cp = p->getAPVTS().getParameter (pid::liveBypass);
         cp->setValueNotifyingHost (1.0f);
         // Level matching is tested separately below; disable it so the raw path is compared 1:1.
         if (auto* cm = p->getAPVTS().getParameter (pid::compareMatch))
@@ -1118,16 +1683,48 @@ int main (int argc, char** argv)
         const float errDb = 10.0f * (float) std::log10 (err / std::max (sig, 1e-20));
         std::printf ("AB compare: latency=%d aligned dry error=%.1f dB\n", lat, errDb);
         if (errDb > -60.0f) { std::printf ("FAIL: A/B dry path not aligned\n"); ++fails; }
+
+        // The session Before/After selector must not bypass live processing.
+        auto sessionCompareOnly = std::make_unique<TurdPolishAudioProcessor>();
+        sessionCompareOnly->setPlayConfigDetails (2, 2, sr, block);
+        sessionCompareOnly->prepareToPlay (sr, block);
+        for (auto* id : { pid::nrEnabled, pid::gateEnabled, pid::eqEnabled, pid::compEnabled,
+                          pid::deessEnabled, pid::limiterEnabled, pid::dynamicEqEnabled, pid::riderEnabled,
+                          pid::plosiveEnabled, pid::clickEnabled, pid::clarityEnabled, pid::echoEnabled,
+                          pid::pitchEnabled, pid::fxEnabled, pid::reverbEnabled })
+            if (auto* parameter = sessionCompareOnly->getAPVTS().getParameter (id))
+                parameter->setValueNotifyingHost (0.0f);
+        if (auto* parameter = sessionCompareOnly->getAPVTS().getParameter (pid::compareDry))
+            parameter->setValueNotifyingHost (1.0f);
+        if (auto* parameter = sessionCompareOnly->getAPVTS().getParameter (pid::outputGain))
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (-12.0f));
+        std::vector<float> processed ((size_t) total, 0.0f);
+        juce::MidiBuffer independentMidi;
+        for (int pos = 0; pos + block <= total; pos += block)
+        {
+            juce::AudioBuffer<float> buf (2, block);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < block; ++i) buf.setSample (c, i, in[(size_t) (pos + i)]);
+            sessionCompareOnly->processBlock (buf, independentMidi);
+            for (int i = 0; i < block; ++i) processed[(size_t) (pos + i)] = buf.getSample (0, i);
+        }
+        const double independentRatio = rmsOf (processed, lat + 4096, total - block)
+                                      / std::max (1.0e-9, rmsOf (in, lat + 4096, total - block));
+        if (std::abs (independentRatio - std::pow (10.0, -12.0 / 20.0)) > 0.035)
+        {
+            std::printf ("FAIL: session Before/After changed live processing (ratio %.3f)\n", independentRatio);
+            ++fails;
+        }
     }
 
-    // A/B level match: the Before preview is brought to the processed (After) loudness.
+    // Session level matching must leave both live output modes unchanged.
     {
         auto make = [&] (bool before, bool match)
         {
             auto p = std::make_unique<TurdPolishAudioProcessor>();
             p->setPlayConfigDetails (2, 2, sr, block);
             p->prepareToPlay (sr, block);
-            if (auto* cp = p->getAPVTS().getParameter (pid::compareDry))
+            if (auto* cp = p->getAPVTS().getParameter (pid::liveBypass))
                 cp->setValueNotifyingHost (before ? 1.0f : 0.0f);
             if (auto* cm = p->getAPVTS().getParameter (pid::compareMatch))
                 cm->setValueNotifyingHost (match ? 1.0f : 0.0f);
@@ -1157,24 +1754,16 @@ int main (int argc, char** argv)
             return out;
         };
         const int totalSamples = (int) (2.5 * sr);
-        auto wetP = make (false, false);
-        auto beforeMatchedP = make (true, true);
-        auto beforeRawP = make (true, false);
-        const auto wetOut = render (*wetP, totalSamples);
-        const auto matchedOut = render (*beforeMatchedP, totalSamples);
-        const auto rawOut = render (*beforeRawP, totalSamples);
-        const int from = (int) (1.5 * sr);
-        const double wetR = rmsOf (wetOut, from, totalSamples);
-        const double matchR = rmsOf (matchedOut, from, totalSamples);
-        const double rawR = rmsOf (rawOut, from, totalSamples);
-        const double matchErrDb = 20.0 * std::log10 (std::max (1.0e-9, matchR) / std::max (1.0e-9, wetR));
-        const double rawGapDb = 20.0 * std::log10 (std::max (1.0e-9, wetR) / std::max (1.0e-9, rawR));
-        std::printf ("AB level match: wet rms=%.4f matched-before rms=%.4f (%.2f dB vs wet) raw=%.4f (wet %+.1f dB vs raw)\n",
-                     wetR, matchR, matchErrDb, rawR, rawGapDb);
-        if (std::abs (matchErrDb) > 0.75 || rawGapDb < 2.0)
+        for (const bool bypassed : { false, true })
         {
-            std::printf ("FAIL: A/B level matching does not track the processed loudness\n");
-            ++fails;
+            const auto unmatched = render (*make (bypassed, false), totalSamples);
+            const auto matched = render (*make (bypassed, true), totalSamples);
+            if (unmatched != matched
+                || rmsOf (unmatched, (int) sr, totalSamples) < 0.01)
+            {
+                std::printf ("FAIL: Session level matching changed live output (bypass=%d)\n", bypassed);
+                ++fails;
+            }
         }
     }
 
@@ -1490,6 +2079,8 @@ int main (int argc, char** argv)
 #ifdef _WIN32
             _putenv_s ("TURDPOLISH_SESSION_DIR", saveDir.getFullPathName().toRawUTF8());
 #endif
+            auto* saveGain = proc->getAPVTS().getParameter (pid::outputGain);
+            saveGain->setValueNotifyingHost (saveGain->convertTo0to1 (-6.0f));
             const bool started = proc->startSessionSave();
             int waited = 0;
             while (proc->isSessionSaveRunning() && waited < 10000) { juce::Thread::sleep (2); waited += 2; }
@@ -1501,13 +2092,23 @@ int main (int argc, char** argv)
             juce::Array<juce::File> raws, wets;
             saveDir.findChildFiles (raws, juce::File::findFiles, false, "*-raw.wav");
             saveDir.findChildFiles (wets, juce::File::findFiles, false, "*-processed.wav");
+            const auto savedWet = wets.size() == 1 ? readWavMono (wets[0]) : std::vector<float> {};
+            const double exportedRatio = ! savedWet.empty()
+                ? rmsOf (savedWet, 0, (int) savedWet.size() - 16)
+                    / std::max (1.0e-9, rmsOf (wetWav, 0, (int) wetWav.size() - 16))
+                : 0.0;
             std::printf ("SESS async save: started=%d waited=%d ms pending=%d collected=%d ok=%d second=%d "
-                         "raw=%d wet=%d msg=%s\n",
+                         "raw=%d wet=%d fresh-ratio=%.3f msg=%s\n",
                          started ? 1 : 0, waited, pending ? 1 : 0, collected ? 1 : 0, ok ? 1 : 0,
-                         second ? 1 : 0, raws.size(), wets.size(), msg.toRawUTF8());
+                         second ? 1 : 0, raws.size(), wets.size(), exportedRatio, msg.toRawUTF8());
             if (! started || ! pending || ! collected || ! ok || second || raws.size() != 1 || wets.size() != 1)
             {
                 std::printf ("FAIL: background session save\n");
+                ++fails;
+            }
+            if (std::abs (exportedRatio - std::pow (10.0, -6.0 / 20.0)) > 0.04)
+            {
+                std::printf ("FAIL: background session save must render current processing settings\n");
                 ++fails;
             }
         }
@@ -1976,18 +2577,18 @@ int main (int argc, char** argv)
                     walk (*child);
             };
             walk (*ed);
-            bool hasRecord = false, hasCalibrate = false, hasRecalibrate = false;
+            bool hasRecord = false, hasMicSetup = false, hasRecalibrate = false;
             for (const auto& t : buttonTexts)
             {
                 if (t.containsIgnoreCase ("record")) hasRecord = true;
-                if (t.equalsIgnoreCase ("Calibrate")) hasCalibrate = true;
+                if (t.equalsIgnoreCase ("Set up mic")) hasMicSetup = true;
                 if (t.equalsIgnoreCase ("Recalibrate")) hasRecalibrate = true;
             }
             std::printf ("UI buttons (%d): %s\n", buttonTexts.size(),
                          buttonTexts.joinIntoString (" | ").toRawUTF8());
-            if (hasRecord || ! hasCalibrate || ! hasRecalibrate)
+            if (hasRecord || ! hasMicSetup || ! hasRecalibrate)
             {
-                std::printf ("FAIL: editor exposes a Record button or misses Calibrate/Recalibrate\n");
+                std::printf ("FAIL: editor exposes a Record button or misses Set up mic/Recalibrate\n");
                 ++fails;
             }
         }
@@ -2078,7 +2679,7 @@ int main (int argc, char** argv)
                 return false;
             };
             // Step 1: Calibrate opens Step 1 prep modal -> Ready -> countdown -> recording.
-            bool okUi = click ("Calibrate");
+            bool okUi = click ("Set up mic");
             okUi = okUi && findButton ("Ready") != nullptr && findButton ("Skip") != nullptr
                         && findButton ("Cancel") != nullptr;
             snap ("ui_guided_step1_prep.png");
@@ -2124,14 +2725,14 @@ int main (int argc, char** argv)
             {
                 pump (25);
                 if (! uiProc->isCalibrationAnalysisRunning() && uiProc->hasSession()
-                    && findButton ("Calibrate") != nullptr)
+                    && findButton ("Set up mic") != nullptr)
                     break;
             }
             pump (100);
             snap ("ui_guided_done.png");
             const bool analyzed = uiProc->hasSession()
                                   && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
-                                  && findButton ("Calibrate") != nullptr;
+                                  && findButton ("Set up mic") != nullptr;
             // Recalibrate from the stored takes only (no capture), through the header button.
             auto* recalBtn = findButton ("Recalibrate");
             const bool recalEnabled = recalBtn != nullptr && recalBtn->isEnabled();
@@ -2140,13 +2741,13 @@ int main (int argc, char** argv)
             {
                 pump (25);
                 if (! uiProc->isCalibrationAnalysisRunning() && uiProc->hasSession()
-                    && findButton ("Calibrate") != nullptr)
+                    && findButton ("Set up mic") != nullptr)
                     break;
             }
             pump (80);
             const bool recalDone = uiProc->hasSession()
                                    && std::abs (uiProc->getSessionDurationSeconds() - expectedDuration) < 0.05
-                                   && findButton ("Calibrate") != nullptr;
+                                   && findButton ("Set up mic") != nullptr;
             std::printf ("UI guided walk: clicks=%d analyzed=%d recalEnabled=%d recalClicked=%d recalDone=%d\n",
                          okUi ? 1 : 0, analyzed ? 1 : 0, recalEnabled ? 1 : 0, recalClicked ? 1 : 0,
                          recalDone ? 1 : 0);
@@ -2533,6 +3134,36 @@ int main (int argc, char** argv)
             }
             else ok = false;
         }
+        // Loading a sound preset must not change the user's live microphone state.
+        // Use a clean preset because the legacy-validation case above intentionally corrupts one.
+        if (roundTrip != nullptr)
+        {
+            auto monitorPreset = source.createPresetXml();
+            auto monitorRoundTrip = monitorPreset != nullptr ? juce::parseXML (monitorPreset->toString()) : nullptr;
+            auto* monitor = restored.getAPVTS().getParameter (pid::monitorEnabled);
+            ok = monitorRoundTrip != nullptr && restored.restorePresetXml (*monitorRoundTrip, error) && ok;
+            monitor->setValueNotifyingHost (0.0f);
+            ok = monitorRoundTrip != nullptr && restored.restorePresetXml (*monitorRoundTrip, error) && ok
+                && restored.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() < 0.5f;
+            auto mutedPreset = restored.createPresetXml();
+            auto mutedRoundTrip = mutedPreset != nullptr ? juce::parseXML (mutedPreset->toString()) : nullptr;
+            monitor->setValueNotifyingHost (1.0f);
+            ok = mutedRoundTrip != nullptr && restored.restorePresetXml (*mutedRoundTrip, error) && ok
+                && restored.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() > 0.5f;
+
+            // Legacy presets without a monitor parameter also preserve the current mute.
+            if (monitorRoundTrip != nullptr)
+            {
+                auto* monitorState = monitorRoundTrip->getFirstChildElement()->getChildByAttribute (
+                    "id", pid::monitorEnabled);
+                if (monitorState != nullptr)
+                    monitorRoundTrip->getFirstChildElement()->removeChildElement (monitorState, true);
+                monitor->setValueNotifyingHost (0.0f);
+                ok = restored.restorePresetXml (*monitorRoundTrip, error) && ok
+                    && restored.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() < 0.5f;
+            }
+            else ok = false;
+        }
         if (! ok) { std::printf ("FAIL: preset round trip or validation\n"); ++fails; }
     }
 
@@ -2550,6 +3181,7 @@ int main (int argc, char** argv)
         reference.gain = { 5, -4, 3, 2 };
         juce::String error;
         bool ok = subject.importReferenceProfile (referenceProfile::toJson (reference), error);
+        subject.getAPVTS().getParameter (pid::monitorEnabled)->setValueNotifyingHost (0.0f);
         auto* extra = subject.getAPVTS().getParameter (pid::extraEqEnabled[0]);
         extra->setValueNotifyingHost (1);
         ok = ok && subject.isEditingReferenceEq();
@@ -2572,8 +3204,45 @@ int main (int argc, char** argv)
                 == after->getFirstChildElement()->getStringAttribute ("noiseProfile");
         for (auto* parameter : subject.getParameters())
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter))
-                ok = ok && std::abs (ranged->getValue() - ranged->getDefaultValue()) < .00001f;
+                if (ranged->getParameterID() != pid::monitorEnabled)
+                    ok = ok && std::abs (ranged->getValue() - ranged->getDefaultValue()) < .00001f;
+        ok = ok && subject.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() < 0.5f;
         if (! ok) { std::printf ("FAIL: reset with active reference match\n"); ++fails; }
+    }
+
+    {
+        auto subjectOwner = std::make_unique<TurdPolishAudioProcessor>();
+        auto& subject = *subjectOwner;
+        subject.setPlayConfigDetails (2, 2, sr, block);
+        subject.prepareToPlay (sr, block);
+        std::array<float, 513> savedNoise {};
+        savedNoise.fill (0.002f);
+        subject.setNoiseProfile (savedNoise);
+        subject.getAPVTS().getParameter (pid::monitorEnabled)->setValueNotifyingHost (0.0f);
+
+        juce::String takeError;
+        const bool capturedNoise = captureTake (subject, CalibrationTake::noise, noiseA, &takeError);
+        const bool capturedSpeech = captureTake (subject, CalibrationTake::speech, speech, &takeError);
+        const bool takesReadyBeforeReset = subject.hasCalibrationTakesForAnalysis();
+        const auto before = subject.createPresetXml();
+        subject.resetToDefaults();
+        const auto after = subject.createPresetXml();
+        const bool takesCleared = ! subject.hasCalibrationTake (CalibrationTake::noise)
+            && ! subject.hasCalibrationTake (CalibrationTake::speech)
+            && ! subject.hasCalibrationTake (CalibrationTake::loud)
+            && ! subject.hasCalibrationTakesForAnalysis();
+        const bool noiseProfileKept = before && after
+            && before->getFirstChildElement()->getStringAttribute ("noiseProfile").isNotEmpty()
+            && before->getFirstChildElement()->getStringAttribute ("noiseProfile")
+                == after->getFirstChildElement()->getStringAttribute ("noiseProfile")
+            && subject.hasSavedCalibration();
+        const bool micStillMuted = subject.getAPVTS().getRawParameterValue (pid::monitorEnabled)->load() < 0.5f;
+        const bool ok = capturedNoise && capturedSpeech && takesReadyBeforeReset
+            && takesCleared && noiseProfileKept && micStillMuted;
+        std::printf ("RESET calibration data: captured=%d/%d ready=%d takesCleared=%d noiseProfileKept=%d muted=%d\n",
+                     capturedNoise ? 1 : 0, capturedSpeech ? 1 : 0, takesReadyBeforeReset ? 1 : 0,
+                     takesCleared ? 1 : 0, noiseProfileKept ? 1 : 0, micStillMuted ? 1 : 0);
+        if (! ok) { std::printf ("FAIL: reset calibration data boundary (%s)\n", takeError.toRawUTF8()); ++fails; }
     }
 
     std::printf ("\n%s (%d failures)\n", fails == 0 ? "PROCESSOR TESTS PASSED" : "PROCESSOR TESTS FAILED", fails);

@@ -17,10 +17,14 @@ struct StandaloneMicStatus
 class StandaloneMonitorControl
 {
 public:
+    using SessionPreviewBlockHandler = std::function<void (const float* const*, int, int)>;
     virtual ~StandaloneMonitorControl() = default;
     virtual void setLocalMonitorHandler (std::function<bool (bool)> handler) = 0;
     virtual bool setLocalMonitorEnabled (bool enabled) = 0;
     virtual bool isLocalMonitorEnabled() const noexcept = 0;
+    virtual void setSessionPreviewHandler (std::function<bool (bool)> handler) = 0;
+    virtual void setSessionPreviewBlockHandler (SessionPreviewBlockHandler handler) = 0;
+    virtual bool setPrivateSessionPreviewEnabled (bool enabled) = 0;
     virtual void setShortcutMenuHandler (std::function<void (juce::Component&)> handler) = 0;
     virtual void setSignalCheckHandler (std::function<void (juce::Component&)> handler) = 0;
     virtual void setMicStatusHandlers (std::function<StandaloneMicStatus()> read,
