@@ -1,0 +1,56 @@
+1
+00:00:00,000 --> 00:00:02,450
+ of course you want to make it bigger or
+
+2
+00:00:02,450 --> 00:00:05,210
+ very very wet. A limiter, just to make
+
+3
+00:00:05,210 --> 00:00:06,320
+ sure we're not picking
+
+4
+00:00:06,320 --> 00:00:07,950
+ after all of our setup. And of course
+
+5
+00:00:07,950 --> 00:00:09,510
+ we have the globals for the input trim
+
+6
+00:00:09,510 --> 00:00:10,560
+ and output trim.
+
+7
+00:00:10,560 --> 00:00:12,160
+ But Alex, you just said I don't want to
+
+8
+00:00:12,160 --> 00:00:13,540
+ do everything. I don't really
+
+9
+00:00:13,540 --> 00:00:14,720
+ understand what it does.
+
+10
+00:00:15,520 --> 00:00:17,910
+ I got you covered. I present you the
+
+11
+00:00:17,910 --> 00:00:21,510
+ Calibrate. Get ready to clickety-clack.
+
+12
+00:00:21,510 --> 00:00:21,920
+ Get ready for
+
+13
+00:00:21,920 --> 00:00:23,630
+ clickety-clack, keyboard and mouse. We
+
+14
+00:00:23,630 --> 00:00:24,880
+ need to understand your noise.
+

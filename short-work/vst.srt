@@ -1,0 +1,36 @@
+1
+00:00:00,000 --> 00:00:02,150
+ Waverly. I've been using it for some
+
+2
+00:00:02,150 --> 00:00:05,160
+ time or you have any other interface.
+
+3
+00:00:05,160 --> 00:00:05,280
+ That is
+
+4
+00:00:05,280 --> 00:00:09,220
+ also fine because third polish also has
+
+5
+00:00:09,220 --> 00:00:11,940
+ a VST. All you need to do is go to your
+
+6
+00:00:11,940 --> 00:00:13,860
+ preferred application which you're
+
+7
+00:00:13,860 --> 00:00:17,000
+ currently using. You can disable
+
+8
+00:00:17,000 --> 00:00:21,480
+ everything else. Add effect. Go to
+
+9
+00:00:21,480 --> 00:00:24,000
+ after hours audio.
+

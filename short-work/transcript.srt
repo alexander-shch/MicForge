@@ -1,0 +1,20 @@
+1
+00:00:00,000 --> 00:00:06,020
+ don't want to mingle or mess around with all the settings every time on every
+
+2
+00:00:06,020 --> 00:00:13,140
+ platform because it's very very time-consuming. So this is why I build the
+
+3
+00:00:13,140 --> 00:00:18,500
+ third polish just for you. In third polish we have all the setup that you
+
+4
+00:00:18,500 --> 00:00:21,780
+ need. You have gate to make sure that noise is not coming through your
+
+5
+00:00:21,780 --> 00:00:25,000
+ microphone. You have D noise. If anything did pass,
+

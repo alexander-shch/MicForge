@@ -1,0 +1,56 @@
+1
+00:00:00,000 --> 00:00:02,770
+ don't want to mingle or mess
+
+2
+00:00:02,770 --> 00:00:04,770
+ around with all the settings
+
+3
+00:00:04,770 --> 00:00:06,020
+ every time on every
+
+4
+00:00:06,020 --> 00:00:08,610
+ platform because it's very
+
+5
+00:00:08,610 --> 00:00:11,250
+ very time-consuming. So this
+
+6
+00:00:11,250 --> 00:00:13,140
+ is why I build the
+
+7
+00:00:13,140 --> 00:00:15,530
+ third polish just for you. In
+
+8
+00:00:15,530 --> 00:00:17,910
+ third polish we have all the
+
+9
+00:00:17,910 --> 00:00:18,500
+ setup that you
+
+10
+00:00:18,500 --> 00:00:19,810
+ need. You have gate to make
+
+11
+00:00:19,810 --> 00:00:21,120
+ sure that noise is not coming
+
+12
+00:00:21,120 --> 00:00:21,780
+ through your
+
+13
+00:00:21,780 --> 00:00:23,710
+ microphone. You have D noise.
+
+14
+00:00:23,710 --> 00:00:25,000
+ If anything did pass,
+

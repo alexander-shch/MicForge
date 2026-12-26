@@ -1,0 +1,5 @@
+don't want to mingle or mess around with all the settings every time on every
+platform because it's very very time-consuming. So this is why I build the
+third polish just for you. In third polish we have all the setup that you
+need. You have gate to make sure that noise is not coming through your
+microphone. You have D noise. If anything did pass,

@@ -1599,7 +1599,7 @@ SessionBar::SessionBar (TurdPolishAudioProcessor& p)
     {
         localMonitorButton.setButtonText ("Local monitor");
         localMonitorButton.setWantsKeyboardFocus (false);
-        localMonitorButton.setTooltip ("Send a copy of the virtual microphone audio to the Windows default playback device. Headphones are recommended to prevent feedback.");
+        localMonitorButton.setTooltip ("Send a copy to the Windows default playback device. Turning this off leaves the virtual microphone active. Use headphones to prevent feedback.");
         localMonitorButton.onClick = [this]
         {
             if (! proc.setLocalMonitorEnabled (localMonitorButton.getToggleState()))
@@ -1799,7 +1799,7 @@ void SessionBar::paint (juce::Graphics& g)
 
     g.setFont (uiFont (10.0f, false));
     g.setColour (standalone ? kTextDim : monitor ? kAccent : kAmber);
-    g.drawText (standalone ? "Windows playback" : monitor ? "Mic feeds output" : "Live output muted",
+    g.drawText (standalone ? "Playback copy only" : monitor ? "Mic feeds output" : "Live output muted",
                 w - 18 - 164, 55, 164, 14, juce::Justification::centredRight, false);
 
     // status line

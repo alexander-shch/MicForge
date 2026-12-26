@@ -76,6 +76,30 @@ welcome. See [VB-Audio's distribution and licensing terms](https://vb-audio.com/
 Uninstalling TurdPolish leaves the shared VB-CABLE driver installed. Remove it using
 VB-Audio's setup utility if you no longer need it.
 
+## If viewers hear your voice twice on Discord
+
+**Local monitor** controls the extra copy sent to Windows playback. Turning it
+off leaves the virtual microphone active so Discord voice can still hear you.
+Check **Help → Signal Check** and confirm the processed output is CABLE Input.
+In **Discord → User Settings → Voice & Video**, select CABLE Output as the
+input and your headphones as the output.
+
+If Discord shows **Screen 1** below the call controls, you are sharing the
+entire display. Stop that share and choose the game under **Applications** in
+the screen-share picker. Keep stream audio enabled for the game. Whole-screen
+capture can include audio outside the game, depending on the capture mode.
+If the game cannot be shared as an application, try sharing without audio to
+confirm whether the stream audio is the second path.
+
+To isolate the stream copy, briefly mute **Live** in TurdPolish while someone
+checks the stream audio. If the stream still carries your voice, check the
+game's voice chat and microphone monitoring settings. Disable them for a test.
+Also check the recording device's **Listen to this device** setting in Windows
+Sound and turn it off if enabled. If the stream becomes quiet when Live is muted,
+check whether the game or another app is playing the virtual microphone back.
+Share the game window with audio disabled for a quick confirmation of the
+stream path. Keep Discord voice connected during these checks.
+
 ## I'm a Superstar
 
 Turn on **I'm a Superstar** for a warmer

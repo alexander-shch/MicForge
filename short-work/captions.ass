@@ -1,0 +1,24 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 720
+PlayResY: 1280
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Caption,Arial,43,&H00FFFFFF,&H000000FF,&H00101010,&HAA000000,-1,0,0,0,100,100,0,0,1,3,1,2,48,48,230,1
+Style: Header,Arial,43,&H00FFFFFF,&H000000FF,&H00101010,&HAA000000,-1,0,0,0,100,100,0,0,1,3,1,8,35,35,95,1
+Style: CTA,Arial,30,&H00FFFFFF,&H000000FF,&H00101010,&HAA000000,-1,0,0,0,100,100,0,0,1,2,1,2,45,45,135,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:07.90,Header,,0,0,0,,BETTER MIC AUDIO
+Dialogue: 0,0:00:00.00,0:00:01.84,Caption,,0,0,0,,Let's be honest here.\NHow do we go
+Dialogue: 0,0:00:01.84,0:00:04.51,Caption,,0,0,0,,from this?\NHello and welcome back.
+Dialogue: 0,0:00:04.51,0:00:06.48,Caption,,0,0,0,,To sounding like this?
+Dialogue: 0,0:00:06.48,0:00:07.90,Caption,,0,0,0,,Hello and welcome back.
+Dialogue: 0,0:00:07.90,0:00:16.50,Header,,0,0,0,,MEET TURDPOLISH\N{\fs30}FREE MIC PROCESSING
+Dialogue: 0,0:00:08.00,0:00:10.55,Caption,,0,0,0,,So this is why I built
+Dialogue: 0,0:00:10.55,0:00:13.05,Caption,,0,0,0,,TurdPolish just for you.
+Dialogue: 0,0:00:13.05,0:00:16.50,Caption,,0,0,0,,In TurdPolish, we have\Nall the setup that you need.
+Dialogue: 0,0:00:11.00,0:00:16.50,CTA,,0,0,0,,FULL WALKTHROUGH ON YOUTUBE

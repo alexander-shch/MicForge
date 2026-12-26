@@ -111,7 +111,8 @@ public:
     {
         for (auto& r : ring) std::fill (r.begin(), r.end(), 0.0f);
         writePos = 0;
-        scZ1 = scZ2 = 0.0;
+        scZ1.fill (0.0);
+        scZ2.fill (0.0);
         msEnv = 0.0;
         const float mg = rangeDb > 0.0f ? dbToGain (-rangeDb) : 1.0f;
         currentGain = mg;
@@ -122,6 +123,7 @@ public:
         envDb = -120.0f;
         blockDetectorPeakDb = -120.0f;
         enabled = true;
+        configured = false;
     }
 
     void setParams (float thresholdDbIn, float closeOffsetDbIn, float rangeDbIn,
@@ -144,22 +146,36 @@ public:
         else
             minGain = 1.0f;
 
+        // The first configuration has no previous audio state to crossfade.
+        if (! configured)
+        {
+            configured = true;
+            currentGain = minGain.load();
+            rampTarget = currentGain;
+            rampActive = false;
+            return;
+        }
+
         if (enabled && ! wasEnabled)
         {
             // The bypass path runs at unity. Start the enabled gate at its closed level.
             openState = false;
             holdCounter = 0;
-            msEnv = scZ1 = scZ2 = 0.0;
+            msEnv = 0.0;
+            scZ1.fill (0.0);
+            scZ2.fill (0.0);
             envDb = -120.0f;
-            rampActive = false;
+            startRamp (minGain.load(), transitionSamples());
         }
+        else if (! enabled && wasEnabled)
+            startRamp (1.0f, transitionSamples());
         if (enabled && ! openState)
         {
             const float floor = minGain.load();
-            if (! rampActive)
-                currentGain = floor;
+            if (! rampActive && currentGain != floor)
+                startRamp (floor, transitionSamples());
             else if (rampTarget != floor)
-                startRamp (floor, releaseSamples);
+                startRamp (floor, transitionSamples());
         }
     }
 
@@ -175,16 +191,16 @@ public:
         {
             if (closing != nullptr) std::fill_n (closing, numSamples, std::uint8_t { 0 });
             // keep the delay line filled so toggling on does not produce a stale/blip burst
-            const float mg = 1.0f;
-            currentGain = mg; rampActive = false; rampTarget = mg; openState = false;
+            openState = false;
             for (int n = 0; n < numSamples; ++n)
             {
+                advanceRamp();
                 for (int c = 0; c < nCh; ++c)
                 {
                     auto* r = ring[(size_t) c].data();
                     r[writePos] = buffer.getSample (c, n);
                     const int readPos = (writePos - delaySamples + maxDelay) % maxDelay;
-                    buffer.setSample (c, n, r[readPos] * mg);
+                    buffer.setSample (c, n, r[readPos] * currentGain);
                 }
                 writePos = (writePos + 1) % maxDelay;
             }
@@ -197,19 +213,19 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
-            // --- sidechain: mono mix -> HPF -> squared envelope (10 ms) ---
-            float sc = 0.0f;
-            for (int c = 0; c < nCh; ++c) sc += buffer.getSample (c, n);
-            sc /= (float) std::max (1, nCh);
-
-            // transposed DF2 HPF on sidechain
+            // Filter channels independently before combining energy. Summing audio
+            // first would cancel opposite-polarity stereo signals.
+            double energy = 0.0;
+            for (int c = 0; c < nCh; ++c)
             {
-                const double y = scHpf.b0 * sc + scZ1;
-                scZ1 = scHpf.b1 * sc - scHpf.a1 * y + scZ2;
-                scZ2 = scHpf.b2 * sc - scHpf.a2 * y;
-                sc = (float) y;
+                const double x = buffer.getSample (c, n);
+                const double y = scHpf.b0 * x + scZ1[(size_t) c];
+                scZ1[(size_t) c] = scHpf.b1 * x - scHpf.a1 * y + scZ2[(size_t) c];
+                scZ2[(size_t) c] = scHpf.b2 * x - scHpf.a2 * y;
+                energy += y * y;
             }
-            msEnv += envCoeff * ((double) (sc * sc) - msEnv);
+            energy /= (double) std::max (1, nCh);
+            msEnv += envCoeff * (energy - msEnv);
             envDb = 10.0f * std::log10 ((float) msEnv + 1.0e-12f);
             blockDetectorPeakDb = std::max (blockDetectorPeakDb, envDb);
 
@@ -243,17 +259,7 @@ public:
             }
 
             // --- smooth gain ramp ---
-            if (rampActive)
-            {
-                rampPos += 1;
-                const float t = (float) rampPos / (float) rampLen;
-                currentGain = rampStart + (rampTarget - rampStart) * smoothStep (t);
-                if (rampPos >= rampLen)
-                {
-                    currentGain = rampTarget;
-                    rampActive = false;
-                }
-            }
+            advanceRamp();
 
             if (closing != nullptr)
                 closing[n] = currentGain > quietGain && (openState ? holdCounter > 0 : rampActive);
@@ -282,6 +288,21 @@ public:
     }
 
 private:
+    int transitionSamples() const noexcept { return std::max (1, (int) std::round (sr * 0.005)); }
+
+    void advanceRamp() noexcept
+    {
+        if (! rampActive) return;
+        ++rampPos;
+        const float t = (float) rampPos / (float) rampLen;
+        currentGain = rampStart + (rampTarget - rampStart) * smoothStep (t);
+        if (rampPos >= rampLen)
+        {
+            currentGain = rampTarget;
+            rampActive = false;
+        }
+    }
+
     void startRamp (float target, int len) noexcept
     {
         if (rampActive && std::abs (rampTarget - target) < 1.0e-6f)
@@ -300,7 +321,7 @@ private:
     int writePos = 0;
 
     Biquad scHpf;
-    double scZ1 = 0.0, scZ2 = 0.0;
+    std::array<double, 2> scZ1 {}, scZ2 {};
     double msEnv = 0.0, envCoeff = 0.002;
     float envDb = -120.0f;
     float blockDetectorPeakDb = -120.0f;
@@ -309,6 +330,7 @@ private:
     int attackSamples = 720, holdSamples = 5760, releaseSamples = 8640, delaySamples = 960;
     std::atomic<float> minGain { 0.01f };
     bool enabled = true;
+    bool configured = false;
 
     bool openState = false;
     int holdCounter = 0;

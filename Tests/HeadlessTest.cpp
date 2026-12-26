@@ -1,4 +1,5 @@
 #include "Dsp.h"
+#include "ModuleOrder.h"
 #include "VoiceDynamics.h"
 #include "SpeechEffects.h"
 #include "VoiceCreative.h"
@@ -72,6 +73,8 @@ static int testGate()
     gate.process (quiet, quiet.getNumSamples());
     gate.setParams (-38.0f, 4.0f, 20.0f, 2.0f, 0.0f, 2.0f, 0.0f, 100.0f, true);
     fillQuiet();
+    gate.process (quiet, quiet.getNumSamples()); // allow the enable transition to settle
+    fillQuiet();
     const float quietPeak = quiet.getMagnitude (0, 0, quiet.getNumSamples());
     gate.process (quiet, quiet.getNumSamples());
     const bool closesAfterEnable = gate.getState() == SpeechGate::State::closed
@@ -114,6 +117,75 @@ static int testGateRejectsShortClicksBelowThreshold()
                  rawPeak, detectorPeak, outputPeak, threshold);
     return rawPeak > threshold && detectorPeak < threshold && gate.getState() == SpeechGate::State::closed
         && std::abs (outputPeak - rawPeak + range) < 0.1f ? 0 : 1;
+}
+
+static int testGateFirstInDefaultOrder()
+{
+    bool first = true;
+    for (int legacyOrder = 0; legacyOrder < 6; ++legacyOrder)
+    {
+        const auto order = resolveModuleOrder (defaultModulePositions, legacyOrder);
+        const auto previous = resolveModuleOrder (previousDefaultModulePositions, legacyOrder);
+        first = first && order.front() == (int) Module::gate && previous.front() == (int) Module::gate;
+    }
+    std::printf ("GATE default and legacy order: %s\n", first ? "first" : "FAILED");
+    return first ? 0 : 1;
+}
+
+static int testGateStereoAndTransitions()
+{
+    constexpr double sr = 48000.0;
+    constexpr int samples = 24000;
+    juce::AudioBuffer<float> mono (1, samples), stereo (2, samples);
+    for (int n = 0; n < samples; ++n)
+    {
+        const float x = sine (sr, n, 440.0f, n >= 4800 && n < 14400 ? 0.3f : 0.0003f);
+        mono.setSample (0, n, x);
+        stereo.setSample (0, n, x);
+        stereo.setSample (1, n, -x);
+    }
+    SpeechGate a, b;
+    a.prepare (sr, 1); b.prepare (sr, 2);
+    a.setParams (-38, 4, 40, 15, 80, 120, 20, 100, true);
+    b.setParams (-38, 4, 40, 15, 80, 120, 20, 100, true);
+    a.process (mono, samples); b.process (stereo, samples);
+    float error = 0;
+    for (int n = 0; n < samples; ++n)
+    {
+        error = std::max (error, std::abs (mono.getSample (0, n) - stereo.getSample (0, n)));
+        error = std::max (error, std::abs (mono.getSample (0, n) + stereo.getSample (1, n)));
+    }
+    const bool speechPassed = mono.getMagnitude (0, 8000, 3000) > 0.29f;
+
+    SpeechGate toggle;
+    toggle.prepare (sr, 1);
+    toggle.setParams (-38, 4, 40, 15, 80, 120, 0, 100, true);
+    juce::AudioBuffer<float> quiet (1, 512);
+    quiet.clear(); toggle.process (quiet, 512);
+    const float closed = toggle.getCurrentGain();
+    toggle.setParams (-38, 4, 40, 15, 80, 120, 0, 100, false);
+    toggle.process (quiet, 1);
+    const float firstBypass = toggle.getCurrentGain();
+    for (int i = 0; i < 5; ++i)
+    {
+        toggle.setParams (-38, 4, 40, 15, 80, 120, 0, 100, false);
+        toggle.process (quiet, 512);
+    }
+    const float bypass = toggle.getCurrentGain();
+    toggle.setParams (-38, 4, 40, 15, 80, 120, 0, 100, true);
+    toggle.process (quiet, 1);
+    const float firstEnable = toggle.getCurrentGain();
+    for (int i = 0; i < 5; ++i)
+    {
+        toggle.setParams (-38, 4, 40, 15, 80, 120, 0, 100, true);
+        toggle.process (quiet, 512);
+    }
+    const bool ok = error < 1.0e-6f && speechPassed && closed < 0.011f
+        && firstBypass < 0.02f && bypass == 1.0f && firstEnable > 0.99f
+        && toggle.getCurrentGain() < 0.011f;
+    std::printf ("GATE stereo/toggle: error=%.8f closed=%.4f bypass first=%.4f enabled first=%.4f %s\n",
+                 error, closed, firstBypass, firstEnable, ok ? "ok" : "FAILED");
+    return ok ? 0 : 1;
 }
 
 static int testGateLinkedCompressorRelease()
@@ -849,6 +921,15 @@ static int testReleaseVersions()
 
 int main (int argc, char** argv)
 {
+    if (argc == 2 && juce::String (argv[1]) == "--gate-only")
+    {
+        int fails = testGateFirstInDefaultOrder();
+        fails += testGate();
+        fails += testGateRejectsShortClicksBelowThreshold();
+        fails += testGateStereoAndTransitions();
+        std::printf ("%s (%d failures)\n", fails == 0 ? "GATE TESTS PASSED" : "GATE TESTS FAILED", fails);
+        return fails == 0 ? 0 : 1;
+    }
     if (argc == 2 && juce::String (argv[1]) == "--check-updates")
     {
         const auto result = turdpolish::updates::fetchLatestRelease();
