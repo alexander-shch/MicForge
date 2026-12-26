@@ -13,6 +13,9 @@
 #ifndef Vst3Setup
   #error Vst3Setup is required
 #endif
+#ifndef PlaybackGuard
+  #error PlaybackGuard is required
+#endif
 
 [Setup]
 AppId={{9747C7EC-706D-4D2F-8384-49572CF19728}
@@ -46,6 +49,7 @@ Name: "vbcable"; Description: "Install VB-CABLE by VB-Audio (requires administra
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "TurdPolish.exe"; Flags: ignoreversion
 Source: "{#Vst3Setup}"; DestDir: "{tmp}"; DestName: "TurdPolishVST3Setup.exe"; Tasks: vst3; Flags: deleteafterinstall
 Source: "{#CableDir}\*"; DestDir: "{tmp}\TurdPolishVBCable"; Tasks: vbcable; Flags: recursesubdirs createallsubdirs deleteafterinstall
+Source: "{#PlaybackGuard}"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\TurdPolish"; Filename: "{app}\TurdPolish.exe"
@@ -57,6 +61,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [UninstallDelete]
 Type: files; Name: "{app}\configure-virtual-mic.flag"
+Type: files; Name: "{app}\playback-defaults.xml"
 
 [Run]
 Filename: "{app}\TurdPolish.exe"; Description: "Launch TurdPolish"; Flags: nowait postinstall skipifsilent; Check: not CableRestartRequired
@@ -121,7 +126,9 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  ResultCode: Integer;
+  ResultCode, GuardResult: Integer;
+  GuardOk: Boolean;
+  GuardPath, SnapshotPath: String;
 begin
   if CurStep <> ssPostInstall then
     Exit;
@@ -144,10 +151,30 @@ begin
 
   if WizardIsTaskSelected('vbcable') and NeedsCable then
   begin
+    ExtractTemporaryFile('TurdPolishPlaybackGuard.exe');
+    GuardPath := ExpandConstant('{tmp}\TurdPolishPlaybackGuard.exe');
+    SnapshotPath := ExpandConstant('{app}\playback-defaults.xml');
+    { VB-CABLE setup can change Windows' default playback device. Save each
+      existing playback role before starting the driver installer. }
+    GuardOk := Exec(GuardPath, 'capture "' + SnapshotPath + '"', ExpandConstant('{tmp}'),
+                    SW_HIDE, ewWaitUntilTerminated, GuardResult);
+    if not GuardOk or (GuardResult <> 0) then
+    begin
+      Log('Could not save Windows playback defaults. VB-CABLE setup was skipped.');
+      SuppressibleMsgBox('Windows playback defaults could not be saved. VB-CABLE setup was skipped. ' +
+        'You can install it later and check your Windows playback device.', mbInformation, MB_OK, IDOK);
+      Exit;
+    end;
     if ShellExec('runas', ExpandConstant('{tmp}\TurdPolishVBCable\VBCABLE_Setup_x64.exe'),
                  '-i -h', ExpandConstant('{tmp}\TurdPolishVBCable'), SW_SHOWNORMAL,
                  ewWaitUntilTerminated, ResultCode) then
     begin
+      GuardOk := Exec(GuardPath, 'restore "' + SnapshotPath + '"', ExpandConstant('{tmp}'),
+                      SW_HIDE, ewWaitUntilTerminated, GuardResult);
+      if not GuardOk or (GuardResult <> 0) then
+        Log('Could not run playback restoration. TurdPolish will retry at startup.');
+      { Keep the snapshot through the first restart in case the driver changes
+        the default again while Windows starts its audio service. }
       if ResultCode = 0 then
       begin
         RestartForCable := True;
@@ -156,10 +183,16 @@ begin
           MsgBox('Could not schedule automatic microphone setup. Use Virtual microphone setup from the TurdPolish tray menu.', mbInformation, MB_OK);
       end
       else
+      begin
+        if GuardOk and (GuardResult = 0) then DeleteFile(SnapshotPath);
         MsgBox('VB-CABLE setup returned an error. You can install it from https://www.vb-cable.com/ later.', mbInformation, MB_OK);
+      end;
     end
     else
+    begin
+      DeleteFile(SnapshotPath);
       MsgBox('VB-CABLE setup was cancelled or could not start. TurdPolish is still installed.', mbInformation, MB_OK);
+    end;
   end;
 end;
 

@@ -526,6 +526,10 @@ public:
     {
         if (arguments.contains ("--quit")) { quit(); return; }
         smokeTest = arguments.contains ("--smoke-test");
+        if (! smokeTest)
+            turdpolish::windows_audio::restorePlaybackDefaults (
+                juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                    .getSiblingFile ("playback-defaults.xml"), false);
         juce::PropertiesFile::Options options;
         options.applicationName = "TurdPolish";
         options.filenameSuffix = ".settings";

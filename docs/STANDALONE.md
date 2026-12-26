@@ -22,6 +22,13 @@ apps can select. The VST3 and AU plugins remain available for hosts that support
 Click **Live** to mute and **Muted** to unmute. If TurdPolish needs help connecting,
 the button under the logo shows the action to take.
 
+During the optional VB-CABLE installation, Setup saves the existing Windows
+playback defaults and restores them if the driver switches them to CABLE Input.
+It also checks again on the first TurdPolish launch after a restart. If Windows
+playback is already set to CABLE Input, choose your speakers or headphones in
+**Windows Settings → System → Sound → Output**. TurdPolish itself should still
+output to CABLE Input and use your physical microphone as its input.
+
 ## Windows startup and the default microphone
 
 When using VB-CABLE, TurdPolish retries the saved microphone and cable route if
