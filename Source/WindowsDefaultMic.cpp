@@ -64,6 +64,11 @@ juce::String endpointId (IMMDevice& device)
     CoTaskMemFree (raw);
     return id;
 }
+
+juce::int64 bootTimeMillis()
+{
+    return juce::Time::currentTimeMillis() - static_cast<juce::int64> (GetTickCount64());
+}
 }
 
 DefaultMicResult restoreVbCableDefaultMic()
@@ -116,5 +121,97 @@ DefaultMicResult restoreVbCableDefaultMic()
         if (needsChange[i])
             success &= SUCCEEDED (policy->SetDefaultEndpoint (cableId.toWideCharPointer(), roles[i]));
     return success ? DefaultMicResult::restored : DefaultMicResult::failed;
+}
+
+bool capturePlaybackDefaults (const juce::File& snapshot)
+{
+    ComApartment apartment;
+    if (! apartment.usable()) return false;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                  IID_PPV_ARGS (enumerator.GetAddressOf())))) return false;
+
+    constexpr ERole roles[] { eConsole, eMultimedia, eCommunications };
+    juce::XmlElement state ("TurdPolishPlaybackDefaults");
+    state.setAttribute ("created", juce::String (juce::Time::currentTimeMillis()));
+    state.setAttribute ("boot", juce::String (bootTimeMillis()));
+    bool captured = false;
+    for (int i = 0; i < 3; ++i)
+    {
+        ComPtr<IMMDevice> device;
+        if (FAILED (enumerator->GetDefaultAudioEndpoint (eRender, roles[i], device.GetAddressOf()))
+            || device.Get() == nullptr) continue;
+        const auto name = friendlyName (*device.Get());
+        const auto id = endpointId (*device.Get());
+        if (name.isEmpty() || id.isEmpty() || routing::isVbCablePlayback (name)) continue;
+        state.setAttribute ("role" + juce::String (i), id);
+        captured = true;
+    }
+    return captured && snapshot.replaceWithText (state.toString());
+}
+
+bool restorePlaybackDefaults (const juce::File& snapshot, bool keepSnapshot)
+{
+    if (! snapshot.existsAsFile()) return false;
+    auto state = snapshot.getSize() <= 32768 ? juce::parseXML (snapshot) : nullptr;
+    const auto now = juce::Time::currentTimeMillis();
+    const auto created = state != nullptr ? state->getStringAttribute ("created").getLargeIntValue() : 0;
+    constexpr juce::int64 maxAge = 24 * 60 * 60 * 1000;
+    if (state == nullptr || ! state->hasTagName ("TurdPolishPlaybackDefaults")
+        || created <= 0 || created > now || now - created > maxAge)
+    {
+        snapshot.deleteFile();
+        return false;
+    }
+
+    ComApartment apartment;
+    if (! apartment.usable()) return false;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                  IID_PPV_ARGS (enumerator.GetAddressOf())))) return false;
+    constexpr ERole roles[] { eConsole, eMultimedia, eCommunications };
+    ComPtr<PolicyConfig> policy;
+    bool success = true;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto savedId = state->getStringAttribute ("role" + juce::String (i));
+        if (savedId.isEmpty()) continue;
+        ComPtr<IMMDevice> current;
+        if (FAILED (enumerator->GetDefaultAudioEndpoint (eRender, roles[i], current.GetAddressOf()))
+            || current.Get() == nullptr) { success = false; continue; }
+        const auto currentName = friendlyName (*current.Get());
+        if (currentName.isEmpty()) { success = false; continue; }
+        // Never replace a playback device the user selected after installation.
+        if (! routing::isVbCablePlayback (currentName)) continue;
+
+        ComPtr<IMMDevice> saved;
+        ComPtr<IMMEndpoint> endpoint;
+        DWORD deviceState = 0;
+        EDataFlow flow = eAll;
+        if (FAILED (enumerator->GetDevice (savedId.toWideCharPointer(), saved.GetAddressOf()))
+            || saved.Get() == nullptr || FAILED (saved->GetState (&deviceState)) || deviceState != DEVICE_STATE_ACTIVE
+            || FAILED (saved.As (&endpoint)) || endpoint.Get() == nullptr
+            || FAILED (endpoint->GetDataFlow (&flow)) || flow != eRender)
+        {
+            success = false;
+            continue;
+        }
+        const auto savedName = friendlyName (*saved.Get());
+        if (! routing::shouldRestorePlaybackDefault (currentName, savedName, true)) continue;
+        if (policy.Get() == nullptr
+            && FAILED (CoCreateInstance (__uuidof (PolicyConfigClient), nullptr, CLSCTX_ALL,
+                                        __uuidof (PolicyConfig), reinterpret_cast<void**> (policy.GetAddressOf()))))
+        {
+            success = false;
+            continue;
+        }
+        if (FAILED (policy->SetDefaultEndpoint (savedId.toWideCharPointer(), roles[i]))) success = false;
+    }
+    // A manual launch before the requested restart must not discard the only
+    // record of the previous defaults. Remove it after the first later boot.
+    const auto savedBoot = state->getStringAttribute ("boot").getLargeIntValue();
+    const bool sameBoot = savedBoot > 0 && std::abs (bootTimeMillis() - savedBoot) < 120000;
+    if (success && ! keepSnapshot && ! sameBoot) snapshot.deleteFile();
+    return success;
 }
 }

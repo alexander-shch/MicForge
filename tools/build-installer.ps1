@@ -18,6 +18,7 @@ if (-not $compiler) {
 }
 if (-not $compiler) { throw 'Inno Setup 6 is required to build the installer.' }
 $exe = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'TurdPolish_artefacts/Release/Standalone/TurdPolish.exe')).Path
+$playbackGuard = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'Release/TurdPolishPlaybackGuard.exe')).Path
 $vst3 = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'TurdPolish_artefacts/Release/VST3/TurdPolish.vst3')).Path
 if (-not (Test-Path -LiteralPath (Join-Path $vst3 'Contents/x86_64-win/TurdPolish.vst3') -PathType Leaf)) {
     throw 'Build the Release VST3 bundle before building the installer.'
@@ -41,7 +42,7 @@ try {
     & $compiler "/DAppVersion=$Version" "/DSourceVst3=$vst3" "/DOutputDir=$cableDir" $vst3Script
     if ($LASTEXITCODE -ne 0) { throw "VST3 installer build failed with code $LASTEXITCODE." }
     $vst3Setup = Join-Path $cableDir 'TurdPolishVST3Setup.exe'
-    & $compiler "/DAppVersion=$Version" "/DSourceExe=$exe" "/DOutputDir=$output" "/DCableDir=$driverDir" "/DVst3Setup=$vst3Setup" $script
+    & $compiler "/DAppVersion=$Version" "/DSourceExe=$exe" "/DOutputDir=$output" "/DCableDir=$driverDir" "/DVst3Setup=$vst3Setup" "/DPlaybackGuard=$playbackGuard" $script
     $compileExitCode = $LASTEXITCODE
 }
 finally {

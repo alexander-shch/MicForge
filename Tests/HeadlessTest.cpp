@@ -809,6 +809,11 @@ static int testStandaloneRouting()
     const juce::String cable ("CABLE Output (VB-Audio Virtual Cable)");
     const juce::String renamed ("TurdPolish Microphone (VB-Audio Virtual Cable)");
     const bool ok = isVbCablePlayback ("CABLE Input (VB-Audio Virtual Cable)")
+        && shouldRestorePlaybackDefault ("CABLE Input (VB-Audio Virtual Cable)", "Speakers", true)
+        && ! shouldRestorePlaybackDefault ("Speakers", "Headphones", true)
+        && ! shouldRestorePlaybackDefault ("CABLE Input (VB-Audio Virtual Cable)", "Speakers", false)
+        && ! shouldRestorePlaybackDefault ("CABLE Input (VB-Audio Virtual Cable)", "CABLE Input (VB-Audio Virtual Cable)", true)
+        && ! shouldRestorePlaybackDefault ("CABLE Input (VB-Audio Virtual Cable)", {}, true)
         && ! isVbCablePlayback (cable)
         && chooseMicrophone (mic, { mic, cable }) == mic
         && chooseMicrophone (cable, { cable, renamed, mic }) == mic

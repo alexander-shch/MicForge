@@ -85,6 +85,10 @@ if(WIN32)
     target_sources(TurdPolish_Standalone PRIVATE Source/StandaloneApp.cpp Source/WindowsDefaultMic.cpp)
     target_link_libraries(TurdPolish_Standalone PRIVATE TurdPolishIcons shell32 ole32 propsys uuid)
     target_compile_definitions(TurdPolish_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+    add_executable(TurdPolishPlaybackGuard Source/WindowsPlaybackGuardMain.cpp Source/WindowsDefaultMic.cpp)
+    target_compile_definitions(TurdPolishPlaybackGuard PRIVATE JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(TurdPolishPlaybackGuard PRIVATE juce::juce_core shell32 ole32 propsys uuid)
+    add_dependencies(TurdPolish_Standalone TurdPolishPlaybackGuard)
 endif()
 
 # Processor/UI smoke test (no audio device needed).
@@ -126,6 +130,11 @@ target_link_libraries(TurdPolishTests PRIVATE
 
 # Run with ctest --test-dir build -C Release --output-on-failure.
 enable_testing()
+if(WIN32)
+    add_test(NAME windows_playback_guard COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPlaybackGuard.ps1"
+        -Guard $<TARGET_FILE:TurdPolishPlaybackGuard> -TestDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 add_test(NAME dsp COMMAND TurdPolishTests)
 add_test(NAME processor_ui COMMAND TurdPolishProcessorTest)
 set_tests_properties(dsp processor_ui PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -17,6 +17,13 @@ inline bool isVbCableRecording (const juce::String& name)
             || name.equalsIgnoreCase ("TurdPolish Microphone"));
 }
 
+inline bool shouldRestorePlaybackDefault (const juce::String& currentName,
+                                          const juce::String& savedName, bool savedActiveRender)
+{
+    return savedActiveRender && isVbCablePlayback (currentName)
+        && savedName.isNotEmpty() && ! isVbCablePlayback (savedName);
+}
+
 inline bool isMicrophoneCandidate (const juce::String& name)
 {
     return name.isNotEmpty()
