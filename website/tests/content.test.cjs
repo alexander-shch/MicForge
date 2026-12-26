@@ -47,11 +47,11 @@ test('every processor tab opens its own capture and supports keyboard navigation
     addEventListener(name, fn) { this.events[name] = fn; },
     focus() { this.focused = true; }
   }));
-  const elements = Object.fromEntries(['#chain-panel', '#module-number', '#module-title', '#module-description',
+  const elements = Object.fromEntries(['#chain-panel', '#mobile-module', '#module-number', '#module-title', '#module-description',
     '#module-context', '#module-image', '#effect-panel', '#effect-title', '#effect-description', '#effect-image']
     .map(key => [key, { setAttribute(name, value) { this[name] = value; } }]));
   const document = { querySelectorAll: () => tabs, querySelector: key => elements[key] };
-  vm.runInNewContext(js.slice(0, js.indexOf('const mobile =')), { document });
+  vm.runInNewContext(`const mobile = { matches: false };\n${js.slice(0, js.indexOf('const mobile ='))}`, { document });
   for (const tab of tabs) {
     const controls = tab.getAttribute('aria-controls');
     const group = tabs.filter(item => item.getAttribute('aria-controls') === controls);
@@ -74,8 +74,16 @@ test('every processor tab opens its own capture and supports keyboard navigation
   assert.ok(chain.at(-1).focused);
 });
 
+test('mobile processor picker covers the processing chain in groups', () => {
+  const picker = html.match(/<select id="mobile-module"[^>]*>([\s\S]*?)<\/select>/)[1];
+  const options = [...picker.matchAll(/<option value="([^"]+)"/g)].map(([, key]) => key);
+  const chain = [...html.matchAll(/aria-controls="chain-panel"[^>]*data-module="([^"]+)"/g)].map(([, key]) => key);
+  assert.deepEqual(options.sort(), chain.sort());
+  assert.equal((picker.match(/<optgroup /g) || []).length, 4);
+});
+
 test('product captures have the expected dimensions', () => {
-  const heights = { standalone: 640, superstar: 660, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
+  const heights = { standalone: 700, superstar: 660, gate: 560, denoise: 560, plosive: 560, 'de-click': 560,
     eq: 560, 'dynamic-eq': 560, compressor: 560, 'de-esser': 560, 'gain-rider': 560, clarity: 560,
     'room-echo': 560, pitch: 500, 'voice-fx': 500, reverb: 500, limiter: 560 };
   for (const [name, height] of Object.entries(heights)) {

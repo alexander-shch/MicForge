@@ -9,6 +9,7 @@ struct StandaloneMicStatus
 {
     juce::String message, action;
     bool inputMuted = false;
+    juce::String inputDevice, outputDevice;
 };
 
 /** Small interface that lets the Windows standalone shell control local playback
